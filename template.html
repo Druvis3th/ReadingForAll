@@ -1,0 +1,90 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>主义主义 · 在线书架</title>
+<style>
+*{box-sizing:border-box}body{--paper:#f8f7f2;--ink:#232b28;--dim:#686d68;--line:#deded5;--tone:#226454;--soft:#e5eee7;margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "Microsoft YaHei",sans-serif}
+body.dark{--paper:#1b211f;--ink:#edece5;--dim:#afb9b3;--line:#38433e;--tone:#94d2bf;--soft:#2a4039}
+button,input,a{font:inherit;color:inherit;background:none;border:0;text-decoration:none;cursor:pointer;padding:0}button,a{touch-action:manipulation}button:hover,a:hover{color:var(--tone)}svg{vertical-align:middle}button svg,a svg{margin-right:7px}nav,main{width:min(1120px,90%);margin:auto}#bar{border-bottom:1px solid var(--line);background:var(--paper);position:sticky;top:0;z-index:3}nav,.flex,.row,footer{display:flex;align-items:center;gap:20px}nav{height:74px;font-size:14px}.logo,h1,h2,h3,.cover,.read{font-family:Georgia,"Songti SC",SimSun,serif}.logo{font-size:23px;font-weight:bold;letter-spacing:2px;display:flex;align-items:center}.logo svg{color:var(--tone);margin-right:10px}.push{margin-left:auto}.search{border:1px solid var(--line);border-radius:22px;padding:8px 14px;color:var(--dim);width:210px;text-align:left}kbd{float:right;border:1px solid var(--line);padding:0 6px;border-radius:4px}.icon svg{margin:0}.icon{padding:6px}main{padding:40px 0 80px}h1,h2,h3,p{margin:0}h1{font-size:31px;letter-spacing:2px}h2{font-size:25px}small,.dim{color:var(--dim);font-size:14px}.shelf{display:grid;grid-template-columns:repeat(5,1fr);gap:2.3%;margin:24px 0 46px}.book{text-align:left;min-width:0}.cover{position:relative;display:block;aspect-ratio: .79;border-radius:3px 7px 7px 3px;overflow:hidden;color:#fff6df;background:linear-gradient(90deg,#0003,transparent 2%,#fff1 4%,#0002 5%,transparent 7%),var(--c);box-shadow:0 2px 2px #0002,0 8px 14px -6px #30291555;transition:transform .2s}.book:hover .cover{transform:translateY(-5px)}.cover svg{position:absolute;width:100%;height:100%;inset:0}.cover b,.cover em,.cover i{position:relative;display:block;margin-left:13%;font-style:normal}.cover i{font:13px "Microsoft YaHei";letter-spacing:3px;padding-top:12%}.cover b{font-size:clamp(22px,2.4vw,32px);letter-spacing:2px;margin-top:5%}.cover em{font-size:12px;letter-spacing:1.6px;text-transform:uppercase}.meta{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);margin-top:14px;align-items:center}.selected .meta,.active,.primary{color:var(--tone);font-weight:bold}.selected .meta:after{content:'当前卷';background:var(--soft);padding:2px 9px;border-radius:5px}.meta{height:26px}.primary{font-size:14px}.list{margin-top:18px;border-top:1px solid var(--ink)}.row{gap:14px;min-height:66px;border-bottom:1px solid var(--line);padding:10px 0}.row a{flex:1}.num{width:72px;font:16px Georgia;color:var(--tone);letter-spacing:1px}.row button{color:var(--dim)}.row .active{color:var(--tone)}.active svg{fill:currentColor}.pill{border-radius:30px;background:var(--tone);color:var(--paper);padding:9px 20px;font-size:14px}.pill:hover{opacity:.85;color:var(--paper)}
+dialog{width:min(680px,94%);border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);padding:22px}dialog::backdrop{background:#12191566}input{cursor:text;flex:1;min-width:0;padding:10px;font-size:17px;background:var(--soft);border-radius:6px}#results{max-height:60vh;overflow:auto;margin-top:14px}#results a{display:block;padding:14px 4px;border-bottom:1px solid var(--line)}
+.read{max-width:780px;margin:auto;font-size:var(--size,20px);line-height:1.95;overflow-wrap:anywhere}.read p,.read h2,.read h3{margin:1.2em 0}.read h1{line-height:1.5;margin-top:30px}.chapter-subtitle{color:var(--dim);font-size:.85em}.read blockquote,.commentary-card{border-left:3px solid var(--tone);background:var(--soft);margin:1em 0;padding:.1em 1em}.table-wrap{overflow:auto}table{border-collapse:collapse;font-size:.86em}td,th{border:1px solid var(--line);padding:8px}footer{justify-content:space-between;border-top:1px solid var(--line);padding-top:24px;color:var(--tone)}
+@media(max-width:760px){nav,.flex{gap:10px}nav{height:60px}.search{width:auto;border:0;padding:5px}.search svg{margin:0}kbd,nav span,.wide{display:none}.shelf{grid-template-columns:repeat(5,155px);overflow:auto;gap:16px;margin:10px -5.55% 22px;padding:10px 5.55%}.cover em{font-size:10px}.cover i{font-size:11px}main{padding-top:24px}.row{gap:6px;font-size:14px}.num{width:54px;font-size:13px}h1{font-size:25px}h2{font-size:21px}.logo{font-size:20px}.pill{padding:7px 12px}.read{font-size:var(--size,18px)}.read h2{font-size:1.2em}.meta{font-size:12px}}
+</style>
+<div id="bar"><nav><a class="logo" href="#home"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 5Q8 4 14 9V27Q8 22 1 23M29 5Q22 4 16 9V27Q22 22 29 23M6 1Q12 2 15 5Q18 2 24 1V3Q19 4 15 7Q11 4 6 3"/></svg>主义主义</a>
+<button class="push search" aria-label="搜索章节" onclick="show('search')"></button><button id="marks" aria-label="我的收藏" onclick="show('marks')"></button><button class="icon" id="theme" aria-label="切换夜间模式"></button></nav></div>
+<main></main><dialog><div class="flex"><input placeholder="搜索全书章节标题或编号"><b id="caption"></b><button class="push icon" aria-label="关闭" onclick="dlg.close()">✕</button></div><div id="results"></div></dialog>
+<script>
+const books=/*BOOKS*/
+const $=s=>document.querySelector(s), main=$('main'),dlg=$('dialog'),input=$('input')
+const chapters=books.flatMap((b,v)=>b.chapters.map((c,i)=>Object.assign(c,{v,i})))
+const paths={star:'M6 3h12v18l-6-4-6 4Z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1'}
+const icon=k=>`<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[k]}"/></svg>`
+$('.search').innerHTML=icon('search')+'<span>搜索章节</span><kbd>/</kbd>'
+$('#marks').innerHTML=icon('star')+'<span>我的收藏</span>'
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),get=k=>JSON.parse(localStorage.getItem(k))
+let fav=get('favorites')||[],vol=get('volume')||0,current,mode
+function theme(d){document.body.classList.toggle('dark',d);$('#theme').innerHTML=icon(d?'sun':'moon');save('dark',d)}
+theme(!!get('dark'));$('#theme').onclick=()=>theme(!get('dark'))
+function art(v){
+ let lines=''
+ for(let j=0;j<48;j++){
+ const t=j/47
+ let d=[
+ `M-10 ${186+88*t} Q45 ${113+150*t} 105 ${195+52*t} T225 ${148+120*t}`,
+ `M${15+86*t} 270V204a${87-86*t} ${87-86*t} 0 0 1 ${174-172*t} 0V270`,
+ `M100 ${112+t*1.4}a76 68 ${t*180} 1 0 .1 0`,
+ `M-5 ${235+t*69}h37v-24h37v-24h37v-24h37v-24h37v-24h37`,
+ `M-15 ${110+135*t} C65 ${136+175*t} 130 ${290-185*t} 225 ${183+80*t}`
+ ][v]
+ lines+=v===2?`<ellipse cx="104" cy="188" rx="76" ry="28" transform="rotate(${180*t} 104 188)"/>`:`<path d="${d}"/>`
+ }
+ return `<svg viewBox="0 0 200 253" fill="none" stroke="currentColor" stroke-width=".65" opacity=".76">${v===0?'<circle cx="144" cy="136" r="23" fill="currentColor"/>':''}${lines}</svg>`
+}
+function mark(c){return `<button title="收藏章节" aria-pressed="${fav.includes(c.id)}" class="icon ${fav.includes(c.id)?'active':''}" onclick="toggle(this,'${c.id}')">${icon('star')}</button>`}
+function toggle(el,id){fav=fav.includes(id)?fav.filter(x=>x!==id):[...fav,id];save('favorites',fav);el.outerHTML=mark({id})}
+function show(type){
+ mode=type;input.hidden=type!=='search';input.value=''
+ $('#caption').textContent=type==='marks'?'我的收藏':type==='toc'?books[vol].name+' · 目录':''
+ results();dlg.showModal();if(!input.hidden)input.focus()
+}
+function results(){
+ const items=chapters.filter(c=>mode==='marks'?fav.includes(c.id):mode==='toc'?c.v===vol:(books[c.v].name+' '+c.title).toLowerCase().includes(input.value.trim().toLowerCase()))
+ $('#results').innerHTML=items.map(c=>`<a href="#${c.id}" onclick="dlg.close()"><small>${books[c.v].label} · ${books[c.v].name}</small><br>${c.title}</a>`).join('')||(mode==='marks'?'还没有收藏，点击章节旁的书签即可添加。':'未找到匹配章节')
+ $('#results').scrollTop=0
+}
+input.oninput=results
+document.onkeydown=e=>{if(e.key==='/'&&!dlg.open){e.preventDefault();show('search')}}
+function resize(n){let size=Math.min(30,Math.max(14,(get('size')||parseInt(getComputedStyle($('.read')).fontSize))+n));save('size',size);document.body.style.setProperty('--size',size+'px')}
+if(get('size'))document.body.style.setProperty('--size',get('size')+'px')
+function shelf(){
+ const b=books[vol],last=chapters.find(c=>c.id===get('last'))
+ main.innerHTML=`<div class="flex"><h1>全卷书架</h1><small>5 卷 · ${chapters.length} 章</small><a class="pill push" href="#${last?.id||b.chapters[0].id}">${last?'继续阅读':'开始阅读'}　→</a></div>
+ <div class="shelf">${books.map((x,i)=>`<button class="book ${vol===i?'selected':''}" onclick="selectBook(${i})"><span class="cover" style="--c:${['#1e594d','#a24e34','#304c74','#805b34','#5a4666'][i]}">${art(i)}<i>${x.label}</i><b>${x.name}</b><em>${x.slug}</em></span><span class="meta">${x.chapters.length} 章</span></button>`).join('')}</div>
+ <div class="flex"><h2>${b.label} · ${b.name}</h2><small class="wide">章节目录</small><a class="push dim" href="${b.file}" target="_blank" rel="noopener">查看原版 ↗</a></div>
+ <div class="list">${b.chapters.map(c=>{
+ const m=c.title.match(/^(\S+)\s+(.+)$/)
+ return `<div class="row"><span class="num">${m?m[1]:''}</span><a href="#${c.id}">${m?m[2]:c.title} ${last===c?'<small class="primary">上次阅读</small>':''}</a>${mark(c)}</div>`
+ }).join('')}</div>`
+ $('.selected').scrollIntoView({inline:'nearest',block:'nearest'})
+}
+function selectBook(i){vol=i;save('volume',vol);shelf()}
+function render(){
+ dlg.close()
+ const n=chapters.findIndex(c=>c.id===location.hash.slice(1))
+ current=chapters[n]
+ document.title=current?current.title+' · 主义主义':'主义主义 · 在线书架'
+ if(!current){shelf();scrollTo(0,0);return}
+ const c=current,b=books[c.v]
+ vol=c.v;save('volume',vol);save('last',c.id)
+ main.innerHTML=`<div class="read"><div class="flex dim"><a href="#home">← 书架</a><button onclick="show('toc')">${b.name} · ${c.i+1}/${b.chapters.length} ☰</button><button class="push" onclick="resize(-2)">A−</button><button onclick="resize(2)">A+</button>${mark(c)}</div>${c.body}
+ <footer>${n?`<a href="#${chapters[n-1].id}">← 上一章</a>`:'<a href="#home">返回书架</a>'}<a href="#${chapters[n+1]?.id||'home'}">${chapters[n+1]?'下一章 →':'返回书架'}</a></footer></div>`
+ scrollTo(0,get(c.id)||0)
+}
+history.scrollRestoration='manual'
+window.onscroll=()=>{if(current)save(current.id,scrollY)}
+const readerLink=document.createElement('a')
+readerLink.href='http://127.0.0.1:8765/'
+readerLink.textContent='批注版 ↗'
+readerLink.title='请先运行同目录的启动阅读器.bat'
+$('nav').append(readerLink)
+window.onhashchange=render
+render()
+</script></html>
+

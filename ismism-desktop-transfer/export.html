@@ -1,0 +1,89 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>导出书房配置</title>
+<style>body{font:16px/1.8 'Microsoft YaHei',sans-serif;background:#f8f7f2;color:#232b28;margin:11vh auto;padding:24px;max-width:640px}h1{font:700 36px SimSun}small,a{color:#256b57}button{border:0;border-radius:25px;background:#1e594d;color:white;font:inherit;padding:8px 25px;margin:18px 18px 0 0;cursor:pointer}#info{padding:18px;background:#e5eee7;border-radius:10px}button:disabled{opacity:.4}</style>
+<small>网页阅读器　→　桌面版</small><h1>导出书房配置</h1>
+<p>请使用平时阅读的浏览器。导出包含此浏览器保存的阅读位置、收藏、标签页、主题、排版、字体、搜索记录和阅读统计。导出只生成本地文件，不会清除或上传数据。</p>
+<div id="info"></div><button id="download">导出配置</button><a href="/#home">返回网页版</a><p id="message"></p>
+<script>// Runs in the source browser or desktop WebView. Only reader-owned keys are transferable.
+(() => {
+ const fixed = new Set('work layer favorites dark size last volume appearance profiles lastInk libraryName progressV3 treeOpen trail trailAt recentQ readingLog'.split(' '))
+ const ours=k=>fixed.has(k)||/^(last-|scroll-[01]|graph-v3-)/.test(k)
+ async function fontDb(){
+   const db=await new Promise((ok,no)=>{
+     const q=indexedDB.open('ismism-font',1)
+     q.onupgradeneeded=()=>q.result.createObjectStore('fonts')
+     q.onsuccess=()=>ok(q.result)
+     q.onerror=()=>no(q.error)
+   })
+   return db
+ }
+ async function readFonts(){
+   if(indexedDB.databases&&!(await indexedDB.databases()).some(x=>x.name==='ismism-font'))return []
+   const db=await fontDb()
+   const rows=await new Promise((ok,no)=>{
+     const q=db.transaction('fonts').objectStore('fonts').getAll()
+     q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)
+   })
+   db.close()
+   return Promise.all(rows.map(async x=>{
+     const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(new Blob([x.bytes]))})
+     return {name:x.name,data:data.split(',')[1]}
+   }))
+ }
+ function settings(){return Object.fromEntries(Object.keys(localStorage).filter(ours).map(k=>[k,localStorage[k]]))}
+ async function download(){
+   const bundle={format:'study-preferences-1',settings:settings(),fonts:await readFonts()}
+   const link=document.createElement('a')
+   link.href=URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:'application/json'}))
+   link.download='书房配置-'+Date.now()+'.json'
+   link.click()
+   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+   return bundle.fonts.length
+ }
+ async function restore(file){
+   const bundle=JSON.parse(await file.text())
+   if(bundle?.format!=='study-preferences-1'||!Array.isArray(bundle.fonts))throw Error('请选择由本书房导出的配置')
+   const data=Object.entries(bundle.settings)
+   for(const [k,v] of data){
+     if(!ours(k)||typeof v!=='string'||/[<>]/.test(k))throw Error('未知配置项')
+     const val=JSON.parse(v)
+     if(k==='work'){
+        for(const panel of [val,...(val.panes||[])]){
+          if(!Array.isArray(panel.tabs)||!Array.isArray(panel.pins))throw Error('工作区配置损坏')
+          for(const id of [...panel.tabs,...panel.pins])if(!/^[\w-]+$/.test(id))throw Error('标签页 ID 无效')
+        }
+        for(const key of ['width','rightWidth','ratio','active'])if(key in val&&!Number.isFinite(val[key]))throw Error('布局参数无效')
+        if(!['horizontal','vertical'].includes(val.axis))throw Error('分屏配置无效')
+     }
+     if(k==='appearance'&&/[<>"']/.test(Object.values(val).filter(x=>typeof x==='string').join('')))throw Error('外观参数无效')
+   }
+   const fonts=bundle.fonts.map(({name,data})=>{
+      if(!/^[\w\u3400-\u9fff.-]+$/.test(name))throw Error('字体名称无效')
+      return {name,bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer}
+   })
+   if(!data.length&&!fonts.length)throw Error('该配置为空，请在原来阅读的浏览器里导出。')
+   const old=settings()
+   try{
+     data.forEach(([k,v])=>localStorage.setItem(k,v))
+     if(fonts.length){
+       const db=await fontDb()
+       await new Promise((ok,no)=>{
+         const tx=db.transaction('fonts','readwrite')
+         tx.oncomplete=ok;tx.onabort=()=>no(tx.error)
+         for(const f of fonts)tx.objectStore('fonts').put(f,f.name)
+       })
+       db.close()
+     }
+   }catch(e){data.forEach(([k])=>localStorage.removeItem(k));for(const [k,v] of Object.entries(old))localStorage.setItem(k,v);throw e}
+ }
+ window.studyPrefs={download,restore,settings}
+})()
+
+</script>
+<script>
+const data=window.studyPrefs.settings(),count=Object.keys(data).length
+const button=document.querySelector('button')
+document.getElementById('info').textContent=count?'检测到 '+count+' 项设置 · '+JSON.parse(data.favorites||'[]').length+' 个收藏 · '+Object.keys(JSON.parse(data.progressV3||'{}')).length+' 章进度':'当前浏览器没有保存阅读配置。请换用平时阅读的浏览器。'
+button.disabled=!count
+button.onclick=async()=>{try{const n=await window.studyPrefs.download();document.getElementById('message').textContent='已生成带 '+n+' 个字体的配置。请在桌面版首页点击「迁移配置」，选择刚下载的 JSON 文件。'}catch(e){document.getElementById('message').textContent=e.message}}
+</script></html>
+

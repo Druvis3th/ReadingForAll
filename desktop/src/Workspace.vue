@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import {computed,ref,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
+import Pane from './Pane.vue'
+import Note from './Note.vue'
+import {useLibrary,read} from './bridge'
+import {useStudy,uid,put,date,scope,type Doc} from './study'
+import {pen,undo} from './marks'
+import {PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check} from 'lucide-vue-next'
+const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
+const list=computed(()=>app.notes.filter(x=>x.chapter===app.key()&&app.visible(x)&&!app.ink(x)))
+const layers=computed(()=>{const order=ws.orders?.[scope(app.active)]||ws.layerOrder||[]
+return [...app.group()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):999)-(order.includes(b.id)?order.indexOf(b.id):999))})
+const bin=computed(()=>Object.values(app.docs).filter(x=>x.kind==='layer'&&x.inBin&&x.deleted&&scope(x)===scope(app.active)))
+function split(axis='horizontal'){
+ menu.value=false
+ if(!ws.side){put('scroll-1'+ws.last,document.querySelector('.pane')?.scrollTop||0);ws.side=ws.last;ws.panes[1].layer=ws.panes[0].layer;ws.link=true}
+ ws.axis=axis
+}
+function swap(){const a=ws.last;ws.last=ws.side;ws.side=a;ws.panes.reverse();app.activate(1-ws.active);menu.value=false}
+function closeSplit(){ws.side='';app.activate(0);menu.value=false}
+function drag(e:PointerEvent,key:string){
+ const b=e.currentTarget as HTMLElement;b.setPointerCapture(e.pointerId)
+ const r=pages.value!.getBoundingClientRect()
+ b.onpointermove=ev=>{if(key==='ratio'){const pct=ws.axis==='vertical'?(ev.clientY-r.top)/r.height:(ev.clientX-r.left)/r.width;ws.ratio=Math.max(22,Math.min(78,100*pct))}
+ else if(key==='width')ws.width=Math.max(180,Math.min(innerWidth*.38,ev.clientX));else ws.rightWidth=Math.max(220,Math.min(innerWidth*.4,innerWidth-ev.clientX))}
+ b.onlostpointercapture=()=>b.onpointermove=null
+}
+function toggle(k:'left'|'right'){
+ if(ws.focus){peek.value=peek.value===k?'':k;return}
+ ws[k]=!ws[k];if(innerWidth<1000&&ws[k])ws[k==='left'?'right':'left']=false
+}
+async function newLayer(copy?:Doc){
+ const name=prompt('图层名称',copy?copy.title+' 副本':'')?.trim();if(!name)return
+ const id=uid(),g=app.group(),items=copy?app.notes.filter(x=>x.layer===copy.id):[],map=new Map(items.map(x=>[x.id,uid()]))
+ await app.save({kind:'layer',title:name,id,order:Math.max(0,...g.map(x=>x.order||0))+1,scope:g[0]?.scope,opacity:copy?.opacity??80,visible:true},...items.map(x=>({...x,id:map.get(x.id)!,layer:id,rev:0,links:x.links?.map(e=>({...e,id:map.get(e.id)||e.id}))})))
+ app.switchLayer(id);more.value=''
+}
+async function remove(x:Doc){
+ if(x.locked||layers.value.length<2)return app.tip('请先解锁并保留一个图层')
+ const items=app.notes.filter(d=>d.layer===x.id)
+ if(!confirm('将「'+x.title+'」和 '+items.length+' 条标记移入图层回收站？'))return
+ await app.save({...x,inBin:true,deleted:true})
+ if(app.active)app.switchLayer(app.active.id)
+}
+async function rearrange(x:Doc){
+ const g=app.group(),idx=g.indexOf(x)
+ if(idx<1)return
+ g.splice(idx,1);g.splice(idx-1,0,x)
+ await app.save(...g.map((n,order)=>({...n,order})))
+}
+async function merge(x:Doc,remove:boolean){
+ const target=app.active
+ if(!target||x.id===target.id||target.locked||x.locked)return app.tip('请先选中另一可写层作为目标，再打开源图层菜单')
+ if(!confirm('将「'+x.title+'」全部标记移入「'+target.title+'」'+(remove?'并归档源层':'')+'？'))return
+ const items=app.notes.filter(d=>d.layer===x.id).map(d=>({...d,layer:target.id}))
+ if(remove)items.push({...x,layer:target.id,deleted:true,inBin:true})
+ await app.save(...items)
+}
+function order(e:DragEvent,k:string){const ids=layers.value.map(x=>x.id),source=e.dataTransfer?.getData('layer')||'',idx=ids.indexOf(k);if(!ids.includes(source))return;ids.splice(ids.indexOf(source),1);ids.splice(idx,0,source);ws.orders[scope(app.active)]=ids}
+function rename(l:Doc){const title=prompt('重命名',l.title)?.trim();if(title)app.save({...l,title})}
+const expanded=ref(read<Record<string,boolean>>('treeOpen',{}))
+const tree=computed(()=>lib.books.map(b=>{
+ const stack:{code:string;id:string}[]=[]
+ return {b,nodes:b.chapters.map(c=>{
+ const code=c.title.match(/^[\d＄$]+(?:-\d+)*/)?.[0]||''
+ while(stack.length&&code!==stack.at(-1)?.code&&!code.startsWith(stack.at(-1)!.code+'-'))stack.pop()
+ const path=stack.map(x=>x.id)
+ if(code&&stack.at(-1)?.code!==code)stack.push({code,id:c.id})
+ return {...c,path}
+ })}
+}))
+const counts=computed(()=>{const m:Record<string,number[]>={};for(const n of app.notes)if(n.chapter&&app.visible(n)){const a=m[n.chapter]??=[0,0,0];a[app.ink(n)?0:1]++;if(n.links?.some(l=>l.type==='存疑')||/#疑问|#待解决/.test(n.text||''))a[2]++}return m})
+function info(id:string){const a=counts.value[id]||[0,0,0],p=lib.progress[id];return [p?p+'%':'',a[0]?a[0]+' 高亮':'',a[1]?a[1]+' 注释':'',a[2]?a[2]+' 存疑':''].filter(Boolean).join(' · ')}
+watch(()=>app.key(),async k=>{for(const group of tree.value){const x=group.nodes.find(n=>n.id===k);if(x)x.path.forEach(id=>expanded.value[id]=true)}await nextTick();document.querySelector('.toc .here')?.scrollIntoView({block:'nearest'})},{immediate:true})
+function fold(id:string){expanded.value[id]=!expanded.value[id];put('treeOpen',expanded.value)}
+function keydown(e:KeyboardEvent){if(!app.dialog&&e.ctrlKey&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();undo(e.shiftKey||e.key==='y').catch(app.tip)}}
+function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen()}
+function outside(e:Event){if(!(e.target as HTMLElement).closest('.combo,.splitOptions'))menu.value=false}
+onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside)})
+onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.removeEventListener('pointerdown',outside)})
+</script>
+<template>
+<main :class="{quiet:ws.focus}">
+<div class="toolbar tools" v-show="!ws.focus||app.chrome">
+<button @click="app.back(-1)">←</button><button @click="app.back(1)">→</button>
+<button @click="toggle('left')"><PanelLeft/>目录</button>
+<div class="combo"><button @click="split()"><Columns2/>分屏</button><button title="选择分屏模式" @click="menu=!menu">⌄</button></div>
+<button class="chooseCompare" @click="app.open('compare')">对照选书</button>
+<button @click="ws.focus=!ws.focus;peek=''">{{ws.focus?'退出专注':'专注'}}</button>
+<button title="全屏" @click="fullscreen"><Maximize/></button>
+<button @click="undo()" title="撤销"><Undo2/></button><button @click="undo(true)" title="重做"><Redo2/></button>
+<button v-if="pen" class="chip" @click="pen=false">退出连续高亮</button>
+<button v-if="app.at" class="chip" @click="app.time(0)">回放 {{date(app.at)}} · 返回现在</button>
+<button v-if="app.repair" class="chip" @click="app.repair=''">取消重新定位</button>
+<button v-if="app.linkStart" class="chip" @click="app.linkStart=''">取消关联</button>
+<button class="push" @click="toggle('right')"><PanelRight/>注释 / 图层</button>
+</div>
+<div v-if="menu" class="fly splitOptions"><button @click="split()">左右分屏</button><button @click="split('vertical')">上下分屏</button>
+<template v-if="ws.side"><button @click="swap">交换窗格</button><button @click="ws.ratio=50;menu=false">均分窗格</button>
+<button :disabled="ws.last!==ws.side" @click="ws.link=!ws.link;menu=false">同步滚动 {{ws.link?'✓':''}}</button>
+<button :disabled="ws.last!==ws.side" @click="ws.diff=!ws.diff;menu=false">突出新增标记 {{ws.diff?'✓':''}}</button>
+<button @click="closeSplit">关闭分屏</button></template></div>
+<div class="desk" :style="{'--l':ws.width+'px','--r':ws.rightWidth+'px'}">
+<template v-if="ws.focus?peek==='left':ws.left"><aside class="toc">
+<template v-for="{b,nodes} in tree" :key="b.slug"><details v-if="!b.archived" :open="app.by[app.key()]?.book.slug===b.slug">
+<summary>{{b.label}}　{{b.name}} <small>{{nodes.filter(n=>lib.progress[n.id]===100).length}}/{{nodes.length}}</small></summary>
+<div v-for="(n,j) in nodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
+<div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
+<button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" @click="fold(n.id)">{{expanded[n.id]?'⌄':'›'}}</button><span v-else class="leaf"></span>
+<a :title="n.title" @click="app.go(n.id,ws.active);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
+</div></div></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
+<div ref="pages" class="pages" :class="ws.axis" :style="{'--ratio':ws.ratio+'%'}" @pointerdown="peek=''">
+<Pane :i="0"/><template v-if="ws.side"><div class="divider" @pointerdown="drag($event,'ratio')"></div><Pane :i="1"/></template></div>
+<template v-if="ws.focus?peek==='right':ws.right"><div class="grip" @pointerdown="drag($event,'rightWidth')"></div>
+<aside class="annotations">
+<div class="actions modes"><button :class="{chip:!ws.layers}" @click="ws.layers=false">本章</button><button :class="{chip:ws.layers}" @click="ws.layers=true">图层</button><button @click="app.open('timeline')">时间轴</button></div>
+<template v-if="ws.layers">
+<div class="actions"><button @click="newLayer()">＋ 图层</button><button @click="app.open('colors')">管理颜色</button><button @click="app.open('timeline')">时间</button></div>
+<small>拖动排列 · 数字表示阅读顺序</small>
+<div class="layerRows"><template v-for="l in layers" :key="l.id">
+<section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="more=l.id" @click="app.switchLayer(l.id)">
+<button @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
+<button class="layerName"><i :style="{background:app.badge(l.id)}"></i><span>{{app.group().indexOf(l)+1}} · {{l.title}}</span></button>
+<small>{{app.notes.filter(n=>n.layer===l.id).length}}</small><Lock v-if="l.locked"/><Check v-else-if="l.id===app.active?.id"/>
+<button @click.stop="more=more===l.id?'':l.id">•••</button>
+</section>
+<div v-if="more===l.id" class="actions chip" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="merge(l,false)">移至当前层</button><button @click="merge(l,true)">合并至当前层</button><button @click="remove(l)">删除</button></div>
+</template></div>
+<div class="layerOptions" v-if="app.active"><b>{{app.active.title}}</b>
+<label>标识颜色<input type="color" :value="app.badge(app.active.id)" @change="app.save({...app.active,badge:($event.target as HTMLInputElement).value})"></label>
+<label>透明度<input type="range" :value="app.active.opacity" @change="app.save({...app.active,opacity:+($event.target as HTMLInputElement).value})">{{app.active.opacity}}%</label>
+<label>历史层<input type="range" min="10" v-model.number="app.prefs.fade">{{app.prefs.fade}}%</label>
+<div class="actions"><button @click="ws.panes[ws.active].solo=!ws.panes[ws.active].solo">{{ws.panes[ws.active].solo?'显示全部':'独显'}}</button>
+<button @click="app.save({...app.active,locked:!app.active.locked})">{{app.active.locked?'解锁':'锁定'}}</button>
+<button class="removeLayer" :disabled="app.active.locked||layers.length===1" @click="remove(app.active)">删除</button></div></div>
+<details class="layerBin" v-if="bin.length"><summary>图层回收站 · {{bin.length}}</summary><div v-for="l in bin" :key="l.id" class="row">{{l.title}} <button @click="app.save({...l,inBin:false,deleted:false}).then(()=>app.switchLayer(l.id))">恢复</button></div></details>
+</template>
+<template v-else><div class="railTitle">{{app.title(app.key())}}</div><small>{{app.active?.title}} · {{list.length}} 条注释</small>
+<Note v-for="n in list" :key="n.id" :item="n" full/><p v-if="!list.length" class="empty dim">选中文字添加注释，双击选择整段。</p></template>
+</aside></template></div>
+</main></template>
+

@@ -1,0 +1,15 @@
+[submodule "ismism-realism"]
+	path = ismism-realism
+	url = https://github.com/asdf12306/ismism-realism.git
+[submodule "ismism-metaphysics"]
+	path = ismism-metaphysics
+	url = https://github.com/asdf12306/ismism-metaphysics.git
+[submodule "ismism-idealism"]
+	path = ismism-idealism
+	url = https://github.com/asdf12306/ismism-idealism.git
+[submodule "ismism-praxis"]
+	path = ismism-praxis
+	url = https://github.com/asdf12306/ismism-praxis.git
+[submodule "ismism-modernity"]
+	path = ismism-modernity
+	url = https://github.com/asdf12306/ismism-modernity.git

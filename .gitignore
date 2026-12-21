@@ -1,0 +1,17 @@
+/data/
+/vault/
+/index.html
+/app/python_lib/
+__pycache__/
+*.pyc
+.ruff_cache/
+*.db*
+*.sqlite*
+.env*
+*.log
+*.tmp
+*.zip
+*.exe
+*.pdb
+.vscode/
+.idea/

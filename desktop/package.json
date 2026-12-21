@@ -1,0 +1,32 @@
+{
+  "name": "study-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri build --debug --no-bundle"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@types/markdown-it": "^14.2.0",
+    "dompurify": "^3.5.2",
+    "fflate": "^0.8.4",
+    "lucide-vue-next": "^1.0.0",
+    "markdown-it": "^15.1.1",
+    "pinia": "^3.0.0",
+    "vis-data": "^8.0.6",
+    "vis-network": "^10.3.1",
+    "vue": "^3.5.0",
+    "entities": "^7.0.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.0.0",
+    "vue-tsc": "^3.0.0"
+  }
+}

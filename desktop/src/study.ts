@@ -1,0 +1,221 @@
+import {computed,ref,reactive,shallowRef,watch,watchEffect} from 'vue'
+import {defineStore} from 'pinia'
+import {read,call,useLibrary} from './bridge'
+import {fontDb} from './preferences'
+export interface Link {id:string;type:string}
+export interface Anchor {chapter:string;book:string;chapterTitle:string;quote:string;start:number;prefix:string;suffix:string}
+export interface Doc extends Partial<Anchor>{
+ kind:'layer'|'concept'|'note'|'preference'|'colors';id:string;rev?:number;created?:number;at?:number;title:string;
+ text?:string;layer?:string;scope?:string;visible?:boolean;opacity?:number;locked?:boolean;order?:number;
+ deleted?:boolean;inBin?:boolean;pending?:boolean;original?:string;badge?:string;color?:number;colors?:string[][];links?:Link[];markType?:'highlight'|'annotation'
+}
+export interface Pane{tabs:string[];pins:string[];layer:string;savedLayers:Record<string,string>;solo:boolean}
+interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;orders:Record<string,string[]>;layerOrder?:string[];tabs:string[];pins:string[]}
+type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
+export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
+interface Response{cursor:number;epoch:string;reset:boolean;history:Doc[];saved?:string;schedule?:Schedule;conflicts?:Conflict[];issues?:string[];changed?:number;at?:number}
+type Prefs={theme:number;mode:string;daytime:string;night:string;font:string;heading:string;ui:string;size:number;weight:number;line:number;space:number;gap:number;width:number;indent:boolean;justify:boolean;fade:number;strength:number;paints:Record<number,Record<number,string>>;tints:Record<number,Record<string,string>>}
+export const themes=[['纯白','#ffffff','#242424','#235f56','#f6f7f8'],['纸张','#f8f7f2','#292c28','#226454','#f1f0e9'],['羊皮纸','#f3e6ce','#493a2a','#874d29','#eaddc4'],['豆沙绿','#dce9dc','#273c30','#235744','#d1e0d1'],['深灰','#252629','#d7d8db','#95d7c4','#1d1e21'],['墨黑','#101112','#c8c9cc','#8ed4be','#18191b']]
+export const defaults:Prefs={theme:read('dark',false)?4:1,mode:'manual',daytime:'07:00',night:'19:00',font:'SimSun',heading:'SimSun',ui:'Microsoft YaHei',size:read('size',20),weight:400,line:1.95,space:0,gap:1.2,width:780,indent:false,justify:true,fade:60,strength:65,tints:{},paints:{}}
+export const date=(n?:number)=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'暂无'
+export const day=(n:number)=>new Date(n-new Date(n).getTimezoneOffset()*60000).toISOString().slice(0,10)
+export const put=(key:string,v:unknown)=>localStorage.setItem(key,JSON.stringify(v))
+export const uid=()=>crypto.randomUUID()
+export const scope=(d?:Doc)=>d?.scope||'ismism'
+export const locate=(s:string,x:Partial<Anchor>)=>{
+ const q=x.quote;if(!q)return -1
+ const first=s.indexOf(q);if(first<0||s.indexOf(q,first+1)<0)return first
+ let result=-1
+ for(let i=first;i>=0;i=s.indexOf(q,i+1))if(s.slice(0,i).endsWith(x.prefix||'')&&s.startsWith(x.suffix||'',i+q.length)){if(result!==-1)return -1;result=i}
+ return result
+}
+const initPane=():Pane=>({tabs:[],pins:[],layer:read('layer','first'),savedLayers:{},solo:false})
+export const useStudy=defineStore('study',()=>{
+ const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),chrome=ref(false)
+ let timer=0
+ function tip(s:unknown){message.value=String(s);clearTimeout(timer);timer=window.setTimeout(()=>message.value='',4000)}
+ const history=shallowRef<Doc[]>([]),at=ref(0),from=ref(''),to=ref(''),prefs=reactive<Prefs>({...structuredClone(defaults),...read('appearance',{})})
+ const profiles=ref(read<Record<string,Prefs>>('profiles',{}))
+ const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,orders:{},...read('work',{})})
+ ws.panes=[0,1].map(i=>({...initPane(),...(ws.panes?.[i]||(!i?{tabs:ws.tabs,pins:ws.pins}:{}))}))
+ const favorites=ref(read<string[]>('favorites',[])),log=ref(read<Record<string,Record<string,number>>>('readingLog',{}))
+ const fonts=ref(['SimSun','Microsoft YaHei','KaiTi','FangSong','SimHei','Noto Serif SC','Source Han Serif SC','Source Han Sans SC','STSong','PingFang SC','等线','Arial','Georgia','serif','sans-serif'])
+ async function addFont(name:string,bytes:ArrayBuffer,save=false){
+ const face=await new FontFace(name,bytes).load();document.fonts.add(face)
+ if(!fonts.value.includes(name))fonts.value.unshift(name)
+ if(save){const db=await fontDb();const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put({name,bytes},name);await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onerror=()=>no(tx.error)});db.close();prefs.font=name}
+ }
+ const now=ref(Date.now()),os=matchMedia('(prefers-color-scheme:dark)'),night=ref(os.matches)
+ os.onchange=e=>night.value=e.matches
+ const theme=computed(()=>{const t=new Date(now.value).toTimeString().slice(0,5),a=prefs.daytime,b=prefs.night
+ return prefs.mode==='manual'?prefs.theme:(prefs.mode==='system'?night.value:a<b?t<a||t>=b:t<a&&t>=b)?4:1})
+ watchEffect(()=>{
+ const k=theme.value,[,paper,ink,tone,rail]=themes[k]||themes[1]
+ document.body.classList.toggle('dark',k>=4)
+ const family=(s:string)=>['serif','sans-serif'].includes(s)?s:JSON.stringify(s)
+ for(const [key,v] of Object.entries({paper,ink,tone,rail,...prefs.tints[k],ui:family(prefs.ui),font:family(prefs.font),heading:family(prefs.heading),size:prefs.size+'px',leading:prefs.line,weight:prefs.weight,space:prefs.space+'px',gap:prefs.gap+'em',width:prefs.width+'px',indent:prefs.indent?'2em':'0',align:prefs.justify?'justify':'start'}))document.body.style.setProperty('--'+key,String(v))
+ })
+ const docs=computed(()=>{const map:Record<string,Doc>=Object.create(null);for(const d of history.value)if(!at.value||Number(d.at)<=at.value)map[d.id]=d;return map})
+ const live=computed(()=>Object.values(docs.value).filter(x=>!x.deleted))
+ const layers=computed(()=>live.value.filter(x=>x.kind==='layer').sort((a,b)=>(a.order||0)-(b.order||0)))
+ const notes=computed(()=>live.value.filter(x=>x.kind==='concept'||x.kind==='note'&&!docs.value[x.layer!]?.deleted).sort((a,b)=>b.at!-a.at!))
+ const colors=computed(()=>(docs.value.palette?.colors||[['重点原文','#eab308'],['概念定义','#3991ef'],['个人理解','#46b66a'],['疑问与批判','#f15757'],['跨章节关联','#ab71eb'],['待深入研究','#e88730']]).map(([n,c],i)=>[n,prefs.paints[theme.value]?.[i]||c]))
+ const chapters=computed(()=>lib.books.flatMap((b,v)=>b.chapters.map((c,i)=>({...c,i,v,book:b}))))
+ const by=computed(()=>Object.fromEntries(chapters.value.map(c=>[c.id,c])))
+ const key=(i=ws.active)=>i?ws.side:ws.last
+ const doc=(k:string)=>k?.startsWith('n-')?docs.value[k.slice(2)]:undefined
+ const title=(k:string)=>by.value[k]?.title||doc(k)?.title||'书架'
+ const bookScope=(i=ws.active)=>by.value[key(i)]?.book.scope|| (doc(key(i))?.layer?scope(docs.value[doc(key(i))!.layer!]):'ismism')
+ const group=(i=ws.active)=>layers.value.filter(l=>scope(l)===bookScope(i))
+ const owner=(i=ws.active,area=bookScope(i))=>{
+ const p=ws.panes[i],choices=layers.value.filter(x=>scope(x)===area)
+ return choices.find(x=>x.id===p.layer)||choices.find(x=>x.id===p.savedLayers[area])||choices[0]
+ }
+ const active=computed(()=>owner())
+ function switchLayer(id:string,i=ws.active){const p=ws.panes[i];if(!id)return;p.layer=id;p.savedLayers[scope(docs.value[id])]=id;if(!at.value)put('layer',id)}
+ function badge(id:string){return docs.value[id]?.badge||['#328a74','#bf7040','#5386cf','#9854a3','#aa8c24','#c35c6c'][Math.max(0,Object.values(docs.value).filter(x=>x.kind==='layer').findIndex(x=>x.id===id))%6]}
+ const linked=computed(()=>new Set(notes.value.flatMap(n=>(n.links||[]).map(e=>e.id))))
+ const ink=(n:Doc)=>n.kind==='note'&&!!n.quote&&!n.text&&!n.links?.length&&n.markType!=='annotation'&&!linked.value.has(n.id)
+ function edges(n:Doc){
+ const links=[...(n.links||[])]
+ for(const m of (n.text||'').matchAll(/\[\[([^\]|]+)(?:\|.*?)?\]\]/g)){
+ const y=notes.value.find(x=>x.kind==='concept'&&x.title===m[1])
+ if(y&&!links.some(l=>l.id===y.id))links.push({type:'引用',id:y.id})
+ }return links
+ }
+ function visible(n:Doc,i=ws.active):boolean{
+ if(n.deleted)return false
+ if(n.kind==='concept'){const related=notes.value.filter(x=>x.kind==='note'&&edges(x).some(e=>e.id===n.id));return !related.length||related.some(x=>visible(x,i))}
+ const l=docs.value[n.layer!],a=owner(i,scope(l))
+ return !!l&&!!a&&!l.deleted&&l.visible!==false&&layers.value.indexOf(l)<=layers.value.indexOf(a)&&(!ws.panes[i].solo||scope(l)!==bookScope(i)||l.id===a.id)&&(!from.value||day(n.created!)>=from.value)&&(!to.value||day(n.created!)<=to.value)
+ }
+ const editable=(d:Doc)=>!at.value&&(d.kind==='concept'||(d.layer===active.value?.id&&!active.value?.locked))
+ const schedule=ref<Schedule>({enabled:true,interval:30,backup:true,restored:false,error:'',backupAt:0}),conflicts=ref<Conflict[]>([]),issues=ref<string[]>([]),lastSync=ref(0)
+ const syncLabel=computed(()=>{const n=issues.value.length+conflicts.value.length;return n?'同步 · '+n:schedule.value.restored?'同步暂停':'同步'})
+ let epoch='',cursor=0,queue=Promise.resolve()
+ function request(op:string,extra:Record<string,unknown>={}){
+ const run=queue.then(async()=>{
+ const r=await call<Response>({op,...extra,epoch,since:cursor})
+ if(r.history){if(r.reset||r.history.length)history.value=r.reset?r.history:[...history.value,...r.history];epoch=r.epoch;cursor=r.cursor}
+ if(r.schedule){schedule.value=r.schedule;conflicts.value=r.conflicts||[];issues.value=r.issues||[];lastSync.value=r.at||0}
+ return r
+ })
+ queue=run.then(()=>{},()=>{})
+ return run
+ }
+ async function save(...items:Doc[]){
+ if(at.value)throw Error('历史回放为只读')
+ const r=await request('save',{items});return r.saved!
+ }
+ const syncing=ref(false)
+ async function sync(decision?:unknown){
+ if(syncing.value)return
+ if(schedule.value.restored&&!confirm('恢复后首次同步。将检查现有 Markdown 文件，差异需确认。继续吗？'))return
+ syncing.value=true
+ try{const r=await request('sync',{decision});open('sync');tip('已检查知识库，更新 '+r.changed+' 个文件')}finally{syncing.value=false}
+ }
+ const trail=ref(read<{key:string;top:number}[][]>('trail',[])),trailAt=ref(read('trailAt',-1))
+ const jumpTarget=ref<{id?:string;term?:string;index?:number;time:number;i:number}>()
+ function open(name:string,id=''){dialog.value=name;dialogId.value=id}
+ function close(){dialog.value='';dialogId.value=''}
+ function bookDialog(name:string,i:number){open(name,String(i))}
+ async function archive(i:number,archive:boolean){await call({op:'archive',id:lib.books[i].slug,archive});close();await lib.start()}
+ function valid(k:string){return !!by.value[k]||!!doc(k)&&!doc(k)?.deleted}
+ function activate(i:number){ws.active=i;const a=owner(i);if(a&&ws.panes[i].layer!==a.id)switchLayer(a.id,i)}
+ function go(k:string,i=0,push=true){
+ if(k!=='home'&&!valid(k))return tip('未找到原章节，可在注释中心重新定位')
+ close()
+ if(!lib.home&&push&&!at.value){
+ const spot=Array.from(document.querySelectorAll<HTMLElement>('.pane'),p=>({key:p.dataset.key!,top:p.scrollTop}))
+ if(spot.length)trail.value[trailAt.value]=spot
+ }
+ if(k==='home'){lib.home=true;ws.last='home';ws.active=0;return}
+ if(lib.home)i=0
+ lib.home=false
+ if(i)ws.side=k;else ws.last=k
+ const pane=ws.panes[i];if(!pane.tabs.includes(k))pane.tabs.push(k)
+ if(scope(docs.value[pane.layer])!==bookScope(i))pane.solo=false
+ activate(i)
+ const c=by.value[k];if(c&&!at.value){lib.last=k;put('last',k);put('last-'+c.book.slug,k);put('volume',c.v)}
+ if(push&&!at.value){
+ trail.value=trail.value.slice(0,trailAt.value+1).concat([[ws.last,ws.side].filter(Boolean).map((key,i)=>({key,top:read('scroll-'+i+key,0) }))]).slice(-100);trailAt.value=trail.value.length-1
+ }
+ }
+ function back(dir:number){
+ const idx=trailAt.value+dir,t=trail.value[idx];if(!t||!valid(t[0].key))return
+ trailAt.value=idx;ws.side=t[1]?.key||''
+ t.forEach((x,i)=>put('scroll-'+i+x.key,x.top))
+ go(t[0].key,0,false);jumpTarget.value={i:0,time:Date.now()}
+ }
+ const selected=ref(''),repair=ref(''),linkStart=ref(''),draft=ref<Doc>(),query=ref('')
+ function jump(d:Doc,i=ws.active){
+ if(!d.chapter)return go('n-'+d.id,i)
+ if(!by.value[d.chapter]||d.pending)return open('rematch',d.id)
+ if(docs.value[d.layer!]?.visible===false)return tip('请先显示该图层')
+ from.value=to.value='';selected.value=d.id;ws.layers=false;ws.right=true;ws.focus=false
+ go(d.chapter,i);if(!visible(d,ws.active))switchLayer(d.layer!)
+ jumpTarget.value={i:ws.active,time:Date.now(),id:d.id}
+ }
+ function edit(existing?:Doc,anchor?:Partial<Anchor>,kind:Doc['kind']='note',links:Link[]=[]){
+ if(at.value||existing&&!editable(existing)||kind==='note'&&!existing&&(!active.value||active.value.locked||active.value.visible===false))return tip('请先切换到可编辑的图层')
+ draft.value=existing?structuredClone(existing):{kind,id:uid(),title:anchor?.quote?.slice(0,24).replace(/\s+/g,' ')||'',text:'',links,markType:'annotation',color:0,...(kind==='note'?{layer:active.value?.id}:{}),...anchor}
+ open('edit',draft.value.id)
+ }
+ const cache=new Map<string,string>()
+ async function checkPositions(){
+ const grouped=new Map<string,Doc[]>()
+ for(const n of notes.value)if(n.chapter&&n.quote&&!docs.value[n.layer!]?.locked){const batch=grouped.get(n.chapter)||[];batch.push(n);grouped.set(n.chapter,batch)}
+ for(const [k,list] of grouped){
+ if(at.value)return
+ const el=document.createElement('div')
+ if(by.value[k]){const {clean}=await import('./marks');el.innerHTML=clean(await body(k))}
+ const changed=list.filter(n=>docs.value[n.id]?.rev===n.rev&&!!n.pending!==(locate(el.textContent||'',n)<0)).map(n=>({...n,pending:!n.pending}))
+ if(changed.length)await save(...changed)
+ await new Promise(r=>setTimeout(r,20))
+ }
+ }
+ async function body(k:string){if(!cache.has(k)){const data=await call<Record<string,string>>({op:'chapters',ids:[k]});if(!data[k])throw Error('章节不存在');cache.set(k,data[k])}return cache.get(k)!}
+ let prior:Work|undefined
+ function time(t:number){
+ if(t&&!at.value)prior=JSON.parse(JSON.stringify(ws))
+ at.value=t
+ if(!t&&prior){Object.assign(ws,prior);prior=undefined}
+ close()
+ }
+ watchEffect(()=>{lib.title=docs.value.libraryName?.title||'我的书房';document.title=lib.home?lib.title:title(key())+' · '+lib.title;document.body.classList.toggle('reading',!lib.home&&lib.started)})
+ watch(ws,()=>{if(!at.value&&lib.started)put('work',ws)},{deep:true})
+ watch(prefs,()=>put('appearance',prefs),{deep:true})
+ watch(profiles,()=>put('profiles',profiles.value),{deep:true})
+ watch(favorites,()=>put('favorites',favorites.value),{deep:true})
+ watch([trail,trailAt],()=>{put('trail',trail.value);put('trailAt',trailAt.value)},{deep:true})
+ function favorite(k:string){favorites.value=favorites.value.includes(k)?favorites.value.filter(id=>id!==k):[...favorites.value,k]}
+ async function init(){
+ lib.error='';lib.home=true
+ await lib.start();if(lib.error)return
+ await request('load')
+ lib.progress=read('progressV3',{});lib.last=read('last','')
+ if(!valid(ws.side))ws.side=''
+ if(valid(ws.last))go(ws.last,0,false)
+ request('status').catch(tip)
+ setTimeout(()=>checkPositions().catch(tip),800)
+ const db=await fontDb();const q=db.transaction('fonts').objectStore('fonts').getAll()
+ q.onsuccess=()=>q.result.forEach(f=>addFont(f.name,f.bytes).catch(tip));db.close()
+ }
+ let lastActivity=Date.now()
+ for(const e of ['pointerdown','wheel','keydown'])document.addEventListener(e,()=>lastActivity=Date.now(),{passive:true})
+ setInterval(()=>{now.value=Date.now();if(lib.started&&!at.value)request('status').catch(tip)},5000)
+ setInterval(()=>{if(lib.home||!document.hasFocus()||document.hidden||dialog.value||at.value||!by.value[key()]||Date.now()-lastActivity>180000)return
+ const row=log.value[day(Date.now())]??={};row[key()]=(row[key()]||0)+15;put('readingLog',log.value)
+ },15000)
+ let hide=0
+ document.addEventListener('pointermove',e=>{if(ws.focus&&e.clientY<90){chrome.value=true;clearTimeout(hide);hide=window.setTimeout(()=>chrome.value=false,2400)}})
+ document.addEventListener('keydown',e=>{
+ if(dialog.value||document.querySelector('dialog[open]')||(e.target as Element)?.closest('input,textarea,select'))return
+ if(e.key==='/'||e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();query.value='';open('search')}
+ if(e.altKey){if(e.key==='1')ws.left=!ws.left;if(e.key==='2')ws.right=!ws.right;if(e.key.toLowerCase()==='f')ws.focus=!ws.focus;if(e.key.toLowerCase()==='g')open('graph')
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();back(e.key==='ArrowLeft'?-1:1)}}
+ if(e.key==='Escape')ws.focus=false
+ })
+ return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,colors,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,edit,draft,query,body,time,chrome}
+})
+

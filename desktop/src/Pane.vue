@@ -1,0 +1,176 @@
+<script setup lang="ts">
+import {computed,ref,nextTick,watch,onMounted,onBeforeUnmount} from 'vue'
+import {Bookmark,Library,Columns2,X,Pin} from 'lucide-vue-next'
+import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
+import {useLibrary,read} from './bridge'
+import {clean,anchor,stroke,paint,pen,lastInk} from './marks'
+import Note from './Note.vue'
+const {i}=defineProps<{i:number}>()
+const app=useStudy(),lib=useLibrary(),ws=app.ws
+const slot=ws.panes[i],key=computed(()=>app.key(i)),c=computed(()=>app.by[key.value])
+const pane=ref<HTMLElement>(),article=ref<HTMLElement>(),pct=ref(0),source=ref(''),busy=ref(false)
+const marks=computed(()=>app.notes.filter(x=>x.chapter===key.value&&app.visible(x,i)))
+const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived))
+const pos=computed(()=>pages.value.findIndex(x=>x.id===key.value))
+const pop=ref<HTMLElement>(),pick=ref<Anchor>(),related=ref<Doc[]>([]),fixed=ref(false)
+let wait=0,saveTimer=0,lastKey='',ticket=0,raw='',top=0
+function later(){wait=window.setTimeout(selection,18)}
+function cancel(){clearTimeout(wait)}
+function copy(){if(pick.value)navigator.clipboard.writeText(pick.value.quote);hide()}
+function hide(){clearTimeout(wait);pick.value=undefined;related.value=[]}
+function dismiss(e:Event){if(!pop.value?.contains(e.target as Node))hide()}
+function place(rect:DOMRect){
+ nextTick(()=>{const el=pop.value;if(!el)return
+ el.style.left=Math.max(6,Math.min(innerWidth-el.offsetWidth-6,rect.left))+'px'
+ el.style.top=Math.max(6,rect.top>el.offsetHeight+12?rect.top-el.offsetHeight-6:Math.min(rect.bottom+6,innerHeight-el.offsetHeight-6))+'px'})
+}
+function selection(){
+ if(app.dialog||app.at||!article.value)return
+ const sel=getSelection()
+ if(!sel||!sel.rangeCount||sel.isCollapsed)return
+ const r=sel.getRangeAt(0)
+ if(!article.value.contains(r.startContainer)||!article.value.contains(r.endContainer)||!r.toString().trim())return
+ clearTimeout(wait)
+ const pre=r.cloneRange();pre.selectNodeContents(article.value);pre.setEnd(r.startContainer,r.startOffset)
+ const start=pre.toString().length
+ pick.value=anchor(c.value,raw,start,start+r.toString().length)
+ fixed.value=true;related.value=[]
+ if(pen.value&&!app.repair)return color(lastInk.value)
+ place(r.getBoundingClientRect())
+}
+function paragraph(e:MouseEvent){
+ const el=(e.target as HTMLElement).closest('p,li,h2')
+ if(el){getSelection()?.selectAllChildren(el);selection()}
+}
+async function color(n:number){
+ if(!pick.value||busy.value)return
+ const a=pick.value;busy.value=true;hide();getSelection()?.removeAllRanges()
+ try{await stroke(c.value,raw,a,n)}finally{busy.value=false}
+}
+function inspect(e:MouseEvent,clicked=false){
+ const el=(e.target as HTMLElement).closest('mark[data-ids]') as HTMLElement|null
+ if(!el||!getSelection()?.isCollapsed||!clicked&&fixed.value&&(pick.value||related.value.length))return
+ clearTimeout(wait)
+ const show=()=>{
+ if(!el.isConnected||!getSelection()?.isCollapsed)return
+ related.value=el.dataset.ids!.split(' ').map(k=>app.docs[k]).filter(Boolean)
+ fixed.value=clicked
+ const note=related.value.find(x=>!app.ink(x)),fill=related.value.find(x=>app.ink(x)&&x.layer===app.owner(i)?.id)
+ if(clicked&&note){app.selected=note.id;ws.layers=false;ws.right=true;nextTick(()=>document.querySelector('.annotations .chosen')?.scrollIntoView({block:'nearest'}))}
+ if(clicked&&fill&&app.editable(fill)){const start=locate(raw,fill);pick.value=anchor(c.value,raw,start,start+fill.quote!.length)}
+ place(el.getBoundingClientRect())
+ }
+ if(clicked)show();else wait=window.setTimeout(show,300)
+}
+function leave(){clearTimeout(wait);if(!fixed.value)wait=window.setTimeout(hide,230)}
+async function connect(){
+ const a=pick.value;if(!a)return
+ const id=uid()
+ await app.save({...a,id,kind:'note',title:a.quote.slice(0,24).replace(/\s/g,' '),text:'',markType:'annotation',layer:app.active.id,links:app.linkStart?[{id:app.linkStart,type:'关联'}]:[]})
+ app.linkStart=app.linkStart?'':id;app.tip(app.linkStart?'请在目标原文选词并完成关联':'双向关联已建立');hide()
+}
+async function rebind(){
+ const x=app.docs[app.repair]
+ if(!app.group(i).some(l=>l.id===x.layer))return app.tip('请回到原书重新选择')
+ await app.save({...x,...pick.value,pending:false,original:x.original||x.quote})
+ app.repair='';hide()
+}
+function repaint(){
+ const root=article.value;if(!root||!source.value)return
+ root.innerHTML=source.value;raw=root.textContent||''
+ paint(root,marks.value,i,app)
+}
+function flush(){
+ if(lastKey&&!app.at){put('scroll-'+i+lastKey,top);put('progressV3',lib.progress)}
+}
+function scroll(){
+ const p=pane.value;if(!p||!lastKey)return
+ hide();top=p.scrollTop
+ const ratio=top/Math.max(1,p.scrollHeight-p.clientHeight)
+ pct.value=Math.min(100,Math.round(100*ratio))
+ if(!app.at){if(c.value&&pct.value>(lib.progress[lastKey]||0))lib.progress[lastKey]=pct.value
+ clearTimeout(saveTimer);saveTimer=window.setTimeout(flush,180)}
+ if(ws.side===ws.last&&ws.link){
+ const other=document.querySelector<HTMLElement>('.pane[data-side="'+(1-i)+'"]')
+ if(other){const target=ratio*(other.scrollHeight-other.clientHeight);if(Math.abs(other.scrollTop-target)>1)other.scrollTop=target}
+ }
+}
+function reveal(){
+ const root=article.value,p=pane.value,t=app.jumpTarget
+ if(!p||!root||!t||t.i!==i)return
+ if(t.id){
+ const mark=root.querySelector<HTMLElement>('mark[data-ids~="'+CSS.escape(t.id)+'"]')
+ if(mark){mark.scrollIntoView({block:'center'});mark.animate([{outline:'3px solid #dc8930'},{outline:'3px solid transparent'}],1600)}
+ else app.open('rematch',t.id)
+ }else if(t.term){
+ let k=-1;const text=raw.toLowerCase(),q=t.term.toLowerCase()
+ for(let n=0;n<=(t.index||0);n++){k=text.indexOf(q,k<0?0:k+q.length);if(k<0)return}
+ const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),r=new Range();let off=0
+ while(w.nextNode()){const node=w.currentNode as Text
+ if(k>=off&&k<off+node.length)r.setStart(node,k-off)
+ if(k+q.length>off&&k+q.length<=off+node.length){r.setEnd(node,k+q.length-off);break}
+ off+=node.length}
+ p.scrollTop+=r.getBoundingClientRect().top-p.getBoundingClientRect().top-p.clientHeight*.35
+ CSS.highlights.set('match',new Highlight(r));setTimeout(()=>CSS.highlights.delete('match'),8000)
+ }else p.scrollTop=read('scroll-'+i+key.value,0)
+ app.jumpTarget=undefined
+}
+let loading=false
+async function load(k:string){
+ const seq=++ticket;flush();hide();lastKey='';source.value='';loading=true
+ if(!app.by[k]){loading=false;return}
+ const html=await app.body(k)
+ if(seq!==ticket)return
+ source.value=clean(html);await nextTick();if(seq!==ticket||!pane.value)return
+ repaint();lastKey=k;top=read('scroll-'+i+k,0);pane.value.scrollTop=top
+ pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
+ loading=false;reveal()
+}
+watch(key,load)
+watch(()=>app.jumpTarget,()=>nextTick(()=>{if(!loading)reveal()}))
+watch([marks,()=>app.colors,()=>app.prefs.fade,()=>app.prefs.strength,()=>ws.diff,()=>ws.panes.map(x=>x.layer)],()=>{if(!loading)repaint()},{flush:'post'})
+function keys(e:KeyboardEvent){
+ if(e.key==='Escape'){hide();pen.value=false}
+ if(i!==ws.active||app.dialog||!pick.value)return
+ if(/^[1-6]$/.test(e.key))color(+e.key-1)
+ if(e.key==='Delete')color(-1)
+}
+onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys);window.addEventListener('pagehide',flush)})
+onBeforeUnmount(()=>{ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys);window.removeEventListener('pagehide',flush)})
+function closeTab(k:string){slot.tabs=slot.tabs.filter(id=>id!==k);if(k===key.value){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,i);else if(i)closeSide();else app.go('home')}}
+function closeSide(){ws.side='';app.activate(0)}
+function drop(e:DragEvent,target?:string){
+ const k=e.dataTransfer?.getData('study-tab')
+ if(!k||!app.by[k]&&!app.doc(k)||target===k)return
+ slot.tabs=slot.tabs.filter(x=>x!==k);slot.tabs.splice(target?slot.tabs.indexOf(target):slot.tabs.length,0,k)
+ const other=ws.panes[1-i];if(other.tabs.includes(k)&&!other.pins.includes(k)&&other.tabs.length>1){other.tabs=other.tabs.filter(x=>x!==k);if(app.key(1-i)===k)app.go(other.tabs[0],1-i)}
+ app.go(k,i)
+}
+</script>
+<template>
+<section class="frame" :class="{focused:i===ws.active}" @pointerdown="app.activate(i)">
+<div class="tabs" @dragover.prevent @drop.prevent="drop($event)">
+<div v-for="k in slot.tabs" :key="k" :class="{here:k===key}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',k)" @drop.prevent.stop="drop($event,k)">
+<button class="tool" :class="{active:slot.pins.includes(k)}" title="固定" @click="slot.pins=slot.pins.includes(k)?slot.pins.filter(x=>x!==k):[...slot.pins,k]"><Pin/></button>
+<a :title="app.title(k)" @click="app.go(k,i)">{{app.title(k)}}</a><button class="tool" title="对照" @click="app.go(k,1-i)"><Columns2/></button>
+<button v-if="!slot.pins.includes(k)" class="tool" @click="closeTab(k)"><X/></button></div></div>
+<div class="toolbar panehead"><button v-if="i" title="关闭分屏" @click="closeSide"><X/></button><button v-else @click="app.go('home')" title="返回书房"><Library/></button>
+<small class="bookHint">{{c?.book.name||'笔记'}}</small>
+<select :value="app.owner(i)?.id" class="layerpick" @change="app.switchLayer(($event.target as HTMLSelectElement).value,i)"><option v-for="l in app.group(i)" :key="l.id" :value="l.id">{{l.title}}{{l.locked?' · 已锁定':''}}</option></select>
+<span class="push"></span><button v-if="c" @click="lib.progress[key]=lib.progress[key]===100?0:100;put('progressV3',lib.progress)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
+<button v-if="c" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small>{{pct}}%</small></div>
+<div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
+<article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="inspect($event,true)"></article>
+<Note v-else-if="app.doc(key)&&app.visible(app.doc(key)!,i)" :item="app.doc(key)!" full/>
+<footer v-if="c"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i)">下一章 →</button></footer>
+</div></div><div class="positionBar" :style="{transform:'scaleX('+pct/100+')'}"></div>
+<Teleport to="body"><div v-if="pick||related.length" ref="pop" id="pop" @mouseenter="cancel" @mouseleave="leave">
+<button class="detail" v-for="d in related" :key="d.id" @click="app.switchLayer(d.layer!,i);if(!app.ink(d))app.jump(d,i);hide()"><i :style="{background:app.badge(d.layer!)}"/><span>{{app.docs[d.layer!]?.title}} · {{app.owner(i)?.id===d.layer?'当前':'历史'}} · {{app.ink(d)?app.colors[d.color||0][0]:'注释'}}<small>{{date(d.created)}}　{{d.text?.slice(0,45)}}</small></span></button>
+<div v-if="pick" class="swatches"><button v-if="app.repair" @click="rebind">确认重新定位</button>
+<template v-else><button class="dot" v-for="([name,col],j) in app.colors" :key="j" :style="{background:col}" :title="name" :data-last="lastInk===j" @click="color(j)"></button>
+<button @click="color(-1)">擦除</button><button @click="app.edit(undefined,pick);hide()">注释</button><button @click="connect">{{app.linkStart?'完成关联':'关联'}}</button>
+<button @click="copy">复制</button><button @click="app.query=pick.quote.slice(0,160);app.open('search');hide()">检索</button><button @click="pen=true;color(lastInk)">连续</button></template></div>
+</div></Teleport>
+</section>
+</template>
+
