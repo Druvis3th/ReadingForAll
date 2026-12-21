@@ -10,10 +10,11 @@ export interface Doc extends Partial<Anchor>{
  deleted?:boolean;inBin?:boolean;pending?:boolean;original?:string;badge?:string;color?:number;colors?:string[][];links?:Link[];markType?:'highlight'|'annotation'
 }
 export interface Pane{tabs:string[];pins:string[];layer:string;savedLayers:Record<string,string>;solo:boolean}
-interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;orders:Record<string,string[]>;layerOrder?:string[];tabs:string[];pins:string[]}
+interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;layerOrder?:string[];tabs:string[];pins:string[]}
 type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
 export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
-interface Response{cursor:number;epoch:string;reset:boolean;history:Doc[];saved?:string;schedule?:Schedule;conflicts?:Conflict[];issues?:string[];changed?:number;at?:number}
+export interface ProtocolStatus{enabled:boolean;registered:boolean;exe:string;pending:string;error?:string}
+interface Response{cursor:number;epoch:string;reset:boolean;history?:Doc[];state?:unknown;saved?:string;schedule?:Schedule;conflicts?:Conflict[];issues?:string[];changed?:number|boolean;at?:number;state_updated_at?:number}
 type Prefs={theme:number;mode:string;daytime:string;night:string;font:string;heading:string;ui:string;size:number;weight:number;line:number;space:number;gap:number;width:number;indent:boolean;justify:boolean;fade:number;strength:number;paints:Record<number,Record<number,string>>;tints:Record<number,Record<string,string>>}
 export const themes=[['纯白','#ffffff','#242424','#235f56','#f6f7f8'],['纸张','#f8f7f2','#292c28','#226454','#f1f0e9'],['羊皮纸','#f3e6ce','#493a2a','#874d29','#eaddc4'],['豆沙绿','#dce9dc','#273c30','#235744','#d1e0d1'],['深灰','#252629','#d7d8db','#95d7c4','#1d1e21'],['墨黑','#101112','#c8c9cc','#8ed4be','#18191b']]
 export const defaults:Prefs={theme:read('dark',false)?4:1,mode:'manual',daytime:'07:00',night:'19:00',font:'SimSun',heading:'SimSun',ui:'Microsoft YaHei',size:read('size',20),weight:400,line:1.95,space:0,gap:1.2,width:780,indent:false,justify:true,fade:60,strength:65,tints:{},paints:{}}
@@ -36,9 +37,11 @@ export const useStudy=defineStore('study',()=>{
  function tip(s:unknown){message.value=String(s);clearTimeout(timer);timer=window.setTimeout(()=>message.value='',4000)}
  const history=shallowRef<Doc[]>([]),at=ref(0),from=ref(''),to=ref(''),prefs=reactive<Prefs>({...structuredClone(defaults),...read('appearance',{})})
  const profiles=ref(read<Record<string,Prefs>>('profiles',{}))
- const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,orders:{},...read('work',{})})
+ const savedWork=read<Record<string,unknown>>('work',{})
+ delete savedWork.orders
+ const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,...savedWork})
  ws.panes=[0,1].map(i=>({...initPane(),...(ws.panes?.[i]||(!i?{tabs:ws.tabs,pins:ws.pins}:{}))}))
- const favorites=ref(read<string[]>('favorites',[])),log=ref(read<Record<string,Record<string,number>>>('readingLog',{}))
+ const favorites=computed(()=>lib.state.favorites),log=computed(()=>lib.state.reading_log)
  const fonts=ref(['SimSun','Microsoft YaHei','KaiTi','FangSong','SimHei','Noto Serif SC','Source Han Serif SC','Source Han Sans SC','STSong','PingFang SC','等线','Arial','Georgia','serif','sans-serif'])
  async function addFont(name:string,bytes:ArrayBuffer,save=false){
  const face=await new FontFace(name,bytes).load();document.fonts.add(face)
@@ -59,7 +62,10 @@ export const useStudy=defineStore('study',()=>{
  const live=computed(()=>Object.values(docs.value).filter(x=>!x.deleted))
  const layers=computed(()=>live.value.filter(x=>x.kind==='layer').sort((a,b)=>(a.order||0)-(b.order||0)))
  const notes=computed(()=>live.value.filter(x=>x.kind==='concept'||x.kind==='note'&&!docs.value[x.layer!]?.deleted).sort((a,b)=>b.at!-a.at!))
- const colors=computed(()=>(docs.value.palette?.colors||[['重点原文','#eab308'],['概念定义','#3991ef'],['个人理解','#46b66a'],['疑问与批判','#f15757'],['跨章节关联','#ab71eb'],['待深入研究','#e88730']]).map(([n,c],i)=>[n,prefs.paints[theme.value]?.[i]||c]))
+ const defaultColors=[['重点原文','#eab308'],['概念定义','#3991ef'],['个人理解','#46b66a'],['疑问与批判','#f15757'],['跨章节关联','#ab71eb'],['待深入研究','#e88730']]
+ const rawColors=computed(()=>(docs.value.palette?.colors||defaultColors).map(([n,c])=>[n,c] as [string,string]))
+ const colors=computed(()=>rawColors.value.map(([n,c],i)=>[n,prefs.paints[theme.value]?.[i]||c]))
+ const themePaintOverrides=computed(()=>Object.keys(prefs.paints?.[theme.value]||{}).length>0)
  const chapters=computed(()=>lib.books.flatMap((b,v)=>b.chapters.map((c,i)=>({...c,i,v,book:b}))))
  const by=computed(()=>Object.fromEntries(chapters.value.map(c=>[c.id,c])))
  const key=(i=ws.active)=>i?ws.side:ws.last
@@ -94,9 +100,11 @@ export const useStudy=defineStore('study',()=>{
  const syncLabel=computed(()=>{const n=issues.value.length+conflicts.value.length;return n?'同步 · '+n:schedule.value.restored?'同步暂停':'同步'})
  let epoch='',cursor=0,queue=Promise.resolve()
  function request(op:string,extra:Record<string,unknown>={}){
- const run=queue.then(async()=>{
- const r=await call<Response>({op,...extra,epoch,since:cursor})
- if(r.history){if(r.reset||r.history.length)history.value=r.reset?r.history:[...history.value,...r.history];epoch=r.epoch;cursor=r.cursor}
+  const run=queue.then(async()=>{
+  await lib.flushState()
+  const r=await call<Response>({op,...extra,epoch,since:cursor})
+  if(r.state)lib.applyLoadedState(r.state)
+  if(r.history){if(r.reset||r.history.length)history.value=r.reset?r.history:[...history.value,...r.history];epoch=r.epoch;cursor=r.cursor}
  if(r.schedule){schedule.value=r.schedule;conflicts.value=r.conflicts||[];issues.value=r.issues||[];lastSync.value=r.at||0}
  return r
  })
@@ -136,7 +144,7 @@ export const useStudy=defineStore('study',()=>{
  const pane=ws.panes[i];if(!pane.tabs.includes(k))pane.tabs.push(k)
  if(scope(docs.value[pane.layer])!==bookScope(i))pane.solo=false
  activate(i)
- const c=by.value[k];if(c&&!at.value){lib.last=k;put('last',k);put('last-'+c.book.slug,k);put('volume',c.v)}
+  const c=by.value[k];if(c&&!at.value){lib.rememberRead(k,c.book.slug).catch(tip);put('volume',c.v)}
  if(push&&!at.value){
  trail.value=trail.value.slice(0,trailAt.value+1).concat([[ws.last,ws.side].filter(Boolean).map((key,i)=>({key,top:read('scroll-'+i+key,0) }))]).slice(-100);trailAt.value=trail.value.length-1
  }
@@ -148,6 +156,49 @@ export const useStudy=defineStore('study',()=>{
  go(t[0].key,0,false);jumpTarget.value={i:0,time:Date.now()}
  }
  const selected=ref(''),repair=ref(''),linkStart=ref(''),draft=ref<Doc>(),query=ref('')
+ const protocol=ref<ProtocolStatus>({enabled:true,registered:false,exe:'',pending:'',error:''})
+ async function protocolCall(action:string){
+  try{
+   const r=await call<Partial<ProtocolStatus>>({op:'protocol',action})
+   protocol.value={...protocol.value,...r,error:r.error||''}
+   return protocol.value
+  }catch(e){protocol.value={...protocol.value,error:String(e)};throw e}
+ }
+ const refreshProtocol=()=>protocolCall('status')
+ const setProtocol=(enabled:boolean)=>protocolCall(enabled?'enable':'disable')
+ const cleanupProtocol=()=>protocolCall('cleanup')
+ async function consumeProtocol(){const s=await protocolCall('consume');const key=s.pending||'';protocol.value={...protocol.value,pending:''};return key}
+ function protocolTarget(payload:unknown):string{
+  let raw=''
+  if(typeof payload==='string')raw=payload
+  else if(payload&&typeof payload==='object'){
+   const o=payload as Record<string,unknown>
+   raw=[o.key,o.path,o.url].find((x):x is string=>typeof x==='string')||''
+  }
+  raw=raw.trim()
+  if(/^studyreader:\/\//i.test(raw)){
+   try{const u=new URL(raw),part=u.pathname.split('/').filter(Boolean)[0]||''
+    raw=u.hostname==='note'&&part?'n-'+part:decodeURIComponent(part)
+   }catch{return ''}
+  }
+  return /^[A-Za-z0-9_-]{1,120}$/.test(raw)?raw:''
+ }
+ function navigateExternal(payload:unknown):boolean{
+  const key=protocolTarget(payload)
+  if(!key){tip('协议链接无效或缺少目标');return false}
+  const c=by.value[key]
+  if(c){
+   if(c.book.archived){tip('图书已归档，无法打开：'+c.book.name);return false}
+   go(key);tip('已打开：'+c.book.name+' · '+c.title);return true
+  }
+  const d=key.startsWith('n-')?doc(key):docs.value[key]
+  if(!d||d.deleted){tip('未找到目标章节或笔记');return false}
+  const book=d.chapter?by.value[d.chapter]?.book:undefined
+  if(book?.archived){tip('图书已归档，无法打开：'+book.name);return false}
+  if(d.chapter)jump(d);else go('n-'+d.id)
+  tip('已打开：'+d.title)
+  return true
+ }
  function jump(d:Doc,i=ws.active){
  if(!d.chapter)return go('n-'+d.id,i)
  if(!by.value[d.chapter]||d.pending)return open('rematch',d.id)
@@ -186,14 +237,15 @@ export const useStudy=defineStore('study',()=>{
  watch(ws,()=>{if(!at.value&&lib.started)put('work',ws)},{deep:true})
  watch(prefs,()=>put('appearance',prefs),{deep:true})
  watch(profiles,()=>put('profiles',profiles.value),{deep:true})
- watch(favorites,()=>put('favorites',favorites.value),{deep:true})
  watch([trail,trailAt],()=>{put('trail',trail.value);put('trailAt',trailAt.value)},{deep:true})
- function favorite(k:string){favorites.value=favorites.value.includes(k)?favorites.value.filter(id=>id!==k):[...favorites.value,k]}
+ function favorite(k:string){return lib.toggleFavorite(k)}
  async function init(){
  lib.error='';lib.home=true
  await lib.start();if(lib.error)return
- await request('load')
- lib.progress=read('progressV3',{});lib.last=read('last','')
+  await request('load')
+   let migrated=false
+   try{migrated=await lib.migrateLegacyState()}catch(e){tip('旧阅读数据暂未迁入，稍后会重试：'+e)}
+   if(migrated||localStorage.getItem('stateMigratedV2')==='true')put('work',ws)
  if(!valid(ws.side))ws.side=''
  if(valid(ws.last))go(ws.last,0,false)
  request('status').catch(tip)
@@ -203,10 +255,13 @@ export const useStudy=defineStore('study',()=>{
  }
  let lastActivity=Date.now()
  for(const e of ['pointerdown','wheel','keydown'])document.addEventListener(e,()=>lastActivity=Date.now(),{passive:true})
- setInterval(()=>{now.value=Date.now();if(lib.started&&!at.value)request('status').catch(tip)},5000)
+ let ticks=0
+ setInterval(()=>{now.value=Date.now();if(lib.started&&!at.value){request('poll').catch(tip);if(++ticks%6===0)request('status').catch(tip)}},5000)
  setInterval(()=>{if(lib.home||!document.hasFocus()||document.hidden||dialog.value||at.value||!by.value[key()]||Date.now()-lastActivity>180000)return
- const row=log.value[day(Date.now())]??={};row[key()]=(row[key()]||0)+15;put('readingLog',log.value)
+ lib.addReadingTime(day(Date.now()),key(),15).catch(()=>{})
  },15000)
+ window.addEventListener('pagehide',()=>{void lib.flushState()})
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)void lib.flushState()})
  let hide=0
  document.addEventListener('pointermove',e=>{if(ws.focus&&e.clientY<90){chrome.value=true;clearTimeout(hide);hide=window.setTimeout(()=>chrome.value=false,2400)}})
  document.addEventListener('keydown',e=>{
@@ -214,8 +269,11 @@ export const useStudy=defineStore('study',()=>{
  if(e.key==='/'||e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();query.value='';open('search')}
  if(e.altKey){if(e.key==='1')ws.left=!ws.left;if(e.key==='2')ws.right=!ws.right;if(e.key.toLowerCase()==='f')ws.focus=!ws.focus;if(e.key.toLowerCase()==='g')open('graph')
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();back(e.key==='ArrowLeft'?-1:1)}}
- if(e.key==='Escape')ws.focus=false
+ if(e.key==='Escape'){
+  if(linkStart.value){linkStart.value='';tip('已取消关联起点');return}
+  if(repair.value){repair.value='';return}
+  ws.focus=false
+ }
  })
- return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,colors,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,edit,draft,query,body,time,chrome}
+ return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
 })
-

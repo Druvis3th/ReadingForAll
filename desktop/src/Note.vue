@@ -30,9 +30,9 @@ function follow(){
 <button v-if="item.chapter" @click="app.jump(item)">定位</button><button v-if="item.chapter" @click="app.jump(item,1-app.ws.active)">对照</button>
 <button @click="app.go('n-'+item.id,app.ws.active)">打开</button>
 <button v-if="app.editable(item)" @click="app.edit(item)">编辑</button>
-<button v-if="!app.at&&item.layer===app.active?.id" @click="follow">追加</button>
+<button v-if="item.kind==='note'&&app.editable(item)" @click="follow">追加</button>
+<button v-if="app.editable(item)&&item.links?.length" @click="app.open('linkEdit',item.id)">编辑关联</button>
 <button @click="app.open('versions',item.id)">历史</button><button @click="app.open('graph',item.id)">局部图谱</button>
 <button v-if="item.kind==='concept'" @click="app.query=item.title;app.open('search')">全书位置</button>
 <button v-if="item.pending" @click="app.open('rematch',item.id)">待关联</button></div>
 </section></template>
-

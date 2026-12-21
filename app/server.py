@@ -1,4 +1,6 @@
 import library, imports, base64
+import copy
+import math
 import threading
 from functools import lru_cache
 import gzip
@@ -27,7 +29,15 @@ DB = DATA / "ismism.db"
 PORT = int(os.environ.get("ISM_PORT", "8765"))
 HOST = f"127.0.0.1:{PORT}"
 BASE = "http://" + HOST
-schema = 1
+schema = 2
+STATE_KEYS = (
+    "progress",
+    "reading_log",
+    "favorites",
+    "layer_orders",
+    "last_read",
+    "graph_layouts",
+)
 EPOCH = uuid.uuid4().hex
 
 
@@ -50,13 +60,17 @@ def config():
 
 def verify(p):
     with closing(sqlite3.connect(p)) as db:
+        version = db.execute("pragma user_version").fetchone()[0]
         if (
             db.execute("pragma integrity_check").fetchone()[0] != "ok"
-            or db.execute("pragma user_version").fetchone()[0] != schema
+            or version not in (1, 2)
         ):
             raise ValueError("备份不完整或版本不兼容")
         for (s,) in db.execute("select doc from versions"):
             json.loads(s)
+        if version == 2:
+            for _, val in db.execute("select key,val from app_state"):
+                json.loads(val)
 
 
 def backup(name):
@@ -65,10 +79,28 @@ def backup(name):
     tmp = path.with_suffix(".tmp")
     with closing(sqlite3.connect(DB)) as src, closing(sqlite3.connect(tmp)) as dst:
         src.backup(dst)
-    if not name.startswith("upgrade"):
-        verify(tmp)
+    verify(tmp)
     tmp.replace(path)
     return path.name
+
+
+def upgrade_db():
+    """Upgrade a restored/opened v1 database after taking a verified snapshot."""
+    with closing(sqlite3.connect(DB)) as db:
+        version = db.execute("pragma user_version").fetchone()[0]
+    if version > schema:
+        raise ValueError("数据库版本过高")
+    if version == 1:
+        backup("upgrade-" + str(time.time_ns()))
+        with closing(sqlite3.connect(DB)) as db, db:
+            db.executescript(
+                """create table if not exists app_state(
+                    key text primary key,
+                    val text not null,
+                    updated_at integer not null
+                );
+                pragma user_version=2;"""
+            )
 
 
 def scheduled():
@@ -83,6 +115,211 @@ def latest(db):
         k: json.loads(s)
         for k, s, _ in db.execute("select id,doc,max(seq) from versions group by id")
     }
+
+
+def empty_state():
+    return {
+        "progress": {},
+        "reading_log": {},
+        "favorites": [],
+        "layer_orders": {},
+        "last_read": {"global": "", "byBook": {}},
+        "graph_layouts": {},
+    }
+
+
+def read_state(db):
+    state = empty_state()
+    for key, val in db.execute("select key,val from app_state order by key"):
+        if key in state:
+            state[key] = json.loads(val)
+    return state
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _state_value(key, value, mode):
+    """Validate and copy one state value. Merge mode tolerates bad layout nodes."""
+    if key in ("progress", "reading_log", "layer_orders"):
+        want = str
+        if key == "progress":
+            want = None
+        if not isinstance(value, dict):
+            raise ValueError("状态 " + key + " 必须是 JSON 对象")
+        out = {}
+        for name, item in value.items():
+            if not isinstance(name, str):
+                raise ValueError("状态 " + key + " 的键必须是字符串")
+            if key == "reading_log":
+                if not isinstance(item, dict):
+                    raise ValueError("reading_log 每个日期必须是 JSON 对象")
+                inner = {}
+                for chapter, v in item.items():
+                    if not isinstance(chapter, str) or not _is_number(v):
+                        raise ValueError("reading_log 的时长必须是有限数值")
+                    inner[chapter] = v
+                out[name] = inner
+            elif key == "layer_orders":
+                if not isinstance(item, list) or any(
+                    not isinstance(v, str) for v in item
+                ):
+                    raise ValueError("layer_orders 每个作用域必须是字符串数组")
+                out[name] = list(item)
+            else:
+                if not _is_number(item):
+                    raise ValueError("progress 的进度必须是有限数值")
+                out[name] = item
+        return out
+    if key == "favorites":
+        if not isinstance(value, list) or any(not isinstance(v, str) for v in value):
+            raise ValueError("favorites 必须是字符串数组")
+        return list(value)
+    if key == "last_read":
+        if not isinstance(value, dict):
+            raise ValueError("last_read 必须是 JSON 对象")
+        if set(value) - {"global", "byBook"}:
+            raise ValueError("last_read 只能包含 global 和 byBook")
+        out = {"global": "", "byBook": {}}
+        if "global" in value:
+            if not isinstance(value["global"], str):
+                raise ValueError("last_read.global 必须是字符串")
+            out["global"] = value["global"]
+        if "byBook" in value:
+            books = value["byBook"]
+            if not isinstance(books, dict) or any(
+                not isinstance(k, str) or not isinstance(v, str)
+                for k, v in books.items()
+            ):
+                raise ValueError("last_read.byBook 必须是字符串映射")
+            out["byBook"] = dict(books)
+        return out
+    if key == "graph_layouts":
+        if not isinstance(value, dict):
+            raise ValueError("graph_layouts 必须是 JSON 对象")
+        out = {}
+        for layout, nodes in value.items():
+            if not isinstance(layout, str):
+                raise ValueError("graph_layouts 的布局名必须是字符串")
+            if not isinstance(nodes, dict):
+                if mode == "merge":
+                    continue
+                raise ValueError("graph_layouts 每个布局必须是节点对象")
+            good = {}
+            for node, pos in nodes.items():
+                valid = (
+                    isinstance(node, str)
+                    and isinstance(pos, dict)
+                    and _is_number(pos.get("x"))
+                    and _is_number(pos.get("y"))
+                )
+                if valid:
+                    good[node] = copy.deepcopy(pos)
+                elif mode != "merge":
+                    raise ValueError("graph_layouts 节点坐标必须含有限数值 x 和 y")
+            out[layout] = good
+        return out
+    raise ValueError("不支持的状态键 " + str(key))
+
+
+def _merge_missing_strings(target, incoming, empty=False):
+    for key, val in incoming.items():
+        if key not in target or (empty and target[key] == ""):
+            target[key] = val
+
+
+def merge_state(key, old, incoming):
+    if key == "progress":
+        out = dict(old)
+        for chapter, val in incoming.items():
+            if chapter not in out or val > out[chapter]:
+                out[chapter] = val
+        return out
+    if key == "favorites":
+        out = list(old)
+        seen = set(out)
+        for item in incoming:
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+    if key == "reading_log":
+        out = {day: dict(items) for day, items in old.items()}
+        for day, items in incoming.items():
+            target = out.setdefault(day, {})
+            for chapter, val in items.items():
+                if chapter not in target or val > target[chapter]:
+                    target[chapter] = val
+        return out
+    if key == "graph_layouts":
+        out = {}
+        for layout, nodes in old.items():
+            if isinstance(nodes, dict):
+                out[layout] = {
+                    node: copy.deepcopy(pos)
+                    for node, pos in nodes.items()
+                    if isinstance(pos, dict)
+                    and _is_number(pos.get("x"))
+                    and _is_number(pos.get("y"))
+                }
+        for layout, nodes in incoming.items():
+            target = out.setdefault(layout, {})
+            for node, pos in nodes.items():
+                if node not in target:
+                    target[node] = copy.deepcopy(pos)
+        return out
+    if key == "layer_orders":
+        out = {scope: list(order) for scope, order in old.items()}
+        for scope, order in incoming.items():
+            if scope not in out:
+                out[scope] = list(order)
+        return out
+    if key == "last_read":
+        out = {
+            "global": old.get("global", ""),
+            "byBook": dict(old.get("byBook", {})),
+        }
+        if incoming.get("global"):
+            if not out["global"]:
+                out["global"] = incoming["global"]
+        _merge_missing_strings(out["byBook"], incoming.get("byBook", {}), empty=True)
+        return out
+    raise ValueError("不支持的状态键 " + str(key))
+
+
+def state_set(patch, mode="replace"):
+    if mode not in ("replace", "merge"):
+        raise ValueError("mode 只能是 replace 或 merge")
+    if not isinstance(patch, dict):
+        raise ValueError("patch 必须是 JSON 对象")
+    unknown = [key for key in patch if key not in STATE_KEYS]
+    if unknown:
+        raise ValueError("不支持的状态键 " + str(unknown[0]))
+    prepared = {key: _state_value(key, value, mode) for key, value in patch.items()}
+    with closing(sqlite3.connect(DB)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            state = read_state(db)
+            now = db.execute(
+                "select coalesce(max(updated_at),0) from app_state"
+            ).fetchone()[0]
+            now = max(int(time.time() * 1000), now + 1)
+            for key, value in prepared.items():
+                next_value = (
+                    value if mode == "replace" else merge_state(key, state[key], value)
+                )
+                db.execute(
+                    "insert into app_state(key,val,updated_at) values(?,?,?) "
+                    "on conflict(key) do update set val=excluded.val,updated_at=excluded.updated_at",
+                    (key, dump(next_value), now),
+                )
+                state[key] = next_value
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"ok": True, "state": state}
 
 
 def add(db, x, force=False):
@@ -108,13 +345,15 @@ def init():
         v = db.execute("pragma user_version").fetchone()[0]
         if v > schema:
             raise ValueError("数据库版本过高")
-        if v < schema and DB.stat().st_size:
+        if v == 1 and DB.stat().st_size:
             backup("upgrade-" + str(time.time_ns()))
         db.executescript("""create table if not exists versions(seq integer primary key,id text,doc text);
         create index if not exists byid on versions(id,seq);
         create table if not exists files(id text primary key,path text,hash text,rev integer);
         create table if not exists generated(path text primary key,hash text);
-        pragma user_version=1;""")
+        create table if not exists app_state(key text primary key,val text not null,updated_at integer not null);
+        create table if not exists sync_context(id text primary key,hash text not null);
+        pragma user_version=2;""")
         imports.init(db)
         if not any(
             x["kind"] == "layer" and not x.get("deleted") for x in latest(db).values()
@@ -155,8 +394,12 @@ def under(p):
     return p.resolve().is_relative_to(VAULT.resolve())
 
 
+TAG_RE = re.compile(r"(?:^|\s)#([\w/-]+)")
+CONTEXT_MARKER = "<!-- ism-context -->"
+
+
 def tags(x):
-    return set(re.findall(r"(?:^|\s)#([\w/-]+)", x.get("text", "")))
+    return set(TAG_RE.findall(x.get("text") or ""))
 
 
 def concepts(x):
@@ -172,53 +415,269 @@ def note_file(x):
     )
 
 
-def encode(x, docs, targets):
+def _yaml_scalar(raw):
+    value = raw.strip()
+    if value[:1] in ("'", '"'):
+        quote = value[0]
+        close = value.find(quote, 1)
+        if close > 0:
+            return value[1:close]
+    comment = re.search(r"\s+#", value)
+    if comment:
+        value = value[: comment.start()].rstrip()
+    return value
+
+
+def split_frontmatter(s):
+    """Return (inner_lines, closing_line_index, all_lines), or None."""
+    if not s.startswith("---\n"):
+        return None
+    lines = s.split("\n")
+    for i in range(1, len(lines)):
+        if lines[i] == "---":
+            return lines[1:i], i, lines
+    return None
+
+
+def _frontmatter_info(block):
+    """Extract system fields; return (ism-id or None, routes, preserved text)."""
+    ident = None
+    routes = {}
+    kept = []
+    for line in block:
+        m = re.match(r"^(ism-id|book|layer)\s*:(.*)$", line)
+        if not m:
+            kept.append(line)
+            continue
+        key, value = m.group(1), _yaml_scalar(m.group(2))
+        if key == "ism-id":
+            if ident is None:
+                ident = value
+        else:
+            routes[key] = value
+    frontmatter = "\n".join(kept).strip("\n")
+    return ident, routes, frontmatter
+
+
+def _reference_path(doc, targets):
+    path = targets.get(doc["id"]) or note_file(doc)
+    return path.relative_to(VAULT).with_suffix("").as_posix()
+
+
+def _context(x, docs, targets, backlinks=True):
     end = "\n\n<!-- ism-context -->\n"
     if x.get("quote"):
         end += "> " + x["quote"].replace("\n", "\n> ") + "\n\n"
     if x.get("chapter"):
         end += f"[{x.get('chapterTitle', '阅读')}]({BASE}/#{x['chapter']})\n\n"
-    for link in x.get("links", []):
+    seen = set()
+    for link in x.get("links", []) or []:
         y = docs.get(link["id"])
-        if y and not y.get("deleted"):
-            target = (
-                targets.get(y["id"], note_file(y))
-                .relative_to(VAULT)
-                .with_suffix("")
-                .as_posix()
+        key = (link.get("type", ""), link.get("id"))
+        if y and not y.get("deleted") and key not in seen:
+            seen.add(key)
+            end += (
+                link.get("type", "")
+                + " [["
+                + _reference_path(y, targets)
+                + "|"
+                + y["title"]
+                + "]]\n\n"
             )
-            end += link["type"] + " [[" + target + "|" + y["title"] + "]]\n\n"
+    if backlinks:
+        sources = sorted(
+            docs.values(), key=lambda d: (d.get("created") or 0, str(d.get("id", "")))
+        )
+        for source in sources:
+            if source.get("kind") not in ("note", "concept") or source.get(
+                "deleted"
+            ):
+                continue
+            seen_back = set()
+            for link in source.get("links", []) or []:
+                if link.get("id") != x["id"]:
+                    continue
+                relation = link.get("type", "")
+                if relation in seen_back:
+                    continue
+                seen_back.add(relation)
+                end += (
+                    "被引用（"
+                    + relation
+                    + "） [["
+                    + _reference_path(source, targets)
+                    + "|"
+                    + source["title"]
+                    + "]]\n\n"
+                )
+    return end
+
+
+def encode(x, docs, targets):
+    frontmatter = (x.get("frontmatter") or "").replace("\r\n", "\n").replace(
+        "\r", "\n"
+    ).strip("\n")
+    head = "---\nism-id: " + x["id"] + "\n"
+    if frontmatter:
+        head += frontmatter + "\n"
+    head += "---\n# " + x["title"] + "\n\n" + (x.get("text") or "")
     return (
-        "---\nism-id: "
-        + x["id"]
-        + "\n---\n# "
-        + x["title"]
-        + "\n\n"
-        + x.get("text", "")
-        + end
+        head
+        + _context(x, docs, targets, backlinks=True)
     )
+
+
+def parse_document(s):
+    """Parse a managed Markdown note, including optional multi-line frontmatter."""
+    block = split_frontmatter(s)
+    if block is None:
+        return None
+    inner, end, lines = block
+    ident, routes, frontmatter = _frontmatter_info(inner)
+    if not ident or not re.fullmatch(r"[\w-]+", ident):
+        return None
+    rest = "\n".join(lines[end + 1 :])
+    if not rest.startswith("# "):
+        return None
+    title, sep, tail = rest[2:].partition("\n")
+    if not sep or not tail.startswith("\n"):
+        return None
+    content = tail[1:]
+    marker = "\n\n" + CONTEXT_MARKER
+    if marker not in content:
+        return None
+    body = content.split(marker, 1)[0]
+    return {
+        "id": ident,
+        "title": title,
+        "text": body,
+        "frontmatter": frontmatter,
+        "routes": routes,
+    }
 
 
 def parse(s):
-    m = re.match(
-        r"^---\nism-id: ([\w-]+)\n---\n# ([^\n]*)\n\n(.*?)\n\n<!-- ism-context -->",
-        s,
-        re.DOTALL,
-    )
-    return m.groups() if m else None
+    doc = parse_document(s)
+    return (doc["id"], doc["title"], doc["text"]) if doc else None
+
+
+def parse_raw_markdown(s):
+    """Parse optional routing/YAML from a new, not-yet-managed Markdown file."""
+    block = split_frontmatter(s)
+    if block is None:
+        return {"routes": {}, "frontmatter": "", "text": s}
+    inner, end, lines = block
+    _, routes, frontmatter = _frontmatter_info(inner)
+    return {
+        "routes": routes,
+        "frontmatter": frontmatter,
+        "text": "\n".join(lines[end + 1 :]).lstrip("\n"),
+    }
 
 
 def writable_layer(docs):
-    active = [
+    layers = [
         l
         for l in docs.values()
         if l["kind"] == "layer"
-        and not l.get("scope")
         and not l.get("deleted")
         and not l.get("locked")
+        and l.get("visible") is not False
     ]
-    active.sort(key=lambda l: (not l.get("visible", True), l.get("order", 0)))
-    return active[0]["id"] if active else None
+    layers.sort(
+        key=lambda l: (
+            l.get("order") or 0,
+            l.get("created") or 0,
+            str(l.get("id", "")),
+        )
+    )
+    base = [l for l in layers if (l.get("scope") or "ismism") == "ismism"]
+    chosen = (base or layers or [None])[0]
+    return chosen["id"] if chosen else None
+
+
+def _route_book(docs, db, value):
+    scopes = set()
+    try:
+        for book in library.library(ROOT)[0]:
+            if value in (book.get("name"), book.get("slug")):
+                scopes.add("ismism")
+    except Exception:
+        pass
+    if value in ("ismism", "主义主义"):
+        scopes.add("ismism")
+    for book in imports.catalog(db):
+        if value in (book.get("name"), book.get("slug")):
+            scopes.add(book.get("scope") or book["slug"])
+    if not scopes:
+        return None, "图书「" + value + "」不存在"
+    if len(scopes) > 1:
+        return None, "图书「" + value + "」存在歧义"
+    return next(iter(scopes)), None
+
+
+def _layer_in_scope(docs, value, scope=None):
+    layers = [
+        l
+        for l in docs.values()
+        if l.get("kind") == "layer"
+        and (scope is None or (l.get("scope") or "ismism") == scope)
+    ]
+    exact = [l for l in layers if str(l.get("id")) == value]
+    candidates = exact or [l for l in layers if l.get("title") == value]
+    if not candidates:
+        return None, "图层「" + value + "」不存在"
+    if len(candidates) > 1:
+        return None, "图层「" + value + "」存在歧义"
+    layer = candidates[0]
+    if layer.get("deleted"):
+        return None, "图层「" + value + "」已删除"
+    if layer.get("locked"):
+        return None, "图层「" + value + "」已锁定"
+    return layer["id"], None
+
+
+def _first_writable(docs, scope=None):
+    layers = [
+        l
+        for l in docs.values()
+        if l.get("kind") == "layer"
+        and not l.get("deleted")
+        and not l.get("locked")
+        and l.get("visible") is not False
+        and (scope is None or (l.get("scope") or "ismism") == scope)
+    ]
+    layers.sort(
+        key=lambda l: (
+            l.get("order") or 0,
+            l.get("created") or 0,
+            str(l.get("id", "")),
+        )
+    )
+    return layers[0]["id"] if layers else None
+
+
+def route_new_note(docs, routes, db):
+    """Resolve a new Markdown note's target layer, or return a user-facing error."""
+    explicit = "book" in routes or "layer" in routes
+    if not explicit:
+        layer_id = writable_layer(docs)
+        return (
+            (layer_id, None)
+            if layer_id
+            else (None, "没有可写图层")
+        )
+    scope = None
+    if "book" in routes:
+        scope, error = _route_book(docs, db, routes["book"])
+        if error:
+            return None, error
+    if "layer" in routes:
+        return _layer_in_scope(docs, routes["layer"], scope)
+    layer_id = _first_writable(docs, scope)
+    if not layer_id:
+        return None, "图书「" + routes["book"] + "」没有可写图层"
+    return layer_id, None
 
 
 def validate_layers(docs, items):
@@ -264,20 +723,39 @@ def validate_layers(docs, items):
             raise ValueError("目标图层已删除，请切换至有效图层")
 
 
+def _context_tail(text):
+    return text.split(CONTEXT_MARKER, 1)[-1].strip()
+
+
+def _without_backlinks(tail):
+    return "\n".join(
+        line for line in tail.splitlines() if not line.startswith("被引用（")
+    ).strip()
+
+
 def sync(db, decision):
+    db.execute(
+        "create table if not exists sync_context(id text primary key, hash text not null)"
+    )
     docs = latest(db)
     tracked = {k: (VAULT / p, h, r) for k, p, h, r in db.execute("select * from files")}
     generated = dict(db.execute("select * from generated"))
+    previous_context = dict(db.execute("select id,hash from sync_context"))
     found = {}
     issues = []
     conflicts = []
     changed = 0
 
-    def track(k, p, s, r):
+    def track(k, p, s, r, context_hash=None):
         db.execute(
             "insert or replace into files values(?,?,?,?)",
             (k, str(p.relative_to(VAULT)), digest(s), r),
         )
+        if context_hash is not None:
+            db.execute(
+                "insert or replace into sync_context(id,hash) values(?,?)",
+                (k, context_hash),
+            )
 
     for p in VAULT.rglob("*.md"):
         if not under(p) or any(a.startswith(".") for a in p.relative_to(VAULT).parts):
@@ -285,37 +763,52 @@ def sync(db, decision):
         if str(p.relative_to(VAULT)) in generated:
             continue
         s = read(p)
-        m = parse(s)
+        m = parse_document(s)
         if m:
-            found.setdefault(m[0], []).append((p, s, m))
+            found.setdefault(m["id"], []).append((p, s, m))
         elif "ism-id:" in s or p in [a[0] for a in tracked.values()]:
             issues.append("格式已改变，保留原文件 " + str(p))
         elif (
             p.relative_to(VAULT).parts[0] in ("02-阅读笔记", "03-概念词典")
             or p.parent == VAULT
         ):
-            layer_id = writable_layer(docs)
-            if not layer_id and p.parent.name != "03-概念词典":
-                issues.append("没有可写图层，已保留待导入文件 " + str(p))
-                continue
-            x = add(
-                db,
-                {
-                    "kind": "concept" if p.parent.name == "03-概念词典" else "note",
-                    "title": p.stem,
-                    "text": s,
-                    "layer": layer_id,
-                },
-            )
+            raw = parse_raw_markdown(s)
+            concept_dir = p.relative_to(VAULT).parts[0] == "03-概念词典"
+            layer_id = None
+            if not concept_dir:
+                layer_id, route_error = route_new_note(docs, raw["routes"], db)
+                if not layer_id:
+                    issues.append(route_error + "，已保留 " + str(p))
+                    continue
+            fields = {
+                "kind": "concept" if concept_dir else "note",
+                "title": p.stem,
+                "text": raw["text"],
+                "frontmatter": raw["frontmatter"],
+            }
+            if layer_id:
+                fields["layer"] = layer_id
+            x = add(db, fields)
             docs[x["id"]] = x
             track(x["id"], p, s, 0)
             tracked[x["id"]] = (p, digest(s), 0)
-            found[x["id"]] = [(p, s, (x["id"], x["title"], s))]
+            found[x["id"]] = [
+                (
+                    p,
+                    s,
+                    {
+                        "id": x["id"],
+                        "title": x["title"],
+                        "text": x.get("text", ""),
+                        "frontmatter": x.get("frontmatter", ""),
+                    },
+                )
+            ]
     for k, items in found.items():
         if k not in docs:
             issues.append("未知 ID，保留 " + str(items[0][0]))
     targets = {k: v[0][0] for k, v in found.items() if len(v) == 1}
-    paths = {}
+    active = {}
     for k, x in list(docs.items()):
         if x["kind"] not in ("note", "concept"):
             continue
@@ -325,7 +818,9 @@ def sync(db, decision):
             continue
         p, h, r = tracked.get(k, (note_file(x), "", 0))
         if items:
-            p, s, (_, title, body) = items[0]
+            p, s, parsed = items[0]
+            title, body = parsed["title"], parsed["text"]
+            frontmatter = parsed.get("frontmatter", "")
             if k not in tracked:
                 r = -1
         elif h:
@@ -336,6 +831,7 @@ def sync(db, decision):
             s = None
             title = x["title"]
             body = x.get("text", "")
+            frontmatter = x.get("frontmatter") or ""
         else:
             if x.get("deleted"):
                 continue
@@ -345,6 +841,9 @@ def sync(db, decision):
                 issues.append("重名 " + str(p))
                 continue
             s = None
+            title = x["title"]
+            body = x.get("text", "")
+            frontmatter = x.get("frontmatter") or ""
         if not under(p):
             raise ValueError("文件路径越界")
         layer = docs.get(x.get("layer"), {})
@@ -352,30 +851,44 @@ def sync(db, decision):
             # Keep archived files intact, but don't export new ones or import edits.
             continue
         ext = (s is not None and digest(s) != h) or (h and s is None)
-        if (
-            ext
-            and s is not None
-            and s.split("<!-- ism-context -->", 1)[-1].strip()
-            != encode(x, docs, targets).split("<!-- ism-context -->", 1)[-1].strip()
-            and x["rev"] == r
-        ):
-            issues.append("引用区已修改，保留原文件，请把修改移到引用区上方 " + str(p))
-            continue
+        if ext and s is not None:
+            actual_tail = _context_tail(s)
+            new_tail = _context_tail(_context(x, docs, targets, backlinks=True))
+            if digest(actual_tail) != digest(new_tail):
+                prev = previous_context.get(k)
+                if prev is None:
+                    forward_hash = digest(
+                        _context_tail(_context(x, docs, targets, backlinks=False))
+                    )
+                    generated_context = (
+                        digest(actual_tail) == forward_hash
+                        or digest(_without_backlinks(actual_tail)) == forward_hash
+                    )
+                else:
+                    generated_context = digest(actual_tail) == prev
+                if not generated_context:
+                    issues.append(
+                        "引用区已修改，保留原文件，请把修改移到引用区上方 " + str(p)
+                    )
+                    continue
         if ext:
             token = digest(str(x["rev"]) + str(s))
             if decision.get("id") == k and decision.get("token") == token:
                 if decision["use"] == "merge":
-                    x = add(
-                        db,
-                        dict(
-                            x,
-                            text=decision["text"],
-                            title=decision["title"],
-                            deleted=False,
-                        ),
+                    nx = dict(
+                        x,
+                        text=decision["text"],
+                        title=decision["title"],
+                        deleted=False,
                     )
+                    if s is not None:
+                        nx["frontmatter"] = frontmatter
+                    x = add(db, nx)
                 elif decision["use"] == "external":
-                    x = add(db, dict(x, text=body, title=title, deleted=s is None))
+                    nx = dict(x, text=body, title=title, deleted=s is None)
+                    if s is not None:
+                        nx["frontmatter"] = frontmatter
+                    x = add(db, nx)
             elif layer.get("locked"):
                 issues.append("图层已锁定，未导入 " + str(p))
                 continue
@@ -391,9 +904,14 @@ def sync(db, decision):
                     }
                 )
                 continue
-            else:
-                x = add(db, dict(x, title=title, text=body))
-            docs[k] = x
+            elif s is not None and (
+                title != x["title"]
+                or body != (x.get("text") or "")
+                or frontmatter != (x.get("frontmatter") or "")
+            ):
+                nx = dict(x, title=title, text=body, frontmatter=frontmatter)
+                x = add(db, nx)
+        docs[k] = x
         if x.get("deleted"):
             if s is not None:
                 dest = VAULT / ".trash" / (uid() + "-" + p.name)
@@ -402,17 +920,20 @@ def sync(db, decision):
                     raise ValueError("路径越界")
                 p.replace(dest)
             db.execute("delete from files where id=?", (k,))
+            db.execute("delete from sync_context where id=?", (k,))
             continue
-        paths[k] = p
+        active[k] = (x, p, s)
+    paths = {}
+    for k, (x, p, s) in active.items():
         new = encode(x, docs, targets)
-        if s is None or x["rev"] != r or (ext and decision.get("id") == k):
+        if new != s:
             if (read(p) if p.exists() else None) != s:
                 raise ValueError("文件正在编辑，请重试")
-            if new != s:
-                write(p, new)
-                changed += 1
+            write(p, new)
+            changed += 1
             s = new
-        track(k, p, s, x["rev"])
+        track(k, p, s, x["rev"], digest(_context_tail(new)))
+        paths[k] = p
     groups = {"首页": [], "05-待重新关联/待确认": []}
     for k, p in paths.items():
         x = docs[k]
@@ -434,7 +955,7 @@ def sync(db, decision):
                 + x["chapter"],
                 [],
             ).append(ref + "\n\n> " + x.get("quote", "").replace("\n", "\n> "))
-        for tag in tags(x):
+        for tag in sorted(tags(x)):
             groups.setdefault("04-标签索引/" + safe(tag), []).append(ref)
         if x.get("pending"):
             groups["05-待重新关联/待确认"].append(ref)
@@ -480,6 +1001,9 @@ def sync_stamp(db):
 def api(a):
     global EPOCH, _last_sync
     op = a["op"]
+    if op == "state_set":
+        mode = a.get("mode")
+        return state_set(a.get("patch"), "replace" if mode is None else mode)
     if op == "repo":
         return imports.stage_repo(a["url"])
     if op in ("import", "update", "metadata", "archive"):
@@ -507,15 +1031,13 @@ def api(a):
         verify(p)
         if op == "restore":
             backup("before-restore-" + str(time.time_ns()))
-            with (
-                closing(sqlite3.connect(p)) as src,
-                closing(sqlite3.connect(DB)) as dst,
-            ):
+            with closing(sqlite3.connect(p)) as src, closing(sqlite3.connect(DB)) as dst:
                 src.backup(dst)
+            with closing(sqlite3.connect(DB)) as dst, dst:
                 imports.init(dst)
-                EPOCH = uuid.uuid4().hex
                 dst.execute("update files set rev=-1")
-                dst.commit()
+            upgrade_db()
+            EPOCH = uuid.uuid4().hex
     if op == "portable":
         name = "portable-" + str(time.time_ns())
         snap = config() / backup(name)
@@ -624,6 +1146,7 @@ def api(a):
                     "select doc from versions where seq>? order by seq", (start,)
                 )
             ],
+            state=read_state(db),
             **extra,
         )
 

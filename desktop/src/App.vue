@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from "vue";
+import { onMounted, onBeforeUnmount, ref, computed } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useLibrary } from "./bridge";
 import {useStudy} from './study'
 import {download as exportPrefs,restore} from './preferences'
@@ -65,7 +66,29 @@ async function download() {
     status.value = String(e);
   }
 }
-onMounted(()=>app.init())
+let unlisten:UnlistenFn|undefined
+let queuedNav:unknown
+let booted=false
+function onNavigate(payload:unknown){
+ if(!booted){queuedNav=payload;return}
+ app.navigateExternal(payload)
+}
+async function boot(){
+ booted=false
+ await app.init()
+ if(library.error)return
+ try{await app.refreshProtocol()}catch{}
+ let cold=''
+ try{cold=await app.consumeProtocol()}catch{}
+ booted=true
+ if(cold)app.navigateExternal(cold)
+ if(queuedNav!==undefined){const p=queuedNav;queuedNav=undefined;app.navigateExternal(p)}
+}
+onMounted(async()=>{
+ try{unlisten=await listen('study://navigate',event=>onNavigate(event.payload))}catch(e){console.warn('protocol listener unavailable',e)}
+ await boot()
+})
+onBeforeUnmount(()=>{unlisten?.()})
 </script>
 <template>
   <div id="bar" v-if="library.started&&(!app.ws.focus||library.home||app.chrome)">
@@ -78,7 +101,7 @@ onMounted(()=>app.init())
   <div v-if="library.error" class="loading">
     <h2>无法打开书房</h2>
     <p>{{ library.error }}</p>
-    <button class="pill" @click="app.init">重试</button>
+    <button class="pill" @click="boot">重试</button>
   </div>
   <div v-else-if="!library.started" class="loading">
     <h1>我的书房</h1>
@@ -233,16 +256,17 @@ onMounted(()=>app.init())
     <h3>从原浏览器迁移</h3>
     <ol>
       <li>
-        启动旧版阅读器，使用原来的浏览器打开下面的本机地址，点击「导出配置」。
+        启动阅读器，使用原来的浏览器打开下面的本机地址，点击「导出配置」。
+        新版只导出外观、布局、搜索记录、足迹、最近用色与自定义字体；阅读进度、时长、收藏、图谱布局、图层排序和上次阅读已保存在 SQLite，随数据库一起备份和恢复。
       </li>
       <li>
         选择导出的 JSON
-        文件，导入收藏、进度、布局、外观、字体和统计。仅导入自己导出的可信文件。
+        文件，导入界面偏好与字体。旧版导出的 v1 配置仍可导入：其中的阅读进度、时长、收藏、图谱布局、图层排序和上次阅读会安全合并到 SQLite，只补缺失或取较大值，不覆盖已有个人数据。仅导入自己导出的可信文件。
       </li>
     </ol>
     <button class="transferPath" @click="copy">{{ source }}　复制</button>
     <input type="file" accept=".json" @change="choose" />
-    <p class="dim">导入会覆盖同名设置并重新加载桌面版，书籍与注释不受影响。</p>
+    <p class="dim">导入会覆盖同名界面偏好并重新加载桌面版；书籍、注释和 SQLite 中的阅读资产不会被配置覆盖。</p>
     <div class="actions">
       <button class="pill" :disabled="!selected || busy" @click="transfer">
         导入并重载</button

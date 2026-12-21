@@ -10,6 +10,22 @@ fn embedded() -> &'static Catalog {
         serde_json::from_str(include_str!("../assets/catalog.json")).expect("catalog build")
     })
 }
+/// Lightweight identity records for the embedded five-volume library (no
+/// chapter lists cloned). Used by Obsidian sync routing / link fallbacks.
+pub fn base_books() -> Vec<V> {
+    embedded()
+        .0
+        .iter()
+        .map(|b| {
+            json!({
+                "slug": b["slug"],
+                "name": b["name"],
+                "series": b["series"],
+                "archived": b["archived"],
+            })
+        })
+        .collect()
+}
 pub fn books(db: &Connection) -> Result<Vec<V>> {
     let mut result = embedded().0.clone();
     let mut list =

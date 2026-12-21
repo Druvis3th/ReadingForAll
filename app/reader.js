@@ -17,6 +17,300 @@ const palette = [
   ["跨章节关联", "#ab71eb"],
   ["待深入研究", "#e88730"],
 ];
+// SQLite app_state is the single source of truth for reading assets. localStorage
+// keys with the old names are only read once by migrateLegacyAssets().
+const ASSET_KEYS = [
+  "progress",
+  "reading_log",
+  "favorites",
+  "layer_orders",
+  "last_read",
+  "graph_layouts",
+];
+const assetState = {
+  progress: {},
+  reading_log: {},
+  favorites: [],
+  layer_orders: {},
+  last_read: { global: "", byBook: {} },
+  graph_layouts: {},
+};
+// The pre-v2 template declares `let fav` in the same global lexical scope and
+// #marks/details call toggle()/mark(). Keep that array as the live state array.
+fav = assetState.favorites;
+const assetGen = Object.fromEntries(ASSET_KEYS.map((key) => [key, 0]));
+const assetTimers = {};
+let assetDirty = new Set(),
+  assetInflight = null,
+  assetRetryTimer = null;
+
+function assetObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+}
+function setAssetKey(key, value) {
+  if (key === "favorites") {
+    const list = Array.isArray(value)
+      ? [...new Set(value.filter((id) => typeof id === "string"))]
+      : [];
+    assetState.favorites.splice(0, assetState.favorites.length, ...list);
+    return;
+  }
+  if (key === "last_read") {
+    const source = assetObject(value);
+    assetState.last_read.global =
+      typeof source.global === "string" ? source.global : "";
+    const byBook = {};
+    for (const [slug, id] of Object.entries(assetObject(source.byBook)))
+      if (typeof id === "string" && id) byBook[slug] = id;
+    assetState.last_read.byBook = byBook;
+    return;
+  }
+  if (["progress", "reading_log", "layer_orders", "graph_layouts"].includes(key)) {
+    const target = assetState[key],
+      source = assetObject(value);
+    for (const k of Object.keys(target)) delete target[k];
+    Object.assign(target, structuredClone(source));
+  }
+}
+function adoptAssetState(serverState, full = false) {
+  if (!serverState || typeof serverState !== "object") return;
+  for (const key of ASSET_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(serverState, key))
+      setAssetKey(key, serverState[key]);
+    else if (full) setAssetKey(key, undefined);
+  }
+}
+function markAsset(key, delay = 0, reset = true) {
+  assetGen[key]++;
+  assetDirty.add(key);
+  if (assetTimers[key] && (!reset || delay === 0)) return;
+  clearTimeout(assetTimers[key]);
+  const fire = () => {
+    clearTimeout(assetTimers[key]);
+    assetTimers[key] = null;
+    flushAssets().catch(() => {});
+  };
+  assetTimers[key] = setTimeout(fire, delay);
+}
+async function flushAssets({ keepalive = false } = {}) {
+  while (assetInflight) {
+    try {
+      await assetInflight;
+    } catch {}
+  }
+  if (!assetDirty.size) return;
+  for (const key of ASSET_KEYS) {
+    clearTimeout(assetTimers[key]);
+    assetTimers[key] = null;
+  }
+  const run = (async () => {
+    while (assetDirty.size) {
+      const keys = [...assetDirty];
+      assetDirty = new Set();
+      const sent = {},
+        patch = {};
+      for (const key of keys) {
+        sent[key] = assetGen[key];
+        patch[key] = structuredClone(assetState[key]);
+      }
+      let result;
+      try {
+        result = await requestApi(
+          "state_set",
+          { patch, mode: "replace" },
+          { keepalive },
+        );
+      } catch (error) {
+        if (keepalive) {
+          try {
+            result = await requestApi("state_set", { patch, mode: "replace" });
+          } catch (fallbackError) {
+            error = fallbackError;
+          }
+        }
+        if (result) {
+          // handled below exactly like the keepalive response
+        } else {
+        for (const key of keys)
+          if (assetGen[key] === sent[key]) assetDirty.add(key);
+        throw error;
+        }
+      }
+      if (result?.state) {
+        for (const key of keys) {
+          if (
+            Object.prototype.hasOwnProperty.call(result.state, key) &&
+            assetGen[key] === sent[key]
+          )
+            setAssetKey(key, result.state[key]);
+        }
+      }
+    }
+  })();
+  assetInflight = run;
+  try {
+    await run;
+  } catch (error) {
+    if (!assetRetryTimer)
+      assetRetryTimer = setTimeout(() => {
+        assetRetryTimer = null;
+        flushAssets().catch(() => {});
+      }, 2500);
+    throw error;
+  } finally {
+    if (assetInflight === run) assetInflight = null;
+  }
+}
+function lastReadForBook(book) {
+  const state = assetState.last_read,
+    has = (id) => !!id && book.chapters.some((c) => c.id === id);
+  const own = state.byBook?.[book.slug];
+  return has(own) ? own : has(state.global) ? state.global : "";
+}
+function lastReadGlobal() {
+  const state = assetState.last_read;
+  if (by(state.global)) return state.global;
+  for (const id of Object.values(state.byBook || {})) if (by(id)) return id;
+  return "";
+}
+function setLastRead(book, id) {
+  const state = assetState.last_read;
+  state.byBook ??= {};
+  if (state.global === id && state.byBook[book.slug] === id) return;
+  state.global = id;
+  state.byBook[book.slug] = id;
+  markAsset("last_read", 0);
+}
+function toggleFavorite(el, id) {
+  const list = assetState.favorites,
+    at = list.indexOf(id);
+  if (at >= 0) list.splice(at, 1);
+  else list.push(id);
+  fav = assetState.favorites;
+  markAsset("favorites", 0);
+  if (el?.isConnected) el.outerHTML = mark({ id });
+}
+window.toggle = toggleFavorite;
+window.applyImportedAssetState = (incoming) => adoptAssetState(incoming, true);
+
+function legacyAssetPatch() {
+  const patch = {};
+  const read = (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const parsed = (raw) => {
+    if (raw == null) return undefined;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  };
+  const plain = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  let p = parsed(read("progressV3"));
+  if (plain(p)) {
+    const out = {};
+    for (const [id, value] of Object.entries(p))
+      if (typeof value === "number" && Number.isFinite(value)) out[id] = value;
+    patch.progress = out;
+  }
+  let log = parsed(read("readingLog"));
+  if (plain(log)) {
+    const out = {};
+    for (const [date, entries] of Object.entries(log)) {
+      if (!plain(entries)) continue;
+      const day = {};
+      for (const [id, value] of Object.entries(entries))
+        if (typeof value === "number" && Number.isFinite(value)) day[id] = value;
+      out[date] = day;
+    }
+    patch.reading_log = out;
+  }
+  let favorites = parsed(read("favorites"));
+  if (Array.isArray(favorites))
+    patch.favorites = [
+      ...new Set(favorites.filter((id) => typeof id === "string")),
+    ];
+  let work = parsed(read("work"));
+  if (plain(work) && plain(work.orders)) {
+    const orders = {};
+    for (const [scope, list] of Object.entries(work.orders))
+      if (Array.isArray(list))
+        orders[scope] = list.filter((id) => typeof id === "string");
+    patch.layer_orders = orders;
+  }
+  let last = parsed(read("last"));
+  const byBook = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith("last-")) continue;
+      const id = parsed(localStorage.getItem(key));
+      if (typeof id === "string" && id) byBook[key.slice(5)] = id;
+    }
+  } catch {}
+  if (typeof last === "string" || Object.keys(byBook).length)
+    patch.last_read = {
+      global: typeof last === "string" ? last : "",
+      byBook,
+    };
+  const layouts = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith("graph-v3-")) continue;
+      const value = parsed(localStorage.getItem(key));
+      if (plain(value)) layouts[key] = value;
+    }
+  } catch {}
+  if (Object.keys(layouts).length) patch.graph_layouts = layouts;
+  return patch;
+}
+let migrationRunning = false,
+  assetUiReady = false;
+async function migrateLegacyAssets() {
+  if (migrationRunning) return false;
+  let migrated = false;
+  try {
+    migrated = localStorage.getItem("stateMigratedV2") === "true";
+  } catch {}
+  if (migrated) {
+    if (ws.orders !== undefined) {
+      delete ws.orders;
+      save("work", ws);
+    }
+    return true;
+  }
+  const patch = legacyAssetPatch();
+  const keys = Object.keys(patch);
+  migrationRunning = true;
+  try {
+    if (keys.length) {
+      const result = await requestApi("state_set", { patch, mode: "merge" });
+      if (result?.state) adoptAssetState(result.state, true);
+      else adoptAssetState(patch);
+      // work.orders is now an SQLite asset; keep the old raw key until the
+      // merge above has really succeeded, then stop rewriting it inside work.
+      delete ws.orders;
+      save("work", ws);
+    }
+    localStorage.setItem("stateMigratedV2", "true");
+    if (assetUiReady) render(true);
+    return true;
+  } catch (error) {
+    if (typeof tip === "function") tip("阅读状态迁移失败，将重试：" + error.message);
+    setTimeout(() => migrateLegacyAssets().catch(() => {}), 5000);
+    return false;
+  } finally {
+    migrationRunning = false;
+  }
+}
 let historyData = [],
   all = {},
   live = {},
@@ -192,14 +486,17 @@ function api(op, data = {}) {
   requestQueue = promise.catch(() => {});
   return promise;
 }
-async function requestApi(op, data) {
+async function requestApi(op, data, options = {}) {
   let res = await fetch("/api", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ op, epoch, since: cursor, ...data }),
+    keepalive: !!options.keepalive,
   });
   let r = await res.json();
   if (r.error) throw Error(r.error);
+  if (r.state && op !== "state_set" && (op === "load" || op === "restore" || r.reset))
+    adoptAssetState(r.state, true);
   if (r.history) {
     epoch = r.epoch;
     cursor = r.cursor;
@@ -403,7 +700,7 @@ function pane(id, second = false) {
       : [],
     n = seq.indexOf(c);
   const target = (k) => `go('${k}',${second})`;
-  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${n >= 0 ? `<article>${c.body}</article><footer>${n ? btn("← 上一章", target(seq[n - 1].id)) : ""}${seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `linkSource='${c.id}';tip('请在目标原文中选中文字后点击关联')`) : "")}</div></div>`;
+  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${n >= 0 ? `<article>${c.body}</article><footer>${n ? btn("← 上一章", target(seq[n - 1].id)) : ""}${seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
 }
 let drawTicket = 0,
   navStamp;
@@ -516,8 +813,7 @@ function render(keep = false) {
   if (by(id) && !cut) {
     vol = current.v;
     save("volume", vol);
-    save("last", id);
-    save("last-" + books[current.v].slug, id);
+    setLastRead(books[current.v], id);
   }
   const left = (ws.left && !ws.focus) || (ws.focus && peek === "left"),
     right = (ws.right && !ws.focus) || (ws.focus && peek === "right");
@@ -537,7 +833,7 @@ function render(keep = false) {
   } else {
     main.innerHTML = `<div class="toolbar tools">${btn("←", "trailMove(-1)", "backStep")}${btn("→", "trailMove(1)", "nextStep")}<button onclick="layout('left')">${svg("PanelLeft")} 目录</button>
  <div class="combo"><button onclick="split()">${svg("Columns2")} 分屏</button>${tool("ChevronDown", "选择分屏模式", "splitMenu(this)")}</div>
- ${btn("对照选书", "openInPane()", "chooseCompare")}${btn(ws.focus ? "退出专注" : "专注", "layout('focus')")}${tool("Maximize", "全屏", "fullScreen()")}${tool("Undo2", "撤销高亮 Ctrl+Z", "replay(true)")}${tool("Redo2", "重做高亮 Ctrl+Y", "replay(false)")}${cut ? btn("回放 " + date(cut) + " · 返回现在", "setTime(0)", "chip") : ""}${repair ? btn("取消重新关联", "repair='';render(true)") : ""}<span class="push"></span>${btn("注释 / 图层", "layout('right')")}</div>
+ ${btn("对照选书", "openInPane()", "chooseCompare")}${btn(ws.focus ? "退出专注" : "专注", "layout('focus')")}${tool("Maximize", "全屏", "fullScreen()")}${tool("Undo2", "撤销高亮 Ctrl+Z", "replay(true)")}${tool("Redo2", "重做高亮 Ctrl+Y", "replay(false)")}${cut ? btn("回放 " + date(cut) + " · 返回现在", "setTime(0)", "chip") : ""}${repair ? btn("取消重新关联", "repair='';render(true)") : ""}${linkSource ? btn("已记录关联起点 · 取消", "cancelLinkSource()", "chip linkSource") : ""}<span class="push"></span>${btn("注释 / 图层", "layout('right')")}</div>
  <div class="desk" style="--l:${ws.width}px;--r:${ws.rightWidth}px">
  ${left ? `<aside class="toc">${treeHTML()}</aside><div class="grip" onpointerdown="dragWidth(event,false)"></div>` : ""}
  <div class="pages ${ws.axis}" style="--ratio:${ws.ratio || 50}%">${frame(id, 0)}${ws.side ? '<div class="divider" onpointerdown="sizePages(event)"></div>' + frame(ws.side, 1) : ""}</div>
@@ -777,15 +1073,39 @@ async function connectSelection() {
   pop.hidden = true;
   if (!linkSource) {
     linkSource = await persist(draft(picking));
-    tip("已保存起点，请选取另一段原文完成关联");
+    tip("已记录关联起点，请选取另一段原文并点击“完成关联”");
+    render(true);
     return;
   }
-  await persist({
+  const source = linkSource;
+  const linked = await persist({
     ...draft(picking),
-    links: [{ id: linkSource, type: "关联" }],
+    links: [{ id: source, type: "关联" }],
   });
   linkSource = "";
   tip("双向关联已建立");
+  linkedNoteDialog(linked, source);
+}
+function startLink(id) {
+  if (!all[id]) return;
+  if (panel.open) panel.close();
+  pop.hidden = true;
+  linkSource = id;
+  render(true);
+  tip("已记录关联起点，请选择另一段原文并点击“完成关联”");
+}
+function cancelLinkSource() {
+  linkSource = "";
+  render(true);
+  tip("已取消关联起点");
+}
+function linkedNoteDialog(id, sourceId) {
+  const source = all[sourceId];
+  modal(
+    "关联已建立",
+    `<p>已把这条摘录与${source ? "「" + esc(source.title || "关联起点") + "」" : "关联起点"}连接。可立即修改关系类型、链接目标，或补充批注内容。</p>
+ <div class="actions">${btn("编辑关联笔记（关系类型/批注）", `edit('${id}')`, "pill")}${btn("编辑起点笔记", `edit('${sourceId}')`)}${btn("查看关联笔记", `openDoc('${id}')`)}</div>`,
+  );
 }
 function follow(id) {
   let { chapter, book, chapterTitle, start, quote, prefix, suffix } = all[id];
@@ -831,7 +1151,7 @@ function edit(id = "", a = {}, kind = "note") {
  <textarea id="text" rows="7" placeholder="支持 Markdown、[[概念词条]] 和 #标签">${esc(x.text)}</textarea>
  <div id="links"></div><div class="actions"><select id="rel">${opts(types.map((t) => [t, t]))}</select><select id="dest"><option value="">关联已有笔记或概念…</option>${opts(notes.filter((n) => n.id !== id && visible(n) && !inkOnly(n)).map((n) => [n.id, [displayName(n), n.title].filter(Boolean).join(" · ")]))}</select><button type="button" onclick="addLink()">添加关联</button></div>
  <div class="actions"><button class="pill">保存</button></div></form>
- <div class="actions">${id ? btn("移入回收站", `trash('${id}')`) + btn("作为关联起点", `linkSource='${id}';panel.close();tip('请选择目标原文')`) : ""}${x.chapter && id ? btn("重新定位", `manual('${id}')`) : ""}</div>`,
+ <div class="actions">${id ? btn("移入回收站", `trash('${id}')`) + btn("作为关联起点", `startLink('${id}')`) : ""}${x.chapter && id ? btn("重新定位", `manual('${id}')`) : ""}</div>`,
   );
   drawLinks();
   $("#editor").onsubmit = async (e) => {
@@ -863,21 +1183,24 @@ function edit(id = "", a = {}, kind = "note") {
 }
 function drawLinks() {
   $("#links").innerHTML = (editing.links || [])
-    .map((e, i) =>
-      btn(
-        e.type + " · " + (all[e.id]?.title || "已删除") + " ×",
-        `event.preventDefault();editing.links.splice(${i},1);drawLinks()`,
-        "chip",
-      ),
+    .map(
+      (e, i) =>
+        `<div class="row linkEdit"><select aria-label="关联类型" onchange="editing.links[${i}].type=this.value">${opts(types.map((t) => [t, t]), e.type)}</select>${btn(`${all[e.id]?.title || "已删除"} ×`, `event.preventDefault();editing.links.splice(${i},1);drawLinks()`, "chip")}</div>`,
     )
     .join("");
 }
 function addLink() {
-  let id = $("#dest").value;
-  if (id) {
-    (editing.links ??= []).push({ id, type: $("#rel").value });
+  const id = $("#dest").value,
+    type = $("#rel").value;
+  if (!id) return;
+  editing.links ??= [];
+  if (!editing.links.some((e) => e.id === id && e.type === type)) {
+    editing.links.push({ id, type });
     drawLinks();
   }
+  const dest = $("#dest");
+  dest.value = "";
+  dest.dispatchEvent(new Event("change", { bubbles: true }));
 }
 async function trash(id) {
   await persist({ ...all[id], deleted: true });
@@ -985,9 +1308,17 @@ async function rebind(a = picking) {
 }
 
 function manageColors() {
+  const raw = all.palette?.colors || palette,
+    theme = themeId(),
+    painted = Object.keys(prefs.paints?.[theme] || {}).length > 0;
   modal(
     "高亮类型",
-    colors
+    `${
+      painted
+        ? '<p class="dim paletteHint">当前主题有自定义覆写色，此处修改的是全局默认色</p>'
+        : ""
+    }` +
+      raw
       .map(
         ([n, c], i) =>
           `<div class="row"><input id="name${i}" value="${esc(n)}"><input type="color" id="col${i}" value="${c}"></div>`,
@@ -996,11 +1327,12 @@ function manageColors() {
   );
 }
 async function saveColors() {
+  const raw = all.palette?.colors || palette;
   await persist({
     ...all.palette,
     id: "palette",
     kind: "colors",
-    colors: colors.map((_, i) => [$("#name" + i).value, $("#col" + i).value]),
+    colors: raw.map((_, i) => [$("#name" + i).value, $("#col" + i).value]),
   });
   panel.close();
 }
@@ -1160,9 +1492,16 @@ async function boot() {
   initNavigation();
   initExperience();
   await api("load");
+  await migrateLegacyAssets();
+  const flushAssetsOnHide = () => flushAssets({ keepalive: true }).catch(() => {});
+  window.addEventListener("pagehide", flushAssetsOnHide);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flushAssetsOnHide();
+  });
   loadUndo();
   if (innerWidth < 850 && !get("work")) ws.left = ws.right = false;
   await render();
+  assetUiReady = true;
   libraryInit();
   const review = () => checkAnchors(true).catch((e) => tip(e.message));
   if (window.requestIdleCallback)
@@ -1635,6 +1974,7 @@ function enhance(root) {
         svg("ChevronDown");
       b.disabled = s.disabled;
     };
+    s.addEventListener("change", update);
     b.onclick = () =>
       menu(
         b,

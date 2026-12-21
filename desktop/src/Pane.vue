@@ -65,9 +65,13 @@ function inspect(e:MouseEvent,clicked=false){
 function leave(){clearTimeout(wait);if(!fixed.value)wait=window.setTimeout(hide,230)}
 async function connect(){
  const a=pick.value;if(!a)return
+ const target=app.linkStart
  const id=uid()
- await app.save({...a,id,kind:'note',title:a.quote.slice(0,24).replace(/\s/g,' '),text:'',markType:'annotation',layer:app.active.id,links:app.linkStart?[{id:app.linkStart,type:'关联'}]:[]})
- app.linkStart=app.linkStart?'':id;app.tip(app.linkStart?'请在目标原文选词并完成关联':'双向关联已建立');hide()
+ const saved=await app.save({...a,id,kind:'note',title:a.quote.slice(0,24).replace(/\s/g,' '),text:'',markType:'annotation',layer:app.active.id,links:target?[{id:target,type:'关联'}]:[]})
+ if(!target){app.linkStart=saved||id;app.tip('已记录关联起点，请在目标原文选词并完成关联');hide();return}
+ app.linkStart='';app.selected=saved||id;hide()
+ app.tip('关联已建立，请确认关系类型或补充批注')
+ app.open('linkEdit',saved||id)
 }
 async function rebind(){
  const x=app.docs[app.repair]
@@ -81,14 +85,14 @@ function repaint(){
  paint(root,marks.value,i,app)
 }
 function flush(){
- if(lastKey&&!app.at){put('scroll-'+i+lastKey,top);put('progressV3',lib.progress)}
+ if(lastKey&&!app.at)put('scroll-'+i+lastKey,top)
 }
 function scroll(){
  const p=pane.value;if(!p||!lastKey)return
  hide();top=p.scrollTop
  const ratio=top/Math.max(1,p.scrollHeight-p.clientHeight)
  pct.value=Math.min(100,Math.round(100*ratio))
- if(!app.at){if(c.value&&pct.value>(lib.progress[lastKey]||0))lib.progress[lastKey]=pct.value
+ if(!app.at){if(c.value&&pct.value>(lib.progress[lastKey]||0))lib.advanceProgress(lastKey,pct.value)
  clearTimeout(saveTimer);saveTimer=window.setTimeout(flush,180)}
  if(ws.side===ws.last&&ws.link){
  const other=document.querySelector<HTMLElement>('.pane[data-side="'+(1-i)+'"]')
@@ -130,13 +134,18 @@ watch(key,load)
 watch(()=>app.jumpTarget,()=>nextTick(()=>{if(!loading)reveal()}))
 watch([marks,()=>app.colors,()=>app.prefs.fade,()=>app.prefs.strength,()=>ws.diff,()=>ws.panes.map(x=>x.layer)],()=>{if(!loading)repaint()},{flush:'post'})
 function keys(e:KeyboardEvent){
- if(e.key==='Escape'){hide();pen.value=false}
+ if(e.key==='Escape'){
+  const had=!!pick.value||related.value.length>0||pen.value
+  hide();pen.value=false
+  if(had){e.preventDefault();e.stopImmediatePropagation()}
+  return
+ }
  if(i!==ws.active||app.dialog||!pick.value)return
  if(/^[1-6]$/.test(e.key))color(+e.key-1)
  if(e.key==='Delete')color(-1)
 }
-onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys);window.addEventListener('pagehide',flush)})
-onBeforeUnmount(()=>{ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys);window.removeEventListener('pagehide',flush)})
+onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys,true);window.addEventListener('pagehide',flush)})
+onBeforeUnmount(()=>{ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
 function closeTab(k:string){slot.tabs=slot.tabs.filter(id=>id!==k);if(k===key.value){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,i);else if(i)closeSide();else app.go('home')}}
 function closeSide(){ws.side='';app.activate(0)}
 function drop(e:DragEvent,target?:string){
@@ -157,7 +166,7 @@ function drop(e:DragEvent,target?:string){
 <div class="toolbar panehead"><button v-if="i" title="关闭分屏" @click="closeSide"><X/></button><button v-else @click="app.go('home')" title="返回书房"><Library/></button>
 <small class="bookHint">{{c?.book.name||'笔记'}}</small>
 <select :value="app.owner(i)?.id" class="layerpick" @change="app.switchLayer(($event.target as HTMLSelectElement).value,i)"><option v-for="l in app.group(i)" :key="l.id" :value="l.id">{{l.title}}{{l.locked?' · 已锁定':''}}</option></select>
-<span class="push"></span><button v-if="c" @click="lib.progress[key]=lib.progress[key]===100?0:100;put('progressV3',lib.progress)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
+ <span class="push"></span><button v-if="c" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
 <button v-if="c" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small>{{pct}}%</small></div>
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
 <article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="inspect($event,true)"></article>
@@ -173,4 +182,3 @@ function drop(e:DragEvent,target?:string){
 </div></Teleport>
 </section>
 </template>
-

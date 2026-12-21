@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
 mod catalog;
+mod protocol;
 mod store;
 use rusqlite::Connection;
 use serde_json::{json, Value as V};
+use std::net::TcpListener;
 use store::Result;
 mod import;
 mod schedule;
@@ -19,9 +21,10 @@ struct App {
     db: PathBuf,
     epoch: String,
     jobs: Maintenance,
+    protocol: Arc<Mutex<protocol::ProtocolState>>,
 }
 impl App {
-    fn open() -> Result<Self> {
+    fn open(protocol: Arc<Mutex<protocol::ProtocolState>>) -> Result<Self> {
         let exe = std::env::current_exe()?;
         let root = exe
             .ancestors()
@@ -30,12 +33,40 @@ impl App {
         let profile = root.join("profile");
         let db = store::initialize(root.parent().ok_or("未找到原书房")?, &profile)?;
         let jobs = Maintenance::open(&profile)?;
+        {
+            let mut state = protocol.lock().map_err(|_| "协议状态异常")?;
+            protocol::startup_sync(
+                &mut state,
+                jobs.protocol_enabled(),
+                &exe,
+                &protocol::RealRegistry,
+            );
+        }
         Ok(Self {
             profile,
             db,
             epoch: store::key(),
             jobs,
+            protocol,
         })
+    }
+    fn protocol_request(&mut self, req: &V) -> Result<V> {
+        let action = req["action"].as_str().unwrap_or("status");
+        let exe = std::env::current_exe().unwrap_or_default();
+        let proto = self.protocol.clone();
+        let mut state = proto.lock().map_err(|_| "协议状态异常")?;
+        let mut enabled = self.jobs.protocol_enabled();
+        let profile = self.profile.clone();
+        let jobs = &mut self.jobs;
+        let mut persist = |v: bool| jobs.set_protocol_enabled(&profile, v);
+        protocol::action(
+            &mut state,
+            &mut enabled,
+            &exe,
+            action,
+            &protocol::RealRegistry,
+            &mut persist,
+        )
     }
     fn request(&mut self, req: V) -> Result<V> {
         let op = req["op"].as_str().ok_or("请求缺少操作类型")?;
@@ -50,6 +81,7 @@ impl App {
         }
 
         match op {
+            "protocol" => return self.protocol_request(&req),
             "catalog" => {
                 return Ok(
                     json!({"books":catalog::books(&store::readonly(&self.db)?)?,"profile":self.profile}),
@@ -62,6 +94,18 @@ impl App {
                 )
             }
             "search" => return catalog::search(&store::readonly(&self.db)?, &req),
+            "poll" => {
+                return store::poll(&store::readonly(&self.db)?, &req, &self.epoch)
+            }
+            "state_set" => {
+                let mode = match &req["mode"] {
+                    V::Null => "replace",
+                    V::String(s) => s.as_str(),
+                    _ => return Err("mode 只能是 replace 或 merge".into()),
+                };
+                let mut db = Connection::open(&self.db)?;
+                return store::state_set(&mut db, &req["patch"], mode);
+            }
             "load" => {}
             "save" => {
                 let mut db = Connection::open(&self.db)?;
@@ -97,6 +141,9 @@ impl App {
                             None,
                         )?;
                         dst.execute("update files set rev=-1", [])?;
+                    }
+                    if op == "restore" {
+                        store::upgrade(&self.db, &backups)?;
                         self.epoch = store::key();
                     }
                 }
@@ -107,16 +154,42 @@ impl App {
                     .collect::<Vec<_>>();
                 files.sort();
                 files.reverse();
-                return Ok(
-                    json!({"path":backups,"files":files,"vault":self.profile.join("vault")}),
-                );
+                let mut out =
+                    json!({"path":backups,"files":files,"vault":self.profile.join("vault")});
+                if op == "restore" {
+                    let db = store::readonly(&self.db)?;
+                    let data = store::history(&db, &req, &self.epoch)?;
+                    out["state"] = store::read_state(&db)?;
+                    out.as_object_mut()
+                        .unwrap()
+                        .extend(data.as_object().unwrap().clone());
+                }
+                return Ok(out);
             }
             "sync" => {
                 self.jobs.sync(&self.profile, &self.db, &req["decision"])?;
                 answer = self.jobs.status();
             }
             "status" => answer = self.jobs.status(),
-            "schedule" => return self.jobs.configure(&self.profile, &req),
+            "schedule" => {
+                let out = self.jobs.configure(&self.profile, &req)?;
+                {
+                    let exe = std::env::current_exe().unwrap_or_default();
+                    let proto = self.protocol.clone();
+                    let mut state = match proto.lock() {
+                        Ok(s) => s,
+                        Err(_) => return Ok(out),
+                    };
+                    protocol::startup_sync(
+                        &mut state,
+                        self.jobs.protocol_enabled(),
+                        &exe,
+                        &protocol::RealRegistry,
+                    );
+                    drop(state);
+                }
+                return Ok(out);
+            }
             "import" | "metadata" | "archive" | "update" => {
                 if op == "update" {
                     store::snapshot(
@@ -128,7 +201,12 @@ impl App {
             }
             _ => return Err(format!("桌面版尚未支持 {}", op).into()),
         }
-        let data = store::history(&store::readonly(&self.db)?, &req, &self.epoch)?;
+        let db = store::readonly(&self.db)?;
+        let data = store::history(&db, &req, &self.epoch)?;
+        let reset = data["reset"].as_bool().unwrap_or(false);
+        if op == "load" || reset {
+            answer["state"] = store::read_state(&db)?;
+        }
         answer
             .as_object_mut()
             .unwrap()
@@ -137,16 +215,22 @@ impl App {
     }
 }
 type Shared = Arc<Mutex<Option<App>>>;
+type ProtoShared = Arc<Mutex<protocol::ProtocolState>>;
 #[tauri::command]
-async fn study(request: V, state: tauri::State<'_, Shared>) -> std::result::Result<V, String> {
+async fn study(
+    request: V,
+    state: tauri::State<'_, Shared>,
+    proto: tauri::State<'_, ProtoShared>,
+) -> std::result::Result<V, String> {
     let access = state.inner().clone();
+    let protocol = proto.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if request["op"] == "repo" {
             return import::download(&request).map_err(|e| e.to_string());
         }
         let mut lock = access.lock().map_err(|_| "数据访问异常".to_string())?;
         if lock.is_none() {
-            *lock = Some(App::open().map_err(|e| e.to_string())?)
+            *lock = Some(App::open(protocol).map_err(|e| e.to_string())?)
         }
         lock.as_mut()
             .unwrap()
@@ -157,6 +241,36 @@ async fn study(request: V, state: tauri::State<'_, Shared>) -> std::result::Resu
     .map_err(|e| e.to_string())?
 }
 fn main() {
+    // Single instance: a second launch forwards its studyreader:// URI (or a
+    // plain focus request) to the running primary and exits; if no primary is
+    // alive, stale state is cleaned up and this process becomes the primary.
+    let uri_key = protocol::find_uri(std::env::args());
+    let proto_state = Arc::new(Mutex::new(protocol::ProtocolState::new(
+        uri_key.clone().unwrap_or_default(),
+    )));
+    let mut listener_parts: Option<(TcpListener, String, PathBuf)> = None;
+    let mut cleanup_info: Option<(PathBuf, String)> = None;
+    if !protocol::isolated() {
+        if let Some(profile) = protocol::profile_dir() {
+            let data = profile.join("data");
+            protocol::debug_log(&format!(
+                "main: uri_key={uri_key:?} data={}",
+                data.display()
+            ));
+            if protocol::try_forward(&data, uri_key.as_deref()) {
+                protocol::debug_log("main: forwarded -> exit(0)");
+                std::process::exit(0);
+            }
+            match protocol::bind_instance(&data) {
+                Ok((listener, token, path)) => {
+                    protocol::debug_log(&format!("main: bound {}", path.display()));
+                    cleanup_info = Some((path.clone(), token.clone()));
+                    listener_parts = Some((listener, token, path));
+                }
+                Err(e) => protocol::debug_log(&format!("main: bind failed: {e}")),
+            }
+        }
+    }
     let state = Shared::default();
     let jobs = state.clone();
     std::thread::spawn(move || loop {
@@ -167,9 +281,23 @@ fn main() {
         }
         std::thread::sleep(Duration::from_secs(2));
     });
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(state)
+        .manage(proto_state)
+        .setup(move |app| {
+            if let Some((listener, token, _path)) = listener_parts.take() {
+                protocol::serve(listener, token, app.handle().clone());
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![study])
-        .run(tauri::generate_context!())
-        .expect("桌面版无法启动")
+        .build(tauri::generate_context!())
+        .expect("桌面版无法启动");
+    app.run(move |_app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some((path, token)) = &cleanup_info {
+                protocol::cleanup_instance(path, token);
+            }
+        }
+    });
 }

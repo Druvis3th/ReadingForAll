@@ -1,89 +1,237 @@
-<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>导出书房配置</title>
-<style>body{font:16px/1.8 'Microsoft YaHei',sans-serif;background:#f8f7f2;color:#232b28;margin:11vh auto;padding:24px;max-width:640px}h1{font:700 36px SimSun}small,a{color:#256b57}button{border:0;border-radius:25px;background:#1e594d;color:white;font:inherit;padding:8px 25px;margin:18px 18px 0 0;cursor:pointer}#info{padding:18px;background:#e5eee7;border-radius:10px}button:disabled{opacity:.4}</style>
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>导出书房配置</title>
+<style>body{font:16px/1.8 'Microsoft YaHei',sans-serif;background:#f8f7f2;color:#232b28;margin:11vh auto;padding:24px;max-width:680px}h1{font:700 36px SimSun}small,a{color:#256b57}button{border:0;border-radius:25px;background:#1e594d;color:white;font:inherit;padding:8px 25px;margin:18px 18px 0 0;cursor:pointer}#info{padding:18px;background:#e5eee7;border-radius:10px}button:disabled{opacity:.4}p{overflow-wrap:anywhere}</style>
 <small>网页阅读器　→　桌面版</small><h1>导出书房配置</h1>
-<p>请使用平时阅读的浏览器。导出包含此浏览器保存的阅读位置、收藏、标签页、主题、排版、字体、搜索记录和阅读统计。导出只生成本地文件，不会清除或上传数据。</p>
-<div id="info"></div><button id="download">导出配置</button><a href="/#home">返回网页版</a><p id="message"></p>
-<script>// Runs in the source browser or desktop WebView. Only reader-owned keys are transferable.
+<p>新版配置只包含界面与设备偏好：主题与排版、阅读配置、分屏与标签页布局（不含图层顺序）、搜索记录、阅读足迹、上次高亮颜色和自定义字体。阅读进度、阅读时长、收藏、图谱布局、图层排序和续读章节已保存在 SQLite；备份或迁移包会带走它们，本 JSON 不包含这些阅读资产。</p>
+<p>也可以导入旧版 <code>study-preferences-1</code> 配置：界面偏好照常应用；其中旧的阅读进度、时长、收藏、图谱布局、图层排序和上次阅读会以无损合并方式写入 SQLite，不会覆盖或累加已有记录。</p>
+<div id="info"></div><button id="download">导出配置</button><button id="importBtn">导入配置</button><input id="importFile" type="file" accept=".json,application/json" hidden><a href="/#home">返回网页版</a><p id="message"></p>
+<script>// Runs in the source browser. Reading assets live in SQLite app_state; only UI/device preferences are exported here.
 (() => {
- const fixed = new Set('work layer favorites dark size last volume appearance profiles lastInk libraryName progressV3 treeOpen trail trailAt recentQ readingLog'.split(' '))
- const ours=k=>fixed.has(k)||/^(last-|scroll-[01]|graph-v3-)/.test(k)
- async function fontDb(){
-   const db=await new Promise((ok,no)=>{
-     const q=indexedDB.open('ismism-font',1)
-     q.onupgradeneeded=()=>q.result.createObjectStore('fonts')
-     q.onsuccess=()=>ok(q.result)
-     q.onerror=()=>no(q.error)
+ const V1 = 'study-preferences-1', V2 = 'study-preferences-2'
+ const uiKeys = ['appearance', 'profiles', 'work', 'recentQ', 'trail', 'trailAt', 'lastInk']
+ const uiSet = new Set(uiKeys)
+ // Keys accepted from the historical v1 export. The six reading assets are
+ // routed to SQLite below and are deliberately not in this UI-only whitelist.
+ const legacyUi = new Set([...uiKeys, 'layer', 'dark', 'size', 'volume', 'libraryName', 'treeOpen'])
+ const plain = x => !!x && typeof x === 'object' && !Array.isArray(x)
+ const isScrollKey = k => /^scroll-[01]/.test(k)
+ const isLegacyLast = k => /^last-/.test(k) && k !== 'lastInk'
+ const isGraphKey = k => /^graph-v3-/.test(k)
+ const parse = (raw, fallback) => { try { return JSON.parse(raw) } catch { return fallback } }
+ function stripWork(raw) {
+   const work = parse(raw, undefined)
+   if (!plain(work)) return raw
+   delete work.orders
+   return Object.keys(work).length ? JSON.stringify(work) : null
+ }
+ function settings() {
+   const out = {}
+   for (const key of uiKeys) {
+     let raw
+     try { raw = localStorage.getItem(key) } catch { raw = null }
+     if (raw === null) continue
+     if (key === 'work') {
+       const clean = stripWork(raw)
+       if (clean !== null) out[key] = clean
+     } else out[key] = raw
+   }
+   return out
+ }
+ async function fontDb() {
+   const db = await new Promise((ok, no) => {
+     const q = indexedDB.open('ismism-font', 1)
+     q.onupgradeneeded = () => q.result.createObjectStore('fonts')
+     q.onsuccess = () => ok(q.result)
+     q.onerror = () => no(q.error)
    })
    return db
  }
- async function readFonts(){
-   if(indexedDB.databases&&!(await indexedDB.databases()).some(x=>x.name==='ismism-font'))return []
-   const db=await fontDb()
-   const rows=await new Promise((ok,no)=>{
-     const q=db.transaction('fonts').objectStore('fonts').getAll()
-     q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)
+ async function readFonts() {
+   if (indexedDB.databases && !(await indexedDB.databases()).some(x => x.name === 'ismism-font')) return []
+   const db = await fontDb()
+   const rows = await new Promise((ok, no) => {
+     const q = db.transaction('fonts').objectStore('fonts').getAll()
+     q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error)
    })
    db.close()
-   return Promise.all(rows.map(async x=>{
-     const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(new Blob([x.bytes]))})
-     return {name:x.name,data:data.split(',')[1]}
+   return Promise.all(rows.map(async x => {
+     const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([x.bytes])) })
+     return { name: x.name, data: data.split(',')[1] }
    }))
  }
- function settings(){return Object.fromEntries(Object.keys(localStorage).filter(ours).map(k=>[k,localStorage[k]]))}
- async function download(){
-   const bundle={format:'study-preferences-1',settings:settings(),fonts:await readFonts()}
-   const link=document.createElement('a')
-   link.href=URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:'application/json'}))
-   link.download='书房配置-'+Date.now()+'.json'
+ async function download() {
+   const bundle = { format: V2, settings: settings(), fonts: await readFonts() }
+   const link = document.createElement('a')
+   link.href = URL.createObjectURL(new Blob([JSON.stringify(bundle)], { type: 'application/json' }))
+   link.download = '书房配置-' + Date.now() + '.json'
    link.click()
-   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
    return bundle.fonts.length
  }
- async function restore(file){
-   const bundle=JSON.parse(await file.text())
-   if(bundle?.format!=='study-preferences-1'||!Array.isArray(bundle.fonts))throw Error('请选择由本书房导出的配置')
-   const data=Object.entries(bundle.settings)
-   for(const [k,v] of data){
-     if(!ours(k)||typeof v!=='string'||/[<>]/.test(k))throw Error('未知配置项')
-     const val=JSON.parse(v)
-     if(k==='work'){
-        for(const panel of [val,...(val.panes||[])]){
-          if(!Array.isArray(panel.tabs)||!Array.isArray(panel.pins))throw Error('工作区配置损坏')
-          for(const id of [...panel.tabs,...panel.pins])if(!/^[\w-]+$/.test(id))throw Error('标签页 ID 无效')
-        }
-        for(const key of ['width','rightWidth','ratio','active'])if(key in val&&!Number.isFinite(val[key]))throw Error('布局参数无效')
-        if(!['horizontal','vertical'].includes(val.axis))throw Error('分屏配置无效')
+ function numericMap(value) {
+   if (!plain(value)) return null
+   const out = {}
+   for (const [id, n] of Object.entries(value))
+     if (typeof n === 'number' && Number.isFinite(n)) out[id] = n
+   return out
+ }
+ function legacyStatePatch(bundleSettings) {
+   const patch = {}
+   const value = key => parse(bundleSettings[key], undefined)
+   const progress = numericMap(value('progressV3'))
+   if (progress) patch.progress = progress
+   const rawLog = value('readingLog')
+   if (plain(rawLog)) {
+     const log = {}
+     for (const [date, entries] of Object.entries(rawLog)) {
+       const day = numericMap(entries)
+       if (day) log[date] = day
      }
-     if(k==='appearance'&&/[<>"']/.test(Object.values(val).filter(x=>typeof x==='string').join('')))throw Error('外观参数无效')
+     patch.reading_log = log
    }
-   const fonts=bundle.fonts.map(({name,data})=>{
-      if(!/^[\w\u3400-\u9fff.-]+$/.test(name))throw Error('字体名称无效')
-      return {name,bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer}
+   const fav = value('favorites')
+   if (Array.isArray(fav)) patch.favorites = [...new Set(fav.filter(x => typeof x === 'string'))]
+   const work = value('work')
+   if (plain(work) && plain(work.orders)) {
+     const orders = {}
+     for (const [scope, list] of Object.entries(work.orders))
+       if (Array.isArray(list)) orders[scope] = list.filter(x => typeof x === 'string')
+     patch.layer_orders = orders
+   }
+   const byBook = {}
+   let global = ''
+   const last = value('last')
+   if (typeof last === 'string') global = last
+   for (const key of Object.keys(bundleSettings)) {
+     if (!isLegacyLast(key)) continue
+     const id = value(key)
+     if (typeof id === 'string' && id) byBook[key.slice(5)] = id
+   }
+   if (global || Object.keys(byBook).length) patch.last_read = { global, byBook }
+   const layouts = {}
+   for (const key of Object.keys(bundleSettings)) {
+     if (!isGraphKey(key)) continue
+     const layout = value(key)
+     if (plain(layout)) layouts[key] = layout
+   }
+   if (Object.keys(layouts).length) patch.graph_layouts = layouts
+   return patch
+ }
+ async function stateSetMerge(patch) {
+   if (!Object.keys(patch).length) return undefined
+   let response
+   try {
+     response = await fetch('/api', {
+       method: 'POST', headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ op: 'state_set', patch, mode: 'merge' }),
+     })
+   } catch (e) {
+     throw Error('阅读资产合并失败：无法连接本地阅读服务，请从网页版启动后重试。原旧配置未被删除。')
+   }
+   let result
+   try { result = await response.json() } catch { throw Error('阅读资产合并失败：服务返回异常') }
+   if (!response.ok || result?.error) throw Error(result?.error || '阅读资产合并失败')
+   if (result?.ok !== true) throw Error('阅读资产合并失败：服务未确认写入')
+   if (typeof window.applyImportedAssetState === 'function' && result.state) window.applyImportedAssetState(result.state)
+   return result.state
+ }
+ function validateData(bundle) {
+   if (![V1, V2].includes(bundle?.format) || !Array.isArray(bundle.fonts) || !plain(bundle.settings))
+     throw Error('请选择由本书房导出的配置')
+   for (const [key, raw] of Object.entries(bundle.settings)) {
+     if (typeof raw !== 'string' || /[<>]/.test(key)) throw Error('未知配置项')
+     const value = parse(raw, undefined)
+     if (['progressV3', 'readingLog', 'favorites', 'last'].includes(key) || isLegacyLast(key) || isGraphKey(key)) {
+       if (value === undefined) throw Error('阅读资产配置损坏：' + key)
+     }
+     if (key === 'work') {
+       if (!plain(value)) throw Error('工作区配置损坏')
+       for (const panel of [value, ...(value.panes || [])]) {
+         if (!plain(panel) || !Array.isArray(panel.tabs) || !Array.isArray(panel.pins)) throw Error('工作区配置损坏')
+         for (const id of [...panel.tabs, ...panel.pins]) if (!/^[\w-]+$/.test(id)) throw Error('标签页 ID 无效')
+       }
+       for (const key of ['width', 'rightWidth', 'ratio', 'active']) if (key in value && !Number.isFinite(value[key])) throw Error('布局参数无效')
+       if ('axis' in value && !['horizontal', 'vertical'].includes(value.axis)) throw Error('分屏配置无效')
+       if (value.orders !== undefined) {
+         if (!plain(value.orders)) throw Error('图层排序配置损坏')
+         for (const list of Object.values(value.orders)) if (!Array.isArray(list) || list.some(x => typeof x !== 'string')) throw Error('图层排序配置损坏')
+       }
+     }
+     if (key === 'appearance' && plain(value) && /[<>"']/.test(Object.values(value).filter(x => typeof x === 'string').join(''))) throw Error('外观参数无效')
+     if (bundle.format === V2) {
+       if (!uiSet.has(key)) throw Error('新版配置只能包含界面与设备偏好：' + key)
+     } else if (!legacyUi.has(key) && !isScrollKey(key) && !isLegacyLast(key) && !isGraphKey(key)) {
+       if (!['progressV3', 'readingLog', 'favorites', 'last'].includes(key)) throw Error('未知配置项')
+     }
+   }
+ }
+ async function restore(file) {
+   const bundle = JSON.parse(await file.text())
+   validateData(bundle)
+   const data = Object.entries(bundle.settings)
+   const fonts = bundle.fonts.map(({ name, data }) => {
+     if (typeof name !== 'string' || typeof data !== 'string' || !/^[\w\u3400-\u9fff.-]+$/.test(name)) throw Error('字体名称无效')
+     let bytes
+     try { bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)) } catch { throw Error('字体数据损坏') }
+     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+     return { name, bytes: buffer }
    })
-   if(!data.length&&!fonts.length)throw Error('该配置为空，请在原来阅读的浏览器里导出。')
-   const old=settings()
-   try{
-     data.forEach(([k,v])=>localStorage.setItem(k,v))
-     if(fonts.length){
-       const db=await fontDb()
-       await new Promise((ok,no)=>{
-         const tx=db.transaction('fonts','readwrite')
-         tx.oncomplete=ok;tx.onabort=()=>no(tx.error)
-         for(const f of fonts)tx.objectStore('fonts').put(f,f.name)
+   // Old reading assets are additive SQLite merges and are never written into
+   // localStorage. Existing progress/durations/favorites are max/unioned server-side.
+   const patch = bundle.format === V1 ? legacyStatePatch(bundle.settings) : {}
+   const state = await stateSetMerge(patch)
+   const writes = []
+   for (const [key, raw] of data) {
+     if (bundle.format === V1 && !(legacyUi.has(key) || isScrollKey(key))) continue
+     if (key === 'work') {
+       const clean = stripWork(raw)
+       if (clean !== null) writes.push([key, clean])
+     } else writes.push([key, raw])
+   }
+   if (!writes.length && !fonts.length && !Object.keys(patch).length)
+     throw Error('该配置为空，请在原来阅读的浏览器里导出。')
+   const old = new Map()
+   for (const [key] of writes) { try { old.set(key, localStorage.getItem(key)) } catch {} }
+   try {
+     for (const [key, raw] of writes) localStorage.setItem(key, raw)
+     if (fonts.length) {
+       const db = await fontDb()
+       await new Promise((ok, no) => {
+         const tx = db.transaction('fonts', 'readwrite')
+         tx.oncomplete = ok; tx.onabort = () => no(tx.error)
+         for (const font of fonts) tx.objectStore('fonts').put(font, font.name)
        })
        db.close()
      }
-   }catch(e){data.forEach(([k])=>localStorage.removeItem(k));for(const [k,v] of Object.entries(old))localStorage.setItem(k,v);throw e}
+   } catch (e) {
+     for (const [key, raw] of old) { try { raw === null ? localStorage.removeItem(key) : localStorage.setItem(key, raw) } catch {} }
+     throw e
+   }
+   return { format: bundle.format, settings: writes.map(([key]) => key), assets: Object.keys(patch), state }
  }
- window.studyPrefs={download,restore,settings}
+ window.studyPrefs = { download, restore, settings, legacyStatePatch }
 })()
-
 </script>
 <script>
-const data=window.studyPrefs.settings(),count=Object.keys(data).length
-const button=document.querySelector('button')
-document.getElementById('info').textContent=count?'检测到 '+count+' 项设置 · '+JSON.parse(data.favorites||'[]').length+' 个收藏 · '+Object.keys(JSON.parse(data.progressV3||'{}')).length+' 章进度':'当前浏览器没有保存阅读配置。请换用平时阅读的浏览器。'
-button.disabled=!count
-button.onclick=async()=>{try{const n=await window.studyPrefs.download();document.getElementById('message').textContent='已生成带 '+n+' 个字体的配置。请在桌面版首页点击「迁移配置」，选择刚下载的 JSON 文件。'}catch(e){document.getElementById('message').textContent=e.message}}
+const prefs = window.studyPrefs.settings(), count = Object.keys(prefs).length
+const button = document.getElementById('download'), importButton = document.getElementById('importBtn'), input = document.getElementById('importFile'), message = document.getElementById('message')
+function showCount() {
+  const data = window.studyPrefs.settings(), n = Object.keys(data).length
+  document.getElementById('info').textContent = n ? '检测到 ' + n + ' 项界面与设备偏好（reading assets 保存在 SQLite，不在配置文件中）' : '当前浏览器没有保存可导出的界面偏好；阅读资产仍安全保存在 SQLite 中。'
+  button.disabled = !n
+}
+showCount()
+button.onclick = async () => { try { const n = await window.studyPrefs.download(); message.textContent = '已生成 study-preferences-2 配置，带 ' + n + ' 个字体。请在桌面版首页点击「迁移配置」，选择刚下载的 JSON 文件。' } catch (e) { message.textContent = e.message } }
+importButton.onclick = () => input.click()
+input.onchange = async () => {
+  const file = input.files[0]
+  if (!file) return
+  message.textContent = '正在导入配置…'
+  try {
+    const result = await window.studyPrefs.restore(file)
+    message.textContent = result.format === 'study-preferences-1'
+      ? '旧版配置已导入：界面偏好已应用，阅读资产已无损合并到 SQLite。刷新网页版后生效。'
+      : '新版界面配置已导入。刷新网页版后生效。'
+    showCount()
+  } catch (e) { message.textContent = e.message } finally { input.value = '' }
+}
 </script></html>
-

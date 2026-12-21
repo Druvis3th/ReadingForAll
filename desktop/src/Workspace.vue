@@ -8,7 +8,7 @@ import {pen,undo} from './marks'
 import {PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check} from 'lucide-vue-next'
 const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
 const list=computed(()=>app.notes.filter(x=>x.chapter===app.key()&&app.visible(x)&&!app.ink(x)))
-const layers=computed(()=>{const order=ws.orders?.[scope(app.active)]||ws.layerOrder||[]
+const layers=computed(()=>{const order=lib.state.layer_orders[scope(app.active)]||ws.layerOrder||[]
 return [...app.group()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):999)-(order.includes(b.id)?order.indexOf(b.id):999))})
 const bin=computed(()=>Object.values(app.docs).filter(x=>x.kind==='layer'&&x.inBin&&x.deleted&&scope(x)===scope(app.active)))
 function split(axis='horizontal'){
@@ -48,15 +48,25 @@ async function rearrange(x:Doc){
  g.splice(idx,1);g.splice(idx-1,0,x)
  await app.save(...g.map((n,order)=>({...n,order})))
 }
-async function merge(x:Doc,remove:boolean){
- const target=app.active
- if(!target||x.id===target.id||target.locked||x.locked)return app.tip('请先选中另一可写层作为目标，再打开源图层菜单')
- if(!confirm('将「'+x.title+'」全部标记移入「'+target.title+'」'+(remove?'并归档源层':'')+'？'))return
- const items=app.notes.filter(d=>d.layer===x.id).map(d=>({...d,layer:target.id}))
- if(remove)items.push({...x,layer:target.id,deleted:true,inBin:true})
- await app.save(...items)
+const mergeSource=ref<Doc|null>(null),mergeMode=ref<'move'|'merge'>('move'),mergeTarget=ref('')
+const mergeTargets=computed(()=>mergeSource.value?app.layers.filter(l=>l.id!==mergeSource.value!.id&&!l.locked&&scope(l)===scope(mergeSource.value!)):[])
+function openMerge(x:Doc,mode:'move'|'merge'){
+ if(x.locked)return app.tip('请先解锁源图层')
+ mergeSource.value=x;mergeMode.value=mode;mergeTarget.value='';more.value=''
 }
-function order(e:DragEvent,k:string){const ids=layers.value.map(x=>x.id),source=e.dataTransfer?.getData('layer')||'',idx=ids.indexOf(k);if(!ids.includes(source))return;ids.splice(ids.indexOf(source),1);ids.splice(idx,0,source);ws.orders[scope(app.active)]=ids}
+async function confirmMerge(){
+ const src=mergeSource.value,target=app.layers.find(l=>l.id===mergeTarget.value)
+ if(!src||!target)return app.tip('请选择目标图层')
+ if(target.id===src.id||target.locked)return app.tip('请选择另一个可写目标图层')
+ const wasActive=app.active?.id===src.id
+ const items=app.notes.filter(d=>d.layer===src.id).map(d=>({...d,layer:target.id}))
+ if(mergeMode.value==='merge')items.push({...src,layer:target.id,deleted:true,inBin:true})
+ await app.save(...items)
+ if(wasActive)app.switchLayer(target.id)
+ mergeSource.value=null;mergeTarget.value=''
+ app.tip('已'+(mergeMode.value==='merge'?'合并':'移动')+'到「'+target.title+'」')
+}
+function order(e:DragEvent,k:string){const ids=layers.value.map(x=>x.id),source=e.dataTransfer?.getData('layer')||'',idx=ids.indexOf(k);if(!ids.includes(source))return;ids.splice(ids.indexOf(source),1);ids.splice(idx,0,source);lib.setLayerOrder(scope(app.active),ids)}
 function rename(l:Doc){const title=prompt('重命名',l.title)?.trim();if(title)app.save({...l,title})}
 const expanded=ref(read<Record<string,boolean>>('treeOpen',{}))
 const tree=computed(()=>lib.books.map(b=>{
@@ -124,8 +134,15 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <small>{{app.notes.filter(n=>n.layer===l.id).length}}</small><Lock v-if="l.locked"/><Check v-else-if="l.id===app.active?.id"/>
 <button @click.stop="more=more===l.id?'':l.id">•••</button>
 </section>
-<div v-if="more===l.id" class="actions chip" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="merge(l,false)">移至当前层</button><button @click="merge(l,true)">合并至当前层</button><button @click="remove(l)">删除</button></div>
+<div v-if="more===l.id" class="actions chip" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="openMerge(l,'move')">移至其他图层…</button><button @click="openMerge(l,'merge')">合并至其他图层…</button><button @click="remove(l)">删除</button></div>
 </template></div>
+<div class="layerMerge card" v-if="mergeSource" role="dialog" aria-label="移动或合并图层">
+ <b>{{mergeMode==='merge'?'合并':'移动'}}图层「{{mergeSource.title}}」</b>
+ <p class="dim">共 {{app.notes.filter(n=>n.layer===mergeSource?.id).length}} 条标记{{mergeMode==='merge'?'，操作后源图层归档至回收站':'，源图层保留'}}。</p>
+ <select v-model="mergeTarget" aria-label="目标图层"><option value="">选择可写的目标图层…</option><option v-for="l in mergeTargets" :key="l.id" :value="l.id">{{l.title}}</option></select>
+ <div class="actions"><button class="pill" :disabled="!mergeTarget" @click="confirmMerge">确认{{mergeMode==='merge'?'合并':'移动'}}</button><button @click="mergeSource=null;mergeTarget=''">取消</button></div>
+ <p class="dim" v-if="!mergeTargets.length">没有其他可写的目标图层，请先解锁或新建图层。</p>
+</div>
 <div class="layerOptions" v-if="app.active"><b>{{app.active.title}}</b>
 <label>标识颜色<input type="color" :value="app.badge(app.active.id)" @change="app.save({...app.active,badge:($event.target as HTMLInputElement).value})"></label>
 <label>透明度<input type="range" :value="app.active.opacity" @change="app.save({...app.active,opacity:+($event.target as HTMLInputElement).value})">{{app.active.opacity}}%</label>
@@ -139,4 +156,3 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <Note v-for="n in list" :key="n.id" :item="n" full/><p v-if="!list.length" class="empty dim">选中文字添加注释，双击选择整段。</p></template>
 </aside></template></div>
 </main></template>
-

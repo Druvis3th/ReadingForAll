@@ -29,7 +29,7 @@ function warmAdjacent() {
     if (keys.length && !document.hidden) loadChapters(keys).catch(() => {});
   }, 250);
 }
-const progress = get("progressV3") || {},
+const progress = assetState.progress,
   expansion = get("treeOpen") || {};
 function treeHTML() {
   const key = sideIndex ? ws.side : current?.id;
@@ -195,12 +195,37 @@ function recordProgress(p, value) {
   const k = p.dataset.key;
   if (!by(k) || value <= (progress[k] || 0)) return;
   progress[k] = value;
-  pendingPositions.set("progressV3", progress);
+  markAsset("progress", 300);
   updateTreeStats(k);
 }
 let searchSerial = 0,
   searchDelay,
   searchType = "all";
+const SEARCH_TABS = [
+  ["all", "全部"],
+  ["body", "原文"],
+  ["excerpt", "摘录"],
+  ["note", "注释"],
+  ["concept", "概念"],
+  ["tag", "标签"],
+];
+function tagsOf(text) {
+  const found = new Set();
+  for (const match of String(text ?? "").matchAll(
+    /(?:^|\s)#([\p{L}\p{N}_/-]+)/gu,
+  ))
+    found.add(match[1].toLowerCase());
+  return found;
+}
+function tagMatches(text, query) {
+  let wanted = String(query ?? "").trim().toLowerCase();
+  while (wanted.startsWith("#")) wanted = wanted.slice(1);
+  wanted = wanted.replace(/\/+$/, "");
+  if (!wanted) return false;
+  for (const tag of tagsOf(text))
+    if (tag === wanted || tag.startsWith(wanted + "/")) return true;
+  return false;
+}
 function initNavigation() {
   $(".search").onclick = () => searchBook();
   $(".search").innerHTML =
@@ -234,10 +259,10 @@ function searchBook(term = "", type = "all") {
   searchType = type;
   modal(
     "搜索全书",
-    `<input maxlength="160" id="find" placeholder="搜索 ${chapters.length} 章正文、笔记、概念或 #标签" value="${esc(term)}" oninput="deferSearch()">
- <div class="actions findTabs">${["全部", "原文", "注释", "概念", "标签"].map((n, i) => btn(n, `searchTab(${i})`)).join("")}</div>
+    `<input maxlength="160" id="find" placeholder="搜索 ${chapters.length} 章正文、笔记、概念、#标签或原文摘录" value="${esc(term)}" oninput="deferSearch()">
+ <div class="actions findTabs">${SEARCH_TABS.map(([, name], i) => btn(name, `searchTab(${i})`)).join("")}</div>
  <div class="actions findFilters"><select id="findBook" onchange="lookup()">${opts([["", "全部图书"], ...bookOptions()], "")}</select>
- ${bookFilters("find", "lookup()")}<select id="findLayer" onchange="lookup()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, l.title])], "")}</select>
+ ${bookFilters("find", "lookup()")}<select id="findLayer" onchange="lookup()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, layerOptionLabel(l)])], "")}</select>
  <input type="date" title="笔记起始日期" id="findStart" onchange="lookup()"><input type="date" title="笔记结束日期" id="findEnd" onchange="lookup()"></div>
  <div id="matches"></div>`,
     true,
@@ -252,7 +277,7 @@ function deferSearch() {
   searchDelay = setTimeout(() => lookup(), 125);
 }
 function searchTab(n) {
-  searchType = ["all", "body", "note", "concept", "tag"][n];
+  searchType = SEARCH_TABS[n]?.[0] || "all";
   lookup();
 }
 function lit(s, q) {
@@ -290,7 +315,7 @@ async function lookup(offset = 0) {
     .forEach((b, i) =>
       b.classList.toggle(
         "chip",
-        ["all", "body", "note", "concept", "tag"][i] === searchType,
+        SEARCH_TABS[i]?.[0] === searchType,
       ),
     );
   if (!q) {
@@ -327,34 +352,48 @@ async function lookup(offset = 0) {
     : { hits: [], total: 0, counts: {} };
   if (seq !== searchSerial || !box.isConnected) return;
   const lower = q.toLowerCase();
-  const items =
-    searchType === "body"
-      ? []
-      : notes.filter(
-          (x) =>
-            visible(x) &&
-            !inkOnly(x) &&
-            (!l || x.layer === l) &&
-            (!start || day(x.created) >= start) &&
-            (!end || day(x.created) <= end) &&
-            passesBook(identifyBook(x), "find") &&
-            (!v || identifyBook(x) === books[+v]) &&
-            (searchType === "tag"
-              ? (x.text || "")
-                  .toLowerCase()
-                  .includes("#" + lower.replace(/^#/, ""))
-              : ["all", x.kind].includes(searchType) &&
-                [x.title, x.text, x.quote]
-                  .join(" ")
-                  .toLowerCase()
-                  .includes(lower)),
-        );
+  const common = (x) =>
+    (!l || x.layer === l) &&
+    (!start || day(x.created) >= start) &&
+    (!end || day(x.created) <= end) &&
+    passesBook(identifyBook(x), "find") &&
+    (!v || identifyBook(x) === books[+v]);
+  let items = [];
+  if (searchType === "body") items = [];
+  else if (searchType === "excerpt")
+    items = notes.filter(
+      (x) =>
+        x.kind === "note" &&
+        !!x.quote &&
+        !x.pending &&
+        visible(x) &&
+        common(x) &&
+        x.quote.toLowerCase().includes(lower),
+    );
+  else if (searchType === "tag")
+    items = notes.filter(
+      (x) => visible(x) && !inkOnly(x) && common(x) && tagMatches(x.text, q),
+    );
+  else
+    items = notes.filter(
+      (x) =>
+        visible(x) &&
+        !inkOnly(x) &&
+        common(x) &&
+        ["all", x.kind].includes(searchType) &&
+        [x.title, x.text, x.quote].join(" ").toLowerCase().includes(lower),
+    );
   const counts = Object.entries(r.counts)
     .map(([k, n]) => esc(books[k].name) + " " + n)
     .join("　");
-  box.innerHTML = `<p class="dim">${r.total} 处原文 · ${items.length} 条笔记与概念　${counts}</p>
- ${textSearch && (l || start || end) ? "<small>仅检索所选图层或日期有标记的章节。</small>" : ""}
- ${items.map((x) => `<button class="match" onclick="rememberQuery();jump('${x.id}')"><small>${esc(all[x.layer]?.title || "概念")}</small><b>${emphasize(x.title, q)}</b>${emphasize(x.text.slice(0, 150), q)}</button>`).join("")}
+  const excerpt = searchType === "excerpt";
+  box.innerHTML = `<p class="dim">${
+    excerpt
+      ? `${items.length} 条摘录`
+      : `${r.total} 处原文 · ${items.length} 条笔记与概念　${counts}`
+  }</p>
+ ${textSearch && (l || start || end) ? "<small>已按图层/日期限定在有匹配标记的章节内检索全文</small>" : ""}
+  ${items.map((x) => `<button class="match${excerpt ? " excerptHit" : ""}"${excerpt ? ` data-kind="${inkOnly(x) ? "highlight" : "note"}"` : ""} onclick="rememberQuery();jump('${x.id}')"><small>${esc(all[x.layer]?.title || "概念")}${excerpt ? " · " + (inkOnly(x) ? "高亮摘录" : "注释摘录") : ""}</small><b>${emphasize(x.title, q)}</b>${emphasize((excerpt ? x.quote : x.text).slice(0, excerpt ? 180 : 150), q)}</button>`).join("")}
  ${r.hits.map((x) => `<button class="match" onclick="visitHit('${x.id}',${x.n})"><small>${esc(bookFor(x.id).name)} · ${esc(by(x.id).title)}</small>${emphasize(x.snippet, q)}</button>`).join("")}
  <div class="actions">${offset ? btn("上一页", `lookup(${offset - 60})`) : ""}${offset + 60 < r.total ? btn("下一页", `lookup(${offset + 60})`) : ""}</div>`;
   panel.scrollTop = 0;

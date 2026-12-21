@@ -14,6 +14,7 @@ async function run() {
     windowsHide: true,
     env: {
       ...process.env,
+      STUDY_NO_SINGLE_INSTANCE: "1",
       WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview-" + Date.now()),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         "--remote-debugging-port=19271 --remote-debugging-address=127.0.0.1",
@@ -110,4 +111,3 @@ run().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
-

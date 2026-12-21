@@ -2,6 +2,14 @@
 const baseScope = "ismism",
   scopeOf = (l) => l?.scope || baseScope;
 const bookFor = (k) => books[by(k)?.v];
+function layerOptionLabel(layer) {
+  const scope = scopeOf(layer),
+    owner =
+      scope === baseScope
+        ? "主义主义"
+        : books.find((b) => b.scope === scope)?.name || scope;
+  return owner + " · " + layer.title;
+}
 let scopeSource, layerGroups;
 function layerSet(scope) {
   if (scopeSource !== all) {
@@ -84,8 +92,7 @@ function displayName(x) {
   return identifyBook(x)?.name || x.book || "";
 }
 function bookStart(b) {
-  const key = get("last-" + b.slug) || get("last");
-  return b.chapters.find((c) => c.id === key)?.id || b.chapters[0].id;
+  return lastReadForBook(b) || b.chapters[0].id;
 }
 function openInPane() {
   modal(
@@ -112,10 +119,10 @@ function filterCompare() {
     .join("");
 }
 function bookHome() {
-  const last = by(get("last")),
+  const last = by(lastReadGlobal()),
     resume = last && !books[last.v].archived ? last : chapters[0];
   main.innerHTML = `<header class="libHead"><div><small>个人藏书　/　${books.filter((b) => !b.archived).length} 本</small><div class="homeName"><h1>${esc(libraryName())}</h1><button type="button" title="修改名称" aria-label="修改名称" onclick="renameLibrary()"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4"/></svg></button></div></div>
- <div class="actions"><a class="pill" href="#${resume.id}">${last ? "继续阅读" : "开始阅读"}　→</a>${btn("＋ 添加图书", "addBook()", "importBtn")}</div></header>
+ <div class="actions"><a class="pill" href="#${resume.id}">${last && !books[last.v].archived ? "继续阅读" : "开始阅读"}　→</a>${btn("＋ 添加图书", "addBook()", "importBtn")}</div></header>
  <div class="libFilters actions"><input id="libraryQ" placeholder="搜索书名、作者、标签" oninput="listBooks()">${bookFilters("lib", "listBooks()")}<select id="arch" onchange="listBooks()"><option value="open">在架</option><option value="archived">已归档</option></select></div>
  <div id="libraryResults"></div>`;
   listBooks();
@@ -165,7 +172,7 @@ function bookCard(b) {
  <div class="libMeta"><button onclick="detailsOf(${i})">${esc(b.name)}</button>${b.scope ? tool("SlidersHorizontal", "管理图书", `manageBook(${i})`) : ""}</div>
  <small>${esc(b.author || b.label)} · ${b.chapters.length} 章</small>
  <div class="libMeta"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div>
- ${b.archived ? btn("恢复上架", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${get("last-" + b.slug) || bookFor(get("last")) === b ? "继续阅读" : "开始阅读"} →</a>`}</div>`;
+ ${b.archived ? btn("恢复上架", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${lastReadForBook(b) ? "继续阅读" : "开始阅读"} →</a>`}</div>`;
 }
 function detailsOf(i) {
   const b = books[i];

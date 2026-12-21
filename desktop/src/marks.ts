@@ -7,6 +7,17 @@ export const clean=(s:string)=>DOMPurify.sanitize(s,{USE_PROFILES:{html:true},FO
 const markdown=new MarkdownIt({html:false,breaks:true})
 export const md=(s:string)=>clean(markdown.render(s))
 export const types=['补充','修正','反驳','延伸','存疑','赞同','关联']
+/** Unicode-aware #tag extraction: boundary (start/whitespace), tag body letters/numbers/_/-//. */
+export function tagsOf(text:string){
+ const out=new Set<string>()
+ for(const m of text.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu))out.add(m[1].toLowerCase())
+ return [...out]
+}
+/** Exact tag match or parent tag (哲学 matches 哲学/本体论), never substring (#AI vs #AIR). */
+export function tagMatches(tags:string[],query:string){
+ const q=query.trim().replace(/^#+/,"").toLowerCase()
+ return !!q&&tags.some(tag=>tag===q||tag.startsWith(q+"/"))
+}
 export type Chapter={book:Book;id:string;title:string}
 export function anchor(c:Chapter,s:string,a:number,b:number):Anchor{
  return {chapter:c.id,chapterTitle:c.title,book:c.book.name,start:a,quote:s.slice(a,b),prefix:s.slice(Math.max(0,a-32),a),suffix:s.slice(b,b+32)}
@@ -87,4 +98,3 @@ export async function stroke(c:Chapter,text:string,selection:Anchor,color:number
  stacks[0].push({layer:layer.id,before:[...prev,...pieces.map(del)],after,expected:after.map(d=>app.docs[d.id].rev)})
  stacks[1].length=0;remember()
 }
-

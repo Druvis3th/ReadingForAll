@@ -51,7 +51,8 @@ function compactLayers() {
   );
   const layer = all[activeLayer];
   if (!layer) return "此时尚无图层";
-  const order = ws.orders?.[paneScope(sideIndex)] || ws.layerOrder || [];
+  const order =
+    assetState.layer_orders[paneScope(sideIndex)] || ws.layerOrder || [];
   const display = [...layers].sort(
     (a, b) =>
       (order.indexOf(a.id) < 0 ? 999 : order.indexOf(a.id)) -
@@ -85,7 +86,8 @@ function dropLayer(e, el) {
     idx = ids.indexOf(el.dataset.layer);
   ids.splice(ids.indexOf(k), 1);
   ids.splice(idx, 0, k);
-  (ws.orders ??= {})[paneScope(sideIndex)] = ids;
+  assetState.layer_orders[paneScope(sideIndex)] = ids;
+  markAsset("layer_orders", 0);
   render(true);
 }
 function layerMenu(el, id) {

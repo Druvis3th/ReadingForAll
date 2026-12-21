@@ -1,4 +1,4 @@
-const readingLog = get("readingLog") || {};
+const readingLog = assetState.reading_log;
 let lastTick = Date.now(),
   activity = Date.now();
 function countReading() {
@@ -20,7 +20,7 @@ function countReading() {
   if (!by(k)) return;
   const today = (readingLog[day(now)] ??= {});
   today[k] = (today[k] || 0) + seconds;
-  save("readingLog", readingLog);
+  markAsset("reading_log", 15000, false);
 }
 for (const event of ["pointerdown", "keydown", "wheel", "touchstart"])
   document.addEventListener(event, () => (activity = Date.now()), {
@@ -83,6 +83,6 @@ function setReadingStatus() {
   const k = sideIndex ? ws.side : current.id;
   if (!by(k)) return;
   progress[k] = progress[k] === 100 ? 0 : 100;
-  save("progressV3", progress);
+  markAsset("progress", 300);
   render(true);
 }

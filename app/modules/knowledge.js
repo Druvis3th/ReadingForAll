@@ -40,7 +40,7 @@ function graph(root = "") {
    2,
  )}</select>
  <select id="relation" onchange="plot()">${opts([["", "全部关系"], ...kinds.map((t) => [t, t])], "")}</select>
- <select id="graphBook" onchange="plot()">${opts([["", "全部图书"], ...bookOptions()], "")}</select>${bookFilters("graph", "plot()")}<select id="gl" onchange="plot()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, l.title])], "")}</select>
+ <select id="graphBook" onchange="plot()">${opts([["", "全部图书"], ...bookOptions()], "")}</select>${bookFilters("graph", "plot()")}<select id="gl" onchange="plot()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, layerOptionLabel(l)])], "")}</select>
  </div><div class="actions"><input id="locateNode" placeholder="按名称定位节点" onkeydown="if(event.key==='Enter')focusNode()">${btn("定位", "focusNode()")}${btn("适应画布", "net?.fit()")}${btn("保存布局", "saveGraph()")}${btn("重排", "resetGraph()")}${btn("时间轴", "timeline()")}</div>
  <small id="graphInfo">单击查看引用 · 双击打开 · 拖动后固定</small><div id="graph"></div>`,
     true,
@@ -62,11 +62,13 @@ function focusNode() {
 }
 function saveGraph() {
   if (!net) return;
-  save(graphKey, net.getPositions());
+  assetState.graph_layouts[graphKey] = net.getPositions();
+  markAsset("graph_layouts", 0);
   graphInfo("布局已保存");
 }
 function resetGraph() {
-  save(graphKey, {});
+  assetState.graph_layouts[graphKey] = {};
+  markAsset("graph_layouts", 0);
   plot();
 }
 let networkScript;
@@ -138,7 +140,7 @@ async function plot() {
     return;
   }
   graphKey = "graph-v3-" + [root, l, kind, $("#depth").value].join(".");
-  const positions = get(graphKey) || {},
+  const positions = assetState.graph_layouts[graphKey] || {},
     style = getComputedStyle(document.body);
   const nodes = new vis.DataSet(
     items.map((n) => ({

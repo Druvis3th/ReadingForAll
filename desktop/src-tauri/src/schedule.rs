@@ -4,7 +4,7 @@ use crate::{
 };
 use chrono::{DateTime, Local};
 use rusqlite::Connection;
-use serde_json::{json, Value as V};
+use serde_json::{json, Map, Value as V};
 use std::{fs, path::Path};
 
 pub struct Maintenance {
@@ -17,6 +17,10 @@ pub struct Maintenance {
     backup_error: String,
     backup_at: u64,
     restored: bool,
+    protocol_enabled: bool,
+    /// Unknown schedule fields written by other versions / the web side are
+    /// preserved on every rewrite instead of being dropped.
+    raw: Map<String, V>,
 }
 impl Maintenance {
     pub fn open(root: &Path) -> Result<Self> {
@@ -26,6 +30,7 @@ impl Maintenance {
         } else {
             json!({})
         };
+        let raw = v.as_object().cloned().unwrap_or_default();
         Ok(Self {
             enabled: v["enabled"] != false,
             backup: v["backup"] != false,
@@ -36,11 +41,26 @@ impl Maintenance {
             backup_error: String::new(),
             backup_at: 0,
             restored: v["restored"] == true,
+            protocol_enabled: v["protocolEnabled"] != false,
+            raw,
         })
     }
+    pub fn protocol_enabled(&self) -> bool {
+        self.protocol_enabled
+    }
+    pub fn set_protocol_enabled(&mut self, root: &Path, value: bool) -> Result<()> {
+        self.protocol_enabled = value;
+        self.write(root)
+    }
     fn write(&self, root: &Path) -> Result<()> {
+        let mut data = self.raw.clone();
+        data.insert("enabled".into(), json!(self.enabled));
+        data.insert("backup".into(), json!(self.backup));
+        data.insert("interval".into(), json!(self.interval));
+        data.insert("restored".into(), json!(self.restored));
+        data.insert("protocolEnabled".into(), json!(self.protocol_enabled));
         let tmp = root.join(format!("data/{}.tmp", store::key()));
-        fs::write(&tmp,json!({"enabled":self.enabled,"backup":self.backup,"interval":self.interval,"restored":self.restored}).to_string())?;
+        fs::write(&tmp, V::Object(data).to_string())?;
         fs::rename(tmp, root.join("data/schedule.json"))?;
         Ok(())
     }
@@ -48,6 +68,9 @@ impl Maintenance {
         self.enabled = req["enabled"] == true;
         self.backup = req["backup"] == true;
         self.interval = req["interval"].as_u64().unwrap_or(30).clamp(10, 3600);
+        if let Some(v) = req["protocolEnabled"].as_bool() {
+            self.protocol_enabled = v;
+        }
         self.last_check = 0;
         self.last_sync = 0;
         self.write(root)?;
@@ -60,12 +83,17 @@ impl Maintenance {
     }
     pub fn status(&self) -> V {
         let mut data = self.report.clone();
-        data["schedule"] = json!({"enabled":self.enabled,"backup":self.backup,"interval":self.interval,"restored":self.restored,"backupAt":self.backup_at,"error":self.backup_error});
+        data["schedule"] = json!({"enabled":self.enabled,"backup":self.backup,"interval":self.interval,"restored":self.restored,"backupAt":self.backup_at,"error":self.backup_error,"protocolEnabled":self.protocol_enabled});
         data
     }
     pub fn sync(&mut self, root: &Path, db: &Path, decision: &V) -> Result<()> {
         self.last_sync = store::now();
-        self.report = sync::run(&mut Connection::open(db)?, &root.join("vault"), decision)?;
+        self.report = sync::run(
+            &mut Connection::open(db)?,
+            &root.join("vault"),
+            decision,
+            self.protocol_enabled,
+        )?;
         if self.restored {
             self.restored = false;
             self.write(root)?
@@ -181,6 +209,90 @@ mod tests {
         jobs.sync(&root, &path, &V::Null)?;
         assert_eq!(jobs.report["conflicts"][0]["deleted"], true);
         assert_ne!(store::latest(&db)?["abc"]["deleted"], true);
+        Ok(())
+    }
+    #[test]
+    fn schedule_file_preserves_unknown_fields_and_protocol_flag() -> Result<()> {
+        let (root, path) = fixture()?;
+        fs::write(
+            root.join("data/schedule.json"),
+            json!({"enabled":false,"backup":false,"interval":60,"restored":true,"protocolEnabled":false,"note":"keep-me","lastCheck":123}).to_string(),
+        )?;
+        let mut jobs = Maintenance::open(&root)?;
+        assert!(!jobs.protocol_enabled());
+        assert!(jobs.restored);
+        // configure keeps protocolEnabled (when not supplied) and unknown fields.
+        jobs.configure(&root, &json!({"enabled":true,"backup":true,"interval":120}))?;
+        let saved: V =
+            serde_json::from_str(&fs::read_to_string(root.join("data/schedule.json"))?)?;
+        assert_eq!(saved["note"], "keep-me");
+        assert_eq!(saved["lastCheck"], 123);
+        assert_eq!(saved["protocolEnabled"], false);
+        assert_eq!(saved["restored"], true);
+        assert_eq!(saved["interval"], 120);
+        // Explicit protocolEnabled through configure persists too.
+        jobs.configure(
+            &root,
+            &json!({"enabled":true,"backup":true,"interval":120,"protocolEnabled":true}),
+        )?;
+        let saved: V =
+            serde_json::from_str(&fs::read_to_string(root.join("data/schedule.json"))?)?;
+        assert_eq!(saved["protocolEnabled"], true);
+        assert_eq!(saved["note"], "keep-me");
+        // Setting the flag through set_protocol_enabled / save_schedule is also durable.
+        jobs.set_protocol_enabled(&root, false)?;
+        let reopened = Maintenance::open(&root)?;
+        assert!(!reopened.protocol_enabled());
+        assert_eq!(reopened.status()["schedule"]["protocolEnabled"], false);
+        // pause_for_restore keeps protocol flag from being lost.
+        jobs.set_protocol_enabled(&root, true)?;
+        jobs.pause_for_restore(&root)?;
+        let saved: V =
+            serde_json::from_str(&fs::read_to_string(root.join("data/schedule.json"))?)?;
+        assert_eq!(saved["protocolEnabled"], true);
+        assert_eq!(saved["restored"], true);
+        assert_eq!(saved["note"], "keep-me");
+        drop(path);
+        Ok(())
+    }
+    #[test]
+    fn sync_uses_protocol_flag_from_schedule_for_chapter_links() -> Result<()> {
+        let (root, path) = fixture()?;
+        {
+            let mut db = Connection::open(&path)?;
+            store::save(
+                &mut db,
+                &[json!({"id":"ch1","kind":"note","layer":"first","title":"随记","text":"正文","chapter":"v1_01-sec-1","chapterTitle":"第一章","book":"实在论"})],
+            )?;
+        }
+        fs::write(
+            root.join("data/schedule.json"),
+            json!({"protocolEnabled":false,"enabled":false,"extra":"keep"}).to_string(),
+        )?;
+        let mut jobs = Maintenance::open(&root)?;
+        assert!(!jobs.protocol_enabled());
+        jobs.sync(&root, &path, &V::Null)?;
+        let note = root.join("vault/02-阅读笔记/随记-ch1.md");
+        let body = fs::read_to_string(&note)?;
+        assert!(
+            body.contains("原文出处：实在论 · 第一章（v1_01-sec-1）"),
+            "{body}"
+        );
+        assert!(!body.contains("studyreader://"));
+        assert!(!body.contains("127.0.0.1:8765"));
+        // Turning the flag back on makes the same manual sync emit the protocol link.
+        jobs.set_protocol_enabled(&root, true)?;
+        jobs.sync(&root, &path, &V::Null)?;
+        let body = fs::read_to_string(&note)?;
+        assert!(
+            body.contains("[第一章](studyreader://open/v1_01-sec-1)"),
+            "{body}"
+        );
+        assert!(!body.contains("原文出处："));
+        assert!(!body.contains("127.0.0.1:8765"));
+        let saved: V =
+            serde_json::from_str(&fs::read_to_string(root.join("data/schedule.json"))?)?;
+        assert_eq!(saved["extra"], "keep");
         Ok(())
     }
 }
