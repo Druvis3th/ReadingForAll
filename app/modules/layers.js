@@ -73,12 +73,12 @@ function mergeLayers(id) {
   );
 }
 async function mergeInto(id, target) {
-  if (!(await askConfirm("确认合并？原图层将归档。"))) return;
+  if (!(await askConfirm("确认合并？原图层将移入图层回收站。"))) return;
   await persist(
     ...notes
       .filter((x) => x.layer === id)
       .map((x) => ({ ...x, layer: target })),
-    { ...all[id], deleted: true },
+    { ...all[id], deleted: true, inBin: true },
   );
   only = "";
   slot().solo = false;

@@ -898,6 +898,128 @@ class Consistency(unittest.TestCase):
         self.assertEqual(pb.read_text("utf8"), only_deleted)
         self.assertEqual(self.latest_docs()["b"], before)
 
+    def test_portable_v2_export_and_import_roundtrip(self):
+        self.save(
+            dict(
+                kind="note",
+                id="p1",
+                layer="first",
+                title="迁移测试笔记",
+                text="第一版正文 #标签",
+            )
+        )
+        r.api(dict(op="state_set", patch={"favorites": ["ch-1"], "progress": {"ch-1": 80}}, mode="replace"))
+        r.api(dict(op="sync"))
+        exported = r.api(dict(op="portable"))
+        self.assertEqual(exported["manifest"]["format"], "study-portable-2")
+        self.assertEqual(exported["manifest"]["source"], "web")
+        self.assertEqual(exported["manifest"]["schema"], 2)
+        zpath = Path(exported["path"])
+        self.assertTrue(zpath.is_file())
+        with zipfile.ZipFile(zpath) as z:
+            names = z.namelist()
+            self.assertEqual(len(names), len(set(names)), "no duplicate zip entries")
+            self.assertIn("manifest.json", names)
+            self.assertIn("data/ismism.db", names)
+            self.assertIn("app/styles/tokens.css", names)
+            self.assertIn("app/styles/components.css", names)
+
+        # Mutate DB and vault, then import back from backup directory
+        self.save(dict(kind="note", id="p2", layer="first", title="临时笔记", text="会被覆盖"))
+        imported = r.api(dict(op="import_portable", name=exported["name"]))
+        self.assertTrue(imported["ok"])
+        self.assertTrue(imported["restored"])
+        self.assertEqual(imported["source"], "web")
+        self.assertTrue(imported["schedule"]["restored"])
+        self.assertEqual(imported["state"]["favorites"], ["ch-1"])
+        self.assertEqual(imported["state"]["progress"]["ch-1"], 80)
+        docs = self.latest_docs()
+        self.assertIn("p1", docs)
+        self.assertNotIn("p2", docs)
+        # Pre-import DB backup and vault archive exist
+        bdir = r.config()
+        self.assertTrue(any(p.name.startswith("before-import-") and p.suffix == ".db" for p in bdir.iterdir()))
+        self.assertTrue(any(p.name.startswith("vault-before-import-") and p.is_dir() for p in bdir.iterdir()))
+
+    def test_cross_end_desktop_portable_import_and_security(self):
+        # Simulate a Desktop study-portable-2 ZIP with StudyReader.exe + profile/data/ismism.db + profile/vault
+        self.save(dict(kind="note", id="d1", layer="first", title="来自桌面端", text="跨端内容"))
+        r.api(dict(op="state_set", patch={"last_read": {"global": "ch-d", "byBook": {"b": "ch-d"}}}, mode="replace"))
+        snap = r.config() / r.backup("desk-snap")
+        desk_zip = r.config() / "desktop-portable.zip"
+        manifest = {
+            "format": "study-portable-2",
+            "source": "desktop",
+            "schema": 2,
+            "createdAt": 1766315000000,
+            "dbPath": "profile/data/ismism.db",
+            "vaultPath": "profile/vault",
+        }
+        with zipfile.ZipFile(desk_zip, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("StudyReader.exe", b"MZ-FAKE-EXE-IGNORED")
+            z.write(snap, "profile/data/ismism.db")
+            z.writestr("profile/vault/02-阅读笔记/桌面笔记.md", "# 桌面笔记\n正文")
+
+        # Overwrite local DB before importing desktop package
+        self.save(dict(kind="note", id="local-only", layer="first", title="本地", text="本地"))
+        res = r.import_portable_zip(desk_zip)
+        self.assertEqual(res["source"], "desktop")
+        self.assertIn("d1", self.latest_docs())
+        self.assertNotIn("local-only", self.latest_docs())
+        self.assertEqual(res["state"]["last_read"]["global"], "ch-d")
+        self.assertTrue((r.VAULT / "02-阅读笔记" / "桌面笔记.md").is_file())
+        self.assertFalse((r.VAULT / "StudyReader.exe").exists())
+
+        # Path traversal & symlink rejection
+        evil_zip = r.config() / "evil.zip"
+        with zipfile.ZipFile(evil_zip, "w") as z:
+            z.writestr("manifest.json", json.dumps({
+                "format": "study-portable-2", "source": "web", "schema": 2,
+                "createdAt": 1, "dbPath": "../escape.db", "vaultPath": "vault"
+            }))
+        with self.assertRaises(ValueError):
+            r.import_portable_zip(evil_zip)
+
+        sym_zip = r.config() / "symlink.zip"
+        with zipfile.ZipFile(sym_zip, "w") as z:
+            z.writestr("manifest.json", json.dumps({
+                "format": "study-portable-2", "source": "web", "schema": 2,
+                "createdAt": 1, "dbPath": "data/ismism.db", "vaultPath": "vault"
+            }))
+            z.write(snap, "data/ismism.db")
+            zi = zipfile.ZipInfo("vault/link.md")
+            zi.external_attr = (0o120777 << 16)
+            z.writestr(zi, "/etc/passwd")
+        with self.assertRaises(ValueError):
+            r.import_portable_zip(sym_zip)
+
+    def test_schedule_config_and_restored_pause_guard(self):
+        st = r.api(dict(op="schedule", enabled=True, backup=False, interval=45))
+        self.assertEqual(st["schedule"]["enabled"], True)
+        self.assertEqual(st["schedule"]["backup"], False)
+        self.assertEqual(st["schedule"]["interval"], 45)
+        # Restore backup -> pauses auto sync
+        bname = r.backup("for-restore")
+        r.api(dict(op="restore", name=bname))
+        status = r.api(dict(op="status"))
+        self.assertTrue(status["schedule"]["restored"])
+        auto = r.api(dict(op="sync", automatic=True))
+        self.assertTrue(auto.get("paused"))
+        # Manual sync clears restored pause
+        manual = r.api(dict(op="sync", automatic=False))
+        self.assertFalse(manual["schedule"]["restored"])
+
+    def test_shared_styles_and_decoupled_html_shell(self):
+        for css in r.STYLES:
+            self.assertTrue(css.is_file(), f"missing shared stylesheet {css}")
+        merged = b"\n".join(p.read_bytes() for p in r.STYLES).decode("utf8")
+        self.assertIn("@layer tokens, base, layout, components;", merged)
+        self.assertIn('body[data-skin="workspace"]', merged)
+        self.assertIn('body[data-look="7"]', merged)
+        self.assertIn(".activityRail", merged)
+        self.assertIn("overscroll-behavior: contain", merged)
+
 
 if __name__ == "__main__":
     unittest.main()

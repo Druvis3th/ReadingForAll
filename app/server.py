@@ -1,6 +1,8 @@
 import library, imports, base64
 import copy
 import math
+import shutil
+import tempfile
 import threading
 from functools import lru_cache
 import gzip
@@ -55,7 +57,88 @@ def digest(s):
 
 def config():
     p = DATA / "backup-path.txt"
-    return Path(p.read_text("utf8")) if p.exists() else DATA / "backups"
+    if p.exists():
+        raw = p.read_text("utf8").strip()
+        if raw:
+            return Path(raw)
+    return DATA / "backups"
+
+
+PORTABLE_MAX_BYTES = 512 * 1024 * 1024
+PORTABLE_MAX_ENTRIES = 20000
+_schedule_meta = {
+    "backupAt": 0,
+    "error": "",
+    "lastSync": 0,
+    "conflicts": [],
+    "issues": [],
+}
+
+
+def read_schedule():
+    p = DATA / "schedule.json"
+    raw = {}
+    if p.exists():
+        try:
+            loaded = json.loads(p.read_text("utf8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except (OSError, ValueError):
+            raw = {}
+    interval = raw.get("interval", 30)
+    try:
+        interval = max(10, min(3600, int(interval)))
+    except (TypeError, ValueError):
+        interval = 30
+    return {
+        "raw": raw,
+        "enabled": raw.get("enabled") is not False,
+        "backup": raw.get("backup") is not False,
+        "interval": interval,
+        "restored": raw.get("restored") is True,
+    }
+
+
+def write_schedule(updates):
+    cur = read_schedule()
+    data = dict(cur["raw"])
+    data["enabled"] = cur["enabled"]
+    data["backup"] = cur["backup"]
+    data["interval"] = cur["interval"]
+    data["restored"] = cur["restored"]
+    for key, val in updates.items():
+        if key == "interval":
+            data[key] = max(10, min(3600, int(val)))
+        elif key in ("enabled", "backup", "restored"):
+            data[key] = bool(val)
+        else:
+            data[key] = val
+    write(DATA / "schedule.json", dump(data))
+    return read_schedule()
+
+
+def schedule_status():
+    cur = read_schedule()
+    return {
+        "enabled": cur["enabled"],
+        "backup": cur["backup"],
+        "interval": cur["interval"],
+        "restored": cur["restored"],
+        "backupAt": _schedule_meta["backupAt"],
+        "error": _schedule_meta["error"],
+    }
+
+
+def run_scheduled_backup():
+    if not read_schedule()["backup"]:
+        return
+    try:
+        scheduled()
+        _schedule_meta["backupAt"] = int(time.time() * 1000)
+        _schedule_meta["error"] = ""
+    except (OSError, ValueError, sqlite3.Error) as e:
+        _schedule_meta["error"] = str(e)
+        raise
 
 
 def verify(p):
@@ -370,8 +453,8 @@ def init():
             )
         db.commit()
     try:
-        scheduled()
-    except OSError as e:
+        run_scheduled_backup()
+    except (OSError, ValueError, sqlite3.Error) as e:
         print("备份目录不可用", e)
 
 
@@ -998,12 +1081,203 @@ def sync_stamp(db):
     )
 
 
+def _safe_zip_rel(raw):
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("压缩包路径无效")
+    if "\\" in raw or raw.startswith("/") or ":" in raw or "\x00" in raw:
+        raise ValueError("压缩包包含非法路径")
+    parts = [p for p in raw.split("/") if p != ""]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError("压缩包包含越界路径")
+    return "/".join(parts)
+
+
+def _archive_vault(dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if VAULT.exists():
+        shutil.copytree(VAULT, dst)
+    else:
+        dst.mkdir(parents=True, exist_ok=True)
+
+
+def _replace_vault(src):
+    VAULT.mkdir(parents=True, exist_ok=True)
+    for child in list(VAULT.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    if src.is_dir():
+        for item in src.rglob("*"):
+            rel = item.relative_to(src)
+            target = VAULT / rel
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+
+
+def _backup_listing():
+    base = config()
+    base.mkdir(parents=True, exist_ok=True)
+    return {
+        "path": str(base),
+        "files": [
+            p.name
+            for p in sorted(base.glob("*.db"), key=lambda p: -p.stat().st_mtime)
+        ],
+        "portables": [
+            p.name
+            for p in sorted(base.glob("*.zip"), key=lambda p: -p.stat().st_mtime)
+        ],
+        "vault": str(VAULT),
+    }
+
+
+def import_portable_zip(zip_path):
+    global EPOCH, _last_sync
+    zip_path = Path(zip_path)
+    if not zip_path.is_file():
+        raise ValueError("找不到迁移包文件")
+    if zip_path.stat().st_size > PORTABLE_MAX_BYTES:
+        raise ValueError("迁移包超过 512 MB 上限")
+    with zipfile.ZipFile(zip_path, "r") as z:
+        names = set(z.namelist())
+        source = "legacy"
+        if "manifest.json" in names:
+            raw_manifest = z.read("manifest.json")
+            if len(raw_manifest) > 1024 * 1024:
+                raise ValueError("manifest.json 异常过大")
+            manifest = json.loads(raw_manifest.decode("utf-8"))
+            if not isinstance(manifest, dict) or manifest.get("format") != "study-portable-2":
+                raise ValueError("不支持的迁移包格式")
+            db_rel = _safe_zip_rel(manifest.get("dbPath"))
+            vault_rel = _safe_zip_rel(manifest.get("vaultPath"))
+            source = str(manifest.get("source") or "unknown")
+        else:
+            if "data/ismism.db" in names:
+                db_rel, vault_rel = "data/ismism.db", "vault"
+            elif "profile/data/ismism.db" in names:
+                db_rel, vault_rel = "profile/data/ismism.db", "profile/vault"
+            else:
+                raise ValueError("迁移包缺少数据库文件")
+        vault_prefix = vault_rel.rstrip("/") + "/"
+        subset = []
+        for info in z.infolist():
+            fname = info.filename
+            if fname != db_rel and not fname.startswith(vault_prefix):
+                continue
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError("迁移包包含不支持的符号链接")
+            subset.append(info)
+        if len(subset) > PORTABLE_MAX_ENTRIES:
+            raise ValueError("迁移包数据条目超过上限")
+        with tempfile.TemporaryDirectory(prefix="ism-import-", dir=str(DATA)) as tmp:
+            tmp_root = Path(tmp).resolve()
+            tmp_db = tmp_root / "ismism.db"
+            tmp_vault = tmp_root / "vault"
+            tmp_vault.mkdir(parents=True, exist_ok=True)
+            total_bytes = 0
+            got_db = False
+            for info in subset:
+                if info.is_dir():
+                    rel_dir = info.filename[len(vault_prefix) :].rstrip("/")
+                    if rel_dir:
+                        safe_dir = _safe_zip_rel(rel_dir)
+                        dest_dir = (tmp_vault / safe_dir).resolve()
+                        if not dest_dir.is_relative_to(tmp_vault.resolve()):
+                            raise ValueError("压缩包包含越界路径")
+                        dest_dir.mkdir(parents=True, exist_ok=True)
+                    continue
+                if info.filename == db_rel:
+                    target = tmp_db
+                    got_db = True
+                else:
+                    rel = _safe_zip_rel(info.filename[len(vault_prefix) :])
+                    target = (tmp_vault / rel).resolve()
+                    if not target.is_relative_to(tmp_vault.resolve()):
+                        raise ValueError("压缩包包含越界路径")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info, "r") as src_f, open(target, "wb") as dst_f:
+                    while True:
+                        chunk = src_f.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > PORTABLE_MAX_BYTES:
+                            raise ValueError("迁移包解压数据超过 512 MB 上限")
+                        dst_f.write(chunk)
+            if not got_db or not tmp_db.is_file():
+                raise ValueError("迁移包缺少有效的数据库文件")
+            verify(tmp_db)
+            stamp = str(time.time_ns())
+            backup("before-import-" + stamp)
+            _archive_vault(config() / ("vault-before-import-" + stamp))
+            with closing(sqlite3.connect(tmp_db)) as src_db, closing(
+                sqlite3.connect(DB)
+            ) as dst_db:
+                src_db.backup(dst_db)
+            with closing(sqlite3.connect(DB)) as dst_db, dst_db:
+                imports.init(dst_db)
+                dst_db.execute("update files set rev=-1")
+            upgrade_db()
+            _replace_vault(tmp_vault)
+            write_schedule({"restored": True})
+            _schedule_meta["conflicts"] = []
+            _schedule_meta["issues"] = []
+            _last_sync = None
+            EPOCH = uuid.uuid4().hex
+    with closing(sqlite3.connect(DB)) as db:
+        cursor = db.execute("select coalesce(max(seq),0) from versions").fetchone()[0]
+        history = [
+            json.loads(s)
+            for (s,) in db.execute("select doc from versions order by seq")
+        ]
+        state = read_state(db)
+    return dict(
+        ok=True,
+        source=source,
+        restored=True,
+        cursor=cursor,
+        epoch=EPOCH,
+        reset=True,
+        history=history,
+        state=state,
+        schedule=schedule_status(),
+        **_backup_listing(),
+    )
+
+
 def api(a):
     global EPOCH, _last_sync
     op = a["op"]
     if op == "state_set":
         mode = a.get("mode")
         return state_set(a.get("patch"), "replace" if mode is None else mode)
+    if op == "status":
+        return {
+            "schedule": schedule_status(),
+            "conflicts": _schedule_meta["conflicts"],
+            "issues": _schedule_meta["issues"],
+            "at": _schedule_meta["lastSync"],
+        }
+    if op == "schedule":
+        updates = {}
+        if "enabled" in a:
+            updates["enabled"] = bool(a["enabled"])
+        if "backup" in a:
+            updates["backup"] = bool(a["backup"])
+        if "interval" in a:
+            updates["interval"] = max(10, min(3600, int(a["interval"])))
+        write_schedule(updates)
+        if updates.get("backup"):
+            try:
+                run_scheduled_backup()
+            except (OSError, ValueError, sqlite3.Error):
+                pass
+        return {"schedule": schedule_status()}
     if op == "repo":
         return imports.stage_repo(a["url"])
     if op in ("import", "update", "metadata", "archive"):
@@ -1037,12 +1311,31 @@ def api(a):
                 imports.init(dst)
                 dst.execute("update files set rev=-1")
             upgrade_db()
+            write_schedule({"restored": True})
+            _schedule_meta["conflicts"] = []
+            _schedule_meta["issues"] = []
+            _last_sync = None
             EPOCH = uuid.uuid4().hex
+    if op == "import_portable":
+        name = a.get("name") or ""
+        p = config() / name
+        if p.parent != config() or p.suffix != ".zip" or not p.is_file():
+            raise ValueError("无效迁移包")
+        return import_portable_zip(p)
     if op == "portable":
         name = "portable-" + str(time.time_ns())
         snap = config() / backup(name)
         dst = snap.with_suffix(".zip")
+        manifest = {
+            "format": "study-portable-2",
+            "source": "web",
+            "schema": schema,
+            "createdAt": int(time.time() * 1000),
+            "dbPath": "data/ismism.db",
+            "vaultPath": "vault",
+        }
         with zipfile.ZipFile(dst, "x", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", dump(manifest))
             z.write(snap, "data/ismism.db")
             for f in [
                 ROOT / "template.html",
@@ -1057,6 +1350,7 @@ def api(a):
                     if "__pycache__" not in p.parts
                 ),
                 *APP.glob("modules/*.js"),
+                *APP.glob("styles/*.css"),
                 APP / "reader.js",
                 APP / "reader.css",
                 *APP.glob("vendor/*"),
@@ -1074,7 +1368,7 @@ def api(a):
         with zipfile.ZipFile(dst) as z:
             if z.testzip():
                 raise ValueError("压缩包校验失败")
-        return {"path": str(dst)}
+        return {"path": str(dst), "name": dst.name, "manifest": manifest}
     if op == "backup":
         backup("manual-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     if op == "path":
@@ -1085,14 +1379,7 @@ def api(a):
         write(DATA / "backup-path.txt", str(p))
         backup("manual-" + str(time.time_ns()))
     if op in ("list", "backup", "path", "verify"):
-        return {
-            "path": str(config()),
-            "files": [
-                p.name
-                for p in sorted(config().glob("*.db"), key=lambda p: -p.stat().st_mtime)
-            ],
-            "vault": str(VAULT),
-        }
+        return dict(schedule=schedule_status(), **_backup_listing())
     with closing(sqlite3.connect(DB)) as db, db:
         extra = {}
         if op == "save":
@@ -1110,19 +1397,44 @@ def api(a):
                 docs[y["id"]] = y
                 extra["saved"] = y["id"]
         if op == "sync":
-            stamp = sync_stamp(db)
-            if a.get("automatic") and stamp == _last_sync:
-                extra = dict(changed=0, issues=[], conflicts=[])
-            else:
-                extra = sync(db, a.get("decision", {}))
-                _last_sync = (
-                    stamp
-                    if not extra["issues"]
-                    and not extra["conflicts"]
-                    and sync_stamp(db) == stamp
-                    else None
+            sched = read_schedule()
+            if a.get("automatic") and sched["restored"]:
+                extra = dict(
+                    changed=0,
+                    issues=[],
+                    conflicts=[],
+                    paused=True,
+                    schedule=schedule_status(),
+                    at=_schedule_meta["lastSync"],
                 )
-        if op == "save" or op == "sync" and _last_sync is None:
+            else:
+                stamp = sync_stamp(db)
+                if a.get("automatic") and stamp == _last_sync:
+                    extra = dict(changed=0, issues=[], conflicts=[])
+                else:
+                    extra = sync(db, a.get("decision", {}))
+                    _last_sync = (
+                        stamp
+                        if not extra["issues"]
+                        and not extra["conflicts"]
+                        and sync_stamp(db) == stamp
+                        else None
+                    )
+                if not a.get("automatic") and sched["restored"]:
+                    write_schedule({"restored": False})
+                _schedule_meta["lastSync"] = int(time.time() * 1000)
+                _schedule_meta["conflicts"] = extra["conflicts"]
+                _schedule_meta["issues"] = extra["issues"]
+                extra["schedule"] = schedule_status()
+                extra["at"] = _schedule_meta["lastSync"]
+        if op == "load":
+            extra["schedule"] = schedule_status()
+            extra["conflicts"] = _schedule_meta["conflicts"]
+            extra["issues"] = _schedule_meta["issues"]
+            extra["at"] = _schedule_meta["lastSync"]
+        if op == "restore":
+            extra["schedule"] = schedule_status()
+        if op == "save" or op == "sync" and _last_sync is None and not extra.get("paused"):
             if op == "sync":
                 docs = latest(db)
             names = {x["title"] for x in docs.values() if x["kind"] == "concept"}
@@ -1152,18 +1464,52 @@ def api(a):
 
 
 def page():
-    template = (ROOT / "template.html").read_text("utf8")
     with closing(sqlite3.connect(DB)) as db:
         books = [
             dict(x, series="主义主义", category="哲学", order=i + 1)
             for i, x in enumerate(library.library(ROOT)[0])
         ] + imports.catalog(db)
+    books_json = dump(books).replace("<", "\\u003c")
     return (
-        template.split("function shelf(){")[0]
-        .replace("${books[c.v].name}", "${esc(books[c.v].name)}")
-        .replace("${c.title}", "${esc(c.title)}")
-        .replace("/*BOOKS*/", dump(books).replace("<", "\\u003c"))
-        + """</script><link rel="stylesheet" href="/reader.css"><script src="/bundle.js"></script><script>boot()</script></html>"""
+        """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>我的书房</title><link rel="stylesheet" href="/reader.css"></head><body><div id="shell"><aside id="rail" class="activityRail" aria-label="主导航"></aside><div class="appMain"><main></main></div></div><dialog id="dlg"><div class="flex heading"><input id="dlgInput" placeholder="搜索全书章节标题或编号"><b id="caption"></b><button class="push tool" aria-label="关闭" onclick="dlg.close()">×</button></div><div id="results"></div></dialog><script>
+const books="""
+        + books_json
+        + """;
+const $=s=>document.querySelector(s), main=$('main'), dlg=$('#dlg'), input=$('#dlgInput');
+const chapters=books.flatMap((b,v)=>b.chapters.map((c,i)=>Object.assign(c,{v,i})));
+const paths={star:'M6 3h12v18l-6-4-6 4Z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1'};
+const icon=k=>`<svg class="glyph" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[k]}"/></svg>`;
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)), get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
+let fav=get('favorites')||[], vol=get('volume')||0, current, mode;
+function art(v){
+ let lines='';
+ for(let j=0;j<48;j++){
+ const t=j/47;
+ let d=[
+ `M-10 ${186+88*t} Q45 ${113+150*t} 105 ${195+52*t} T225 ${148+120*t}`,
+ `M${15+86*t} 270V204a${87-86*t} ${87-86*t} 0 0 1 ${174-172*t} 0V270`,
+ `M100 ${112+t*1.4}a76 68 ${t*180} 1 0 .1 0`,
+ `M-5 ${235+t*69}h37v-24h37v-24h37v-24h37v-24h37v-24h37`,
+ `M-15 ${110+135*t} C65 ${136+175*t} 130 ${290-185*t} 225 ${183+80*t}`
+ ][v];
+ lines+=v===2?`<ellipse cx="104" cy="188" rx="76" ry="28" transform="rotate(${180*t} 104 188)"/>`:`<path d="${d}"/>`;
+ }
+ return `<svg viewBox="0 0 200 253" fill="none" stroke="currentColor" stroke-width=".65" opacity=".76">${v===0?'<circle cx="144" cy="136" r="23" fill="currentColor"/>':''}${lines}</svg>`;
+}
+function mark(c){return `<button type="button" title="收藏章节" aria-pressed="${fav.includes(c.id)}" class="tool ${fav.includes(c.id)?'active':''}" onclick="toggle(this,'${c.id}')">${icon('star')}</button>`}
+function show(type){
+ mode=type;if(input)input.hidden=type!=='search';if(input)input.value='';
+ $('#caption').textContent=type==='marks'?'我的收藏':type==='toc'?books[vol].name+' · 目录':'';
+ results();dlg.showModal();if(input&&!input.hidden)input.focus();
+}
+function results(){
+ const q=(input?.value||'').trim().toLowerCase();
+ const items=chapters.filter(c=>mode==='marks'?fav.includes(c.id):mode==='toc'?c.v===vol:(books[c.v].name+' '+c.title).toLowerCase().includes(q));
+ $('#results').innerHTML=items.map(c=>`<a class="match" href="#${c.id}" onclick="dlg.close()"><small>${esc(books[c.v].label)} · ${esc(books[c.v].name)}</small><span>${esc(c.title)}</span></a>`).join('')||(mode==='marks'?'<p class="empty dim">还没有收藏，点击章节旁的书签即可添加。</p>':'<p class="empty dim">未找到匹配章节</p>');
+ $('#results').scrollTop=0;
+}
+if(input)input.oninput=results;
+</script><script src="/bundle.js"></script><script>boot()</script></body></html>"""
     ).encode()
 
 
@@ -1173,6 +1519,11 @@ class ReaderHTTPServer(ThreadingHTTPServer):
 
 # Only independent catalog and chapter reads may overlap writes.
 write_lock = threading.RLock()
+
+STYLES = [
+    APP / "styles" / (name + ".css")
+    for name in ("tokens", "base", "layout", "components")
+]
 
 SCRIPTS = [APP / "vendor/markdown-it.min.js", APP / "reader.js"] + [
     APP / "modules" / (name + ".js")
@@ -1190,25 +1541,28 @@ SCRIPTS = [APP / "vendor/markdown-it.min.js", APP / "reader.js"] + [
 
 
 @lru_cache(maxsize=8)
-def asset_bytes(stamps, compressed):
-    data = b"\n;\n".join(p.read_bytes() for p, _, _ in stamps)
+def asset_bytes(stamps, compressed, is_css=False):
+    sep = b"\n" if is_css else b"\n;\n"
+    data = sep.join(p.read_bytes() for p, _, _ in stamps)
     return gzip.compress(data, compresslevel=3) if compressed else data
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 12
 
-    def asset(self, f):
-        files = SCRIPTS if f is None else [f]
+    def asset(self, f, is_css=False):
+        files = SCRIPTS if f is None else (f if isinstance(f, list) else [f])
+        if not is_css and len(files) == 1 and files[0].suffix == ".css":
+            is_css = True
         stamps = tuple(
-            (p, info.st_mtime_ns, info.st_size) for p in files if (info := p.stat())
+            (p, info.st_mtime_ns, info.st_size) for p in files if p.is_file() and (info := p.stat())
         )
         compressed = "gzip" in self.headers.get("Accept-Encoding", "")
         etag = (
-            '"' + hashlib.sha256(repr((stamps, compressed)).encode()).hexdigest() + '"'
+            '"' + hashlib.sha256(repr((stamps, compressed, is_css)).encode()).hexdigest() + '"'
         )
         cached = self.headers.get("If-None-Match") == etag
-        body = b"" if cached else asset_bytes(stamps, compressed)
+        body = b"" if cached else asset_bytes(stamps, compressed, is_css)
         self.send_response(304 if cached else 200)
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "private, no-cache")
@@ -1218,7 +1572,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Encoding", "gzip")
             self.send_header(
                 "Content-Type",
-                ("text/css" if f and f.suffix == ".css" else "application/javascript")
+                ("text/css" if is_css else "application/javascript")
                 + "; charset=utf-8",
             )
             self.send_header("Content-Length", str(len(body)))
@@ -1257,10 +1611,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             return self.send(b"ismism-reader", "text/plain")
         if path == "/reader.css":
-            return self.asset(APP / "reader.css")
+            return self.asset(STYLES, is_css=True)
         for f in [
             APP / "reader.js",
-            APP / "reader.css",
+            *APP.glob("styles/*.css"),
             *APP.glob("vendor/*.js"),
             *APP.glob("modules/*.js"),
             *ROOT.glob("ismism-*/*.html"),
@@ -1278,14 +1632,59 @@ class Handler(BaseHTTPRequestHandler):
                         ".html": "text/html",
                     }[f.suffix],
                 )
+        if path == "/ismism-desktop-transfer/export.html":
+            export_html = ROOT / "ismism-desktop-transfer" / "export.html"
+            if export_html.is_file():
+                return self.send(export_html.read_bytes(), "text/html")
         self.send_error(404)
 
     def do_POST(self):
         if (
-            self.path != "/api"
-            or self.headers.get("Origin") != BASE
+            self.headers.get("Origin") != BASE
             or self.headers.get("Host") != HOST
-            or self.headers.get("Content-Type") != "application/json"
+        ):
+            return self.send_error(403)
+        if self.path == "/api/import-portable":
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype not in ("application/zip", "application/octet-stream"):
+                return self.send_error(403)
+            tmp_path = None
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if not 0 < length <= PORTABLE_MAX_BYTES:
+                    raise ValueError("迁移包大小无效或超过 512 MB 上限")
+                tmp_path = DATA / ("upload-portable-" + uid() + ".zip")
+                remaining = length
+                with open(tmp_path, "wb") as out:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            raise ValueError("上传中断，迁移包不完整")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+                with write_lock:
+                    data = import_portable_zip(tmp_path)
+                self.send(dump(data).encode())
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                OSError,
+                sqlite3.Error,
+                zipfile.BadZipFile,
+            ) as e:
+                self.send(dump({"error": str(e)}).encode(), code=400)
+            finally:
+                if tmp_path and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+            return
+        if (
+            self.path != "/api"
+            or (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            != "application/json"
         ):
             return self.send_error(403)
         try:
@@ -1331,7 +1730,7 @@ if __name__ == "__main__":
             if time.time() - last > 1800:
                 try:
                     with write_lock:
-                        scheduled()
+                        run_scheduled_backup()
                 except (
                     ValueError,
                     TypeError,

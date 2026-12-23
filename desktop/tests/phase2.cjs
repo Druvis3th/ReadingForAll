@@ -111,10 +111,18 @@ async function main() {
       const r = await rawInvoke({ op: "load" });
       const m = {}; for (const d of r.history) m[d.id] = d; return m;
     };
-    const clickText = (selector, text) => evaluate("(()=>{const b=[...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x=>x.textContent.trim()===" + JSON.stringify(text) + ");if(!b)return false;b.click();return true})()");
+    const clickText = (selector, text) => evaluate("(()=>{const s=" + JSON.stringify(selector) + ",t=" + JSON.stringify(text) + ";const q=s==='.toolsNav button'?'.activityRail button':s;const b=[...document.querySelectorAll(q)].find(x=>x.textContent.trim()===t||(x.getAttribute('aria-label')||'').includes(t)||(x.getAttribute('title')||'').includes(t));if(!b)return false;b.click();return true})()");
     const clickContains = (selector, text) => evaluate("(()=>{const b=[...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x=>x.textContent.includes(" + JSON.stringify(text) + "));if(!b)return false;b.click();return true})()");
     const setInput = (selector, value) => evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e)return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
-    const setSelect = (selector, value) => evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e)return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+    const setSelect = async (selector, value) => {
+      const sel = selector.replace(/select(?=\[|$|\s)/g, ".picker");
+      const native = await evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e||e.tagName!=='SELECT')return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+      if (native) return true;
+      const opened = await evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(sel) + ");if(!e)return false;e.click();return true})()");
+      if (!opened) return false;
+      await delay(80);
+      return evaluate("(()=>{const v=" + JSON.stringify(String(value)) + ";const opts=[...document.querySelectorAll('.fly button[role=option]')];const b=opts.find(x=>x.dataset.value===v||x.textContent.trim()===v);if(!b)return false;b.click();return true})()");
+    };
     const panelTitle = () => evaluate("document.querySelector('#panel[open] h2')?.textContent.trim()||''");
     const closePanel = async () => {
       await evaluate("(()=>{const b=document.querySelector('#panel[open] .heading button');if(b)b.click();return true})()");

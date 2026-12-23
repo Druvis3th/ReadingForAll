@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod catalog;
+mod portable;
 mod protocol;
 mod store;
 use rusqlite::Connection;
@@ -17,6 +18,7 @@ use std::{
     time::Duration,
 };
 struct App {
+    root: PathBuf,
     profile: PathBuf,
     db: PathBuf,
     epoch: String,
@@ -29,7 +31,8 @@ impl App {
         let root = exe
             .ancestors()
             .find(|d| d.join("profile/data/ismism.db").is_file() || d.join("study-root").is_file())
-            .ok_or("未找到桌面资料目录")?;
+            .ok_or("未找到桌面资料目录")?
+            .to_path_buf();
         let profile = root.join("profile");
         let db = store::initialize(root.parent().ok_or("未找到原书房")?, &profile)?;
         let jobs = Maintenance::open(&profile)?;
@@ -43,12 +46,37 @@ impl App {
             );
         }
         Ok(Self {
+            root,
             profile,
             db,
             epoch: store::key(),
             jobs,
             protocol,
         })
+    }
+    fn list_backups(&self, backups: &std::path::Path) -> Result<V> {
+        fs::create_dir_all(backups)?;
+        let mut files = Vec::new();
+        let mut portables = Vec::new();
+        for e in fs::read_dir(backups)?.flatten() {
+            if let Ok(n) = e.file_name().into_string() {
+                if n.ends_with(".db") {
+                    files.push(n);
+                } else if n.ends_with(".zip") {
+                    portables.push(n);
+                }
+            }
+        }
+        files.sort();
+        files.reverse();
+        portables.sort();
+        portables.reverse();
+        Ok(json!({
+            "path": backups,
+            "files": files,
+            "portables": portables,
+            "vault": self.profile.join("vault")
+        }))
     }
     fn protocol_request(&mut self, req: &V) -> Result<V> {
         let action = req["action"].as_str().unwrap_or("status");
@@ -70,7 +98,7 @@ impl App {
     }
     fn request(&mut self, req: V) -> Result<V> {
         let op = req["op"].as_str().ok_or("请求缺少操作类型")?;
-        let backups = self.profile.join("data/backups");
+        let backups = store::backup_dir(&self.profile);
         let mut answer = json!({});
         if req["epoch"]
             .as_str()
@@ -114,11 +142,25 @@ impl App {
                     req["items"].as_array().ok_or("缺少内容")?
                 )?);
             }
-            "list" | "backup" | "verify" | "restore" => {
+            "list" | "backup" | "verify" | "restore" | "path" => {
+                let active_backups = if op == "path" {
+                    let target = store::set_backup_dir(
+                        &self.profile,
+                        req["path"].as_str().ok_or("请提供备份目录")?,
+                    )?;
+                    store::snapshot(
+                        &self.db,
+                        &target.join(format!("manual-{}.db", store::now())),
+                    )?;
+                    target
+                } else {
+                    backups.clone()
+                };
+                fs::create_dir_all(&active_backups)?;
                 if op == "backup" {
                     store::snapshot(
                         &self.db,
-                        &backups.join(format!("manual-{}.db", store::now())),
+                        &active_backups.join(format!("manual-{}.db", store::now())),
                     )?
                 }
                 if op == "restore" || op == "verify" {
@@ -126,13 +168,13 @@ impl App {
                     if !name.ends_with(".db") || name.contains(['/', '\\', ':']) {
                         return Err("无效备份".into());
                     }
-                    let src = store::readonly(&backups.join(name))?;
+                    let src = store::readonly(&active_backups.join(name))?;
                     store::verify(&src)?;
                     if op == "restore" {
                         self.jobs.pause_for_restore(&self.profile)?;
                         store::snapshot(
                             &self.db,
-                            &backups.join(format!("before-restore-{}.db", store::now())),
+                            &active_backups.join(format!("before-restore-{}.db", store::now())),
                         )?;
                         let mut dst = Connection::open(&self.db)?;
                         rusqlite::backup::Backup::new(&src, &mut dst)?.run_to_completion(
@@ -143,19 +185,11 @@ impl App {
                         dst.execute("update files set rev=-1", [])?;
                     }
                     if op == "restore" {
-                        store::upgrade(&self.db, &backups)?;
+                        store::upgrade(&self.db, &active_backups)?;
                         self.epoch = store::key();
                     }
                 }
-                let mut files = fs::read_dir(&backups)?
-                    .flatten()
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|n| n.ends_with(".db"))
-                    .collect::<Vec<_>>();
-                files.sort();
-                files.reverse();
-                let mut out =
-                    json!({"path":backups,"files":files,"vault":self.profile.join("vault")});
+                let mut out = self.list_backups(&active_backups)?;
                 if op == "restore" {
                     let db = store::readonly(&self.db)?;
                     let data = store::history(&db, &req, &self.epoch)?;
@@ -164,6 +198,39 @@ impl App {
                         .unwrap()
                         .extend(data.as_object().unwrap().clone());
                 }
+                return Ok(out);
+            }
+            "portable" => {
+                return portable::export_portable(&self.root, &self.profile, &self.db, &backups);
+            }
+            "import_portable" => {
+                let target = if let Some(raw_path) = req["path"].as_str().filter(|s| !s.is_empty()) {
+                    let p = PathBuf::from(raw_path);
+                    if !p.is_absolute() || p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) != Some("zip".to_string()) {
+                        return Err("请选择有效的 .zip 迁移包".into());
+                    }
+                    p
+                } else {
+                    let name = req["name"].as_str().ok_or("未指定迁移包")?;
+                    if !name.ends_with(".zip") || name.contains(['/', '\\', ':']) {
+                        return Err("无效迁移包".into());
+                    }
+                    backups.join(name)
+                };
+                let info = portable::import_portable(&target, &self.profile, &self.db, &backups)?;
+                self.jobs.pause_for_restore(&self.profile)?;
+                self.epoch = store::key();
+                let mut out = self.list_backups(&backups)?;
+                let db = store::readonly(&self.db)?;
+                let data = store::history(&db, &json!({"since": 0}), &self.epoch)?;
+                out["ok"] = json!(true);
+                out["restored"] = json!(true);
+                out["source"] = info["source"].clone();
+                out["schedule"] = self.jobs.status()["schedule"].clone();
+                out["state"] = store::read_state(&db)?;
+                out.as_object_mut()
+                    .unwrap()
+                    .extend(data.as_object().unwrap().clone());
                 return Ok(out);
             }
             "sync" => {
@@ -192,6 +259,7 @@ impl App {
             }
             "import" | "metadata" | "archive" | "update" => {
                 if op == "update" {
+                    fs::create_dir_all(&backups)?;
                     store::snapshot(
                         &self.db,
                         &backups.join(format!("before-update-{}.db", store::now())),
@@ -227,6 +295,11 @@ async fn study(
     tauri::async_runtime::spawn_blocking(move || {
         if request["op"] == "repo" {
             return import::download(&request).map_err(|e| e.to_string());
+        }
+        if request["op"] == "pick_portable" {
+            return portable::pick_zip()
+                .map(|p| json!({ "path": p.map(|x| x.to_string_lossy().into_owned()).unwrap_or_default() }))
+                .map_err(|e| e.to_string());
         }
         let mut lock = access.lock().map_err(|_| "数据访问异常".to_string())?;
         if lock.is_none() {

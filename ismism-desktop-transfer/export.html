@@ -151,12 +151,17 @@
        }
        for (const key of ['width', 'rightWidth', 'ratio', 'active']) if (key in value && !Number.isFinite(value[key])) throw Error('布局参数无效')
        if ('axis' in value && !['horizontal', 'vertical'].includes(value.axis)) throw Error('分屏配置无效')
+       if (value.shelfView !== undefined && !['grid', 'list'].includes(value.shelfView)) throw Error('书架视图参数无效')
        if (value.orders !== undefined) {
          if (!plain(value.orders)) throw Error('图层排序配置损坏')
          for (const list of Object.values(value.orders)) if (!Array.isArray(list) || list.some(x => typeof x !== 'string')) throw Error('图层排序配置损坏')
        }
      }
-     if (key === 'appearance' && plain(value) && /[<>"']/.test(Object.values(value).filter(x => typeof x === 'string').join(''))) throw Error('外观参数无效')
+     if (key === 'appearance' && plain(value)) {
+       if (/[<>"']/.test(Object.values(value).filter(x => typeof x === 'string').join(''))) throw Error('外观参数无效')
+       if (value.skin !== undefined && !['editorial', 'workspace'].includes(value.skin)) throw Error('外观气质参数无效')
+       if (value.theme !== undefined && (!Number.isInteger(value.theme) || value.theme < 0 || value.theme > 7)) throw Error('主题编号无效')
+     }
      if (bundle.format === V2) {
        if (!uiSet.has(key)) throw Error('新版配置只能包含界面与设备偏好：' + key)
      } else if (!legacyUi.has(key) && !isScrollKey(key) && !isLegacyLast(key) && !isGraphKey(key)) {

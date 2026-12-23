@@ -332,7 +332,7 @@ async function main() {
     await delay(300);
     sameJSON((await getState()).reading_log, snapBeforeReload.reading_log, "reload with marker must not re-merge old log");
     await evaluate(
-      "(()=>{const b=[...document.querySelectorAll('.toolsNav button')].find(x=>x.textContent.trim()==='关系图谱');if(!b)return false;b.click();return true})()",
+      "(()=>{const b=document.querySelector('.activityRail button[aria-label=\"关系图谱\"]');if(!b)return false;b.click();return true})()",
     );
     await waitFor(() => evaluate("!!document.querySelector('#graph canvas')"), "graph canvas", 20000);
     await delay(800);

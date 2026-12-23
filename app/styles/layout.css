@@ -1,0 +1,1111 @@
+@layer layout {
+  /* Full-site root shell: 44px persistent left activity rail + main surface */
+  .appShell,
+  #shell {
+    display: flex;
+    min-height: 100dvh;
+    width: 100%;
+    background: var(--bg-canvas);
+  }
+
+  body.reading .appShell,
+  body.reading #shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .appMain {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body.reading .appMain {
+    overflow: hidden;
+  }
+
+  /* 44px Activity Rail */
+  .activityRail {
+    width: var(--rail-w);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    background: var(--bg-rail);
+    border-inline-end: 1px solid var(--border-subtle);
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    z-index: var(--z-sticky);
+    user-select: none;
+  }
+
+  .railGroup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .railDivider {
+    width: 22px;
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 0;
+  }
+
+  .railBtn {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    color: var(--ink-secondary);
+  }
+
+  .railBtn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--ink-primary);
+  }
+
+  .railBtn.active {
+    background: var(--bg-active);
+    color: var(--accent);
+  }
+
+  .railBtn.active::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -5px;
+    top: 7px;
+    bottom: 7px;
+    width: 2.5px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent);
+  }
+
+  .railBadge {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 2px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 99px;
+    background: var(--danger);
+    color: #ffffff;
+    font: 600 10px/15px var(--ui);
+    text-align: center;
+  }
+
+  /* Reading workspace (Layout 1: 2 compact top layers <= 76px total) */
+  main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body:not(.reading) main {
+    width: min(1160px, 100%);
+    margin: 0 auto;
+    padding: 28px 32px 72px;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  /* Layer 1: Unified workspace topbar (42px) */
+  .toolbar.tools {
+    height: var(--topbar-h);
+    flex: none;
+    padding: 0 10px;
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 4px;
+  }
+
+  .toolbar.tools > button,
+  .toolbar.tools .combo > button {
+    height: 28px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: var(--radius-xs);
+    font-size: 13px;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+  }
+
+  .toolbar.tools > button:hover:not(:disabled),
+  .toolbar.tools .combo > button:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--ink-primary);
+  }
+
+  .toolbar.tools .tool {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .inlineTabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-inline-end: 8px;
+  }
+
+  .inlineTabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .topControls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .topControls > button,
+  .topControls .combo > button {
+    height: 28px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: var(--radius-xs);
+    font-size: 13px;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+  }
+
+  .topControls > button:hover:not(:disabled),
+  .topControls .combo > button:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--ink-primary);
+  }
+
+  .topControls .tool {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .combo {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--radius-xs);
+  }
+
+  /* Tabs (shared by inline single-pane tabs and split-pane frame tabs) */
+  .tabs,
+  .inlineTabs {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .frame > .tabs {
+    height: 32px;
+    flex: none;
+    padding: 0 8px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .tabs > div,
+  .inlineTabs > div {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 28px;
+    max-width: 210px;
+    padding: 0 6px;
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+    font-size: 12.5px;
+    flex: none;
+    border: 1px solid transparent;
+  }
+
+  .tabs > div:hover,
+  .inlineTabs > div:hover {
+    background: var(--bg-hover);
+    color: var(--ink-primary);
+  }
+
+  .tabs > div.here,
+  .inlineTabs > div.here {
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    border-color: var(--border-subtle);
+    font-weight: 500;
+  }
+
+  .tabs > div a,
+  .inlineTabs > div a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 140px;
+  }
+
+  .tabs .tool,
+  .inlineTabs .tool {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    opacity: 0.65;
+  }
+
+  .tabs .tool:hover,
+  .inlineTabs .tool:hover,
+  .tabs .tool.active,
+  .inlineTabs .tool.active {
+    opacity: 1;
+    color: var(--accent);
+  }
+
+  .tabs .tool svg,
+  .inlineTabs .tool svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* Layer 2: Slim pane header (34px) */
+  .toolbar.panehead {
+    height: var(--panehead-h);
+    flex: none;
+    padding: 0 12px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 8px;
+    font-size: 12.5px;
+  }
+
+  .panehead .bookHint {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-secondary);
+    font-weight: 500;
+  }
+
+  .panehead .readStatus {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-xs);
+    font-size: 12px;
+    color: var(--ink-secondary);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+  }
+
+  .panehead .readStatus:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .panehead .tool {
+    width: 26px;
+    height: 26px;
+  }
+
+  .panehead .tool.active {
+    color: var(--accent);
+  }
+
+  .panehead .tool.active svg {
+    fill: currentColor;
+  }
+
+  .panehead .percent {
+    min-width: 34px;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Three-column reading desk */
+  .desk {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .desk aside {
+    flex: none;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--bg-rail);
+    padding: 12px;
+  }
+
+  .desk aside.toc {
+    width: var(--l, 248px);
+    border-inline-end: 1px solid var(--border-subtle);
+  }
+
+  .desk aside.annotations {
+    width: var(--r, 316px);
+    border-inline-start: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .grip {
+    width: 5px;
+    flex: none;
+    cursor: col-resize;
+    background: transparent;
+    transition: background-color var(--dur-fast) var(--ease);
+    margin: 0 -2px;
+    z-index: 2;
+  }
+
+  .grip:hover {
+    background: color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+
+  .pages {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+
+  .pages.horizontal {
+    flex-direction: row;
+  }
+
+  .pages.vertical {
+    flex-direction: column;
+  }
+
+  .pages .frame {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .pages:has(.divider) > .frame:first-child {
+    flex: 0 0 var(--ratio, 50%);
+  }
+
+  .frame.focused .panehead {
+    background: var(--bg-canvas);
+  }
+
+  .divider {
+    flex: none;
+    background: var(--border-subtle);
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+
+  .pages.horizontal > .divider {
+    width: 4px;
+    cursor: col-resize;
+  }
+
+  .pages.vertical > .divider {
+    height: 4px;
+    cursor: row-resize;
+  }
+
+  .divider:hover {
+    background: var(--accent);
+  }
+
+  .pane {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scroll-behavior: auto;
+    background: var(--bg-canvas);
+  }
+
+  .positionBar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+    transform-origin: left center;
+    transform: scaleX(0);
+    pointer-events: none;
+    opacity: 0.72;
+  }
+
+  /* TOC tree */
+  .toc details {
+    margin-bottom: 6px;
+  }
+
+  .toc summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--radius-xs);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .toc summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .toc summary:hover {
+    background: var(--bg-hover);
+  }
+
+  .toc .children {
+    padding-inline-start: 12px;
+  }
+
+  .treeRow {
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 4px 6px;
+    border-radius: var(--radius-xs);
+    font-size: 13px;
+  }
+
+  .treeRow:hover {
+    background: var(--bg-hover);
+  }
+
+  .treeRow.here {
+    background: var(--bg-active);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .treeRow a {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .treeRow a span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .treeRow a small {
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  .twist,
+  .leaf {
+    width: 18px;
+    height: 20px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-muted);
+  }
+
+  .twist svg {
+    width: 13px;
+    height: 13px;
+    transition: transform var(--dur-fast) var(--ease);
+  }
+
+  .twist[aria-expanded="false"] svg {
+    transform: rotate(-90deg);
+  }
+
+  /* Focus / immersive mode */
+  body.immersive .activityRail,
+  main.quiet ~ .activityRail {
+    display: none;
+  }
+
+  body.immersive .toolbar.tools,
+  main.quiet .toolbar.tools {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: var(--z-drawer);
+    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-md);
+    opacity: 0;
+    transform: translateY(-100%);
+    pointer-events: none;
+    transition:
+      opacity var(--dur-mid) var(--ease),
+      transform var(--dur-mid) var(--ease);
+  }
+
+  body.immersive.chromeOn .toolbar.tools,
+  main.quiet .toolbar.tools.chromeVisible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  body.immersive .panehead,
+  body.immersive .frame > .tabs,
+  main.quiet .panehead,
+  main.quiet .frame > .tabs {
+    display: none;
+  }
+
+  body.immersive .desk aside,
+  main.quiet .desk aside {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: var(--z-drawer);
+    box-shadow: var(--shadow-lg);
+    background: var(--bg-elevated);
+  }
+
+  body.immersive .desk aside.annotations,
+  main.quiet .desk aside.annotations {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+  }
+
+  body.immersive .grip,
+  main.quiet .grip {
+    display: none;
+  }
+
+  /* Home bookshelf (Direction A: Recent Reading + Grid / Compact List) */
+  .deskLibrary {
+    width: min(1160px, 100%);
+    margin: 0 auto;
+    padding: 28px 32px 72px;
+  }
+
+  .libHead {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .homeName {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .homeName h1 {
+    font-size: 28px;
+    letter-spacing: 0.03em;
+  }
+
+  .homeName button {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+  }
+
+  .homeName button:hover {
+    background: var(--bg-hover);
+    color: var(--accent);
+  }
+
+  /* Recent reading strip */
+  .recentSection {
+    margin-top: 22px;
+  }
+
+  .sectionLabel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+
+  .sectionLabel h2 {
+    font-size: 14px;
+    font-family: var(--ui);
+    font-weight: 600;
+    color: var(--ink-secondary);
+    letter-spacing: 0.02em;
+  }
+
+  .recentStrip {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 12px;
+  }
+
+  .recentCard {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    box-shadow: var(--card-shadow);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      transform var(--dur-fast) var(--ease);
+  }
+
+  .recentCard:hover {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+
+  .recentThumb {
+    width: 44px;
+    aspect-ratio: 0.76;
+    border-radius: 4px;
+    overflow: hidden;
+    flex: none;
+    position: relative;
+    background: var(--c, var(--accent));
+    color: #fff8e7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-family: var(--heading);
+    text-align: center;
+    padding: 4px;
+  }
+
+  .recentThumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .recentBody {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .recentBody strong {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recentBody small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recentMeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .recentMeta progress {
+    flex: 1;
+  }
+
+  /* Filter toolbar & view switch */
+  .libFilters {
+    margin: 20px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .libFilters input {
+    flex: 1 1 220px;
+    min-width: 180px;
+  }
+
+  .libGroup {
+    margin-top: 26px;
+  }
+
+  .libTitle {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .libTitle h2 {
+    font-size: 19px;
+  }
+
+  /* Bookshelf cover grid */
+  .libGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 20px 18px;
+  }
+
+  .libBook {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
+  }
+
+  .libBook:hover {
+    background: var(--bg-surface);
+    border-color: var(--border-subtle);
+  }
+
+  .libBook .book {
+    width: 100%;
+    text-align: start;
+  }
+
+  .cover {
+    position: relative;
+    display: block;
+    aspect-ratio: 0.78;
+    border-radius: 3px var(--radius-sm) var(--radius-sm) 3px;
+    overflow: hidden;
+    color: #fff6df;
+    background:
+      linear-gradient(
+        90deg,
+        rgb(0 0 0 / 0.2),
+        transparent 2.5%,
+        rgb(255 255 255 / 0.1) 4.5%,
+        rgb(0 0 0 / 0.14) 5.5%,
+        transparent 8%
+      ),
+      var(--c, #1e594d);
+    box-shadow: var(--shadow-sm);
+    transition:
+      transform var(--dur-mid) var(--ease),
+      box-shadow var(--dur-mid) var(--ease);
+  }
+
+  .libBook:hover .cover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-md);
+  }
+
+  .cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .cover svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .cover b,
+  .cover em,
+  .cover i {
+    position: relative;
+    display: block;
+    margin-inline-start: 13%;
+    margin-inline-end: 8%;
+    font-style: normal;
+  }
+
+  .cover i {
+    font: 11px/1.3 var(--ui);
+    letter-spacing: 0.15em;
+    padding-top: 12%;
+    opacity: 0.85;
+  }
+
+  .cover b {
+    font-family: var(--heading);
+    font-size: clamp(17px, 1.5vw, 22px);
+    line-height: 1.3;
+    margin-top: 6%;
+  }
+
+  .cover em {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    margin-top: 6px;
+    opacity: 0.8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .libMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .libMeta > button:first-child {
+    font-weight: 600;
+    font-size: 14px;
+    text-align: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+
+  .libMeta progress {
+    flex: 1;
+  }
+
+  .libBook .libMeta .tool {
+    opacity: 0.55;
+    width: 24px;
+    height: 24px;
+  }
+
+  .libBook:hover .libMeta .tool {
+    opacity: 1;
+  }
+
+  /* Compact list view (Notion database table style) */
+  .libList {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .libListHead,
+  .libListRow {
+    display: grid;
+    grid-template-columns: minmax(180px, 2.2fr) minmax(90px, 1fr) minmax(90px, 1fr) 74px 124px auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 14px;
+  }
+
+  .libListHead {
+    font-size: 12px;
+    color: var(--ink-muted);
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--border-subtle);
+    font-weight: 500;
+  }
+
+  .libListRow:not(:last-child) {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .libListRow:hover {
+    background: var(--bg-hover);
+  }
+
+  .libListTitle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-weight: 600;
+    text-align: start;
+  }
+
+  .libListTitle span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .libListDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  .libListCell {
+    font-size: 13px;
+    color: var(--ink-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .libListProg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .libListProg progress {
+    flex: 1;
+  }
+
+  .libListActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+
+  .libraryFooter {
+    margin-top: 42px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  /* Responsive: <= 1000px sidebars overlay */
+  @media (max-width: 1000px) {
+    .desk aside {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 0;
+      z-index: var(--z-drawer);
+      box-shadow: var(--shadow-lg);
+      background: var(--bg-elevated);
+    }
+    .desk aside.annotations {
+      inset-inline-start: auto;
+      inset-inline-end: 0;
+    }
+    .grip {
+      display: none;
+    }
+    .libListHead,
+    .libListRow {
+      grid-template-columns: minmax(150px, 2fr) minmax(80px, 1fr) 110px auto;
+    }
+    .libListHideMd {
+      display: none;
+    }
+  }
+
+  /* Responsive: <= 760px activity rail converts to compact bottom navigation bar */
+  @media (max-width: 760px) {
+    .appShell,
+    #shell {
+      flex-direction: column;
+    }
+
+    .activityRail {
+      order: 2;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      top: auto;
+      width: 100%;
+      height: 48px;
+      flex-direction: row;
+      justify-content: space-around;
+      padding: 0 6px;
+      border-inline-end: 0;
+      border-top: 1px solid var(--border-subtle);
+      z-index: var(--z-drawer);
+    }
+
+    .railGroup {
+      flex-direction: row;
+      width: auto;
+      gap: 2px;
+    }
+
+    .railDivider {
+      display: none;
+    }
+
+    .railBtn.active::before {
+      inset-inline-start: 6px;
+      inset-inline-end: 6px;
+      top: auto;
+      bottom: 0;
+      width: auto;
+      height: 2.5px;
+      border-radius: 2px 2px 0 0;
+    }
+
+    .appMain {
+      padding-bottom: 48px;
+    }
+
+    body.immersive .appMain {
+      padding-bottom: 0;
+    }
+
+    body:not(.reading) main,
+    .deskLibrary {
+      padding: 18px 16px 74px;
+    }
+
+    .read {
+      padding: 18px 16px 84px;
+    }
+
+    .toolbar.tools > button span,
+    .topControls > button span {
+      display: none;
+    }
+  }
+}

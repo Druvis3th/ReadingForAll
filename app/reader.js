@@ -340,7 +340,19 @@ let ws = get("work") || {
   side: "",
   width: 245,
   rightWidth: 310,
+  shelfView: "grid",
 };
+if (ws.shelfView !== "grid" && ws.shelfView !== "list") ws.shelfView = "grid";
+const scheduleConfig = {
+  enabled: true,
+  backup: true,
+  interval: 30,
+  restored: false,
+  backupAt: 0,
+  error: "",
+};
+let lastSyncAt = 0,
+  autoSyncTimer = null;
 const remember = () => {
   if (!cut) save("work", ws);
 };
@@ -354,18 +366,39 @@ const panel = addUI("dialog", "panel"),
   pop = addUI("div", "pop"),
   toast = addUI("div", "toast");
 let timer;
-function tip(s) {
-  toast.textContent = s;
+function tip(s, kind = "info") {
+  const text = String(s ?? "");
+  const resolved =
+    kind !== "info"
+      ? kind
+      : /失败|错误|无效|异常|无法|越界/.test(text)
+        ? "error"
+        : /暂停|冲突|锁定|警告|请先/.test(text)
+          ? "warn"
+          : /已保存|成功|完成|已恢复|已导入|已导出|已建立|已复制/.test(text)
+            ? "success"
+            : "info";
+  toast.dataset.kind = resolved;
+  toast.textContent = text;
   toast.hidden = false;
   clearTimeout(timer);
   timer = setTimeout(() => (toast.hidden = true), 3800);
 }
 toast.hidden = pop.hidden = true;
-function modal(title, html, wide = false, dismissOutside = false) {
+function modal(title, html, wide = false, dismissOutside = false, kind = "") {
   panel.setAttribute("closedby", dismissOutside ? "any" : "closerequest");
-  panel.className =
-    title === "外观与排版" ? "appearanceDrawer" : wide ? "wideModal" : "";
-  panel.innerHTML = `<div class="flex heading"><h2>${esc(title)}</h2><button class="push" onclick="panel.close()">关闭 ×</button></div>${html}`;
+  const isAppearance = title === "外观与排版";
+  const isCommand = kind === "command" || title === "搜索全书" || title === "命令与全局检索";
+  const isDrawer = isAppearance || kind === "drawer";
+  panel.className = [
+    isAppearance ? "appearanceDrawer" : "",
+    isDrawer ? "sideDrawer" : "",
+    isCommand ? "commandPalette" : "",
+    wide && !isDrawer && !isCommand ? "wideModal" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  panel.innerHTML = `<div class="flex heading"><h2>${esc(title)}</h2><button type="button" class="push tool closeBtn" aria-label="关闭" title="关闭 (Esc)" onclick="panel.close()">${svg("X")}</button></div>${html}`;
   if (!panel.open) panel.showModal();
 }
 // Older browsers dispatch backdrop clicks on the dialog itself.
@@ -495,7 +528,15 @@ async function requestApi(op, data, options = {}) {
   });
   let r = await res.json();
   if (r.error) throw Error(r.error);
-  if (r.state && op !== "state_set" && (op === "load" || op === "restore" || r.reset))
+  if (r.schedule) {
+    Object.assign(scheduleConfig, r.schedule);
+    if (Array.isArray(r.conflicts)) conflicts = r.conflicts;
+    if (Array.isArray(r.issues)) issues = r.issues;
+    if (typeof r.at === "number") lastSyncAt = r.at;
+    updateSyncBadge();
+    resetAutoSyncTimer();
+  }
+  if (r.state && op !== "state_set" && (op === "load" || op === "restore" || op === "import_portable" || r.reset))
     adoptAssetState(r.state, true);
   if (r.history) {
     epoch = r.epoch;
@@ -791,12 +832,8 @@ function render(keep = false) {
   document.body.classList.toggle("immersive", !!current && !!ws.focus);
   const name = libraryName();
   const logo = $(".logo");
-  if (!logo.querySelector(".brandName"))
-    logo.lastChild.replaceWith(
-      Object.assign(document.createElement("span"), { className: "brandName" }),
-    );
-  logo.querySelector(".brandName").textContent = name;
-  logo.title = name;
+  if (logo) logo.title = name + " · 书架";
+  updateRailState();
   document.title = current
     ? [current.title, bookFor(id)?.name, name].filter(Boolean).join(" · ")
     : name;
@@ -828,12 +865,14 @@ function render(keep = false) {
         frameNode.outerHTML = frame(key, i);
       else frameNode.classList.toggle("focused", i === sideIndex);
     }
+    if (!ws.side && $(".inlineTabs"))
+      $(".inlineTabs").outerHTML = tabs(0, id, true);
     if (right) $(".annotations").innerHTML = sidebar();
     if (left) focusTree();
   } else {
-    main.innerHTML = `<div class="toolbar tools">${btn("←", "trailMove(-1)", "backStep")}${btn("→", "trailMove(1)", "nextStep")}<button onclick="layout('left')">${svg("PanelLeft")} 目录</button>
- <div class="combo"><button onclick="split()">${svg("Columns2")} 分屏</button>${tool("ChevronDown", "选择分屏模式", "splitMenu(this)")}</div>
- ${btn("对照选书", "openInPane()", "chooseCompare")}${btn(ws.focus ? "退出专注" : "专注", "layout('focus')")}${tool("Maximize", "全屏", "fullScreen()")}${tool("Undo2", "撤销高亮 Ctrl+Z", "replay(true)")}${tool("Redo2", "重做高亮 Ctrl+Y", "replay(false)")}${cut ? btn("回放 " + date(cut) + " · 返回现在", "setTime(0)", "chip") : ""}${repair ? btn("取消重新关联", "repair='';render(true)") : ""}${linkSource ? btn("已记录关联起点 · 取消", "cancelLinkSource()", "chip linkSource") : ""}<span class="push"></span>${btn("注释 / 图层", "layout('right')")}</div>
+    main.innerHTML = `<div class="toolbar tools">${!ws.side ? tabs(0, id, true) : ""}<div class="topControls"><button type="button" class="tool backStep" title="返回上个位置 (Alt+←)" aria-label="返回上个位置" onclick="trailMove(-1)">${svg("ArrowLeft")}</button><button type="button" class="tool nextStep" title="前往下个位置 (Alt+→)" aria-label="前往下个位置" onclick="trailMove(1)">${svg("ArrowRight")}</button><button type="button" onclick="layout('left')" title="目录 (Alt+1)">${svg("PanelLeft")}<span>目录</span></button>
+ <div class="combo"><button type="button" onclick="split()">${svg("Columns2")}<span>分屏</span></button>${tool("ChevronDown", "选择分屏模式", "splitMenu(this)")}</div>
+ ${btn("对照选书", "openInPane()", "chooseCompare")}${btn(ws.focus ? "退出专注" : "专注", "layout('focus')")}${tool("Maximize", "全屏", "fullScreen()")}${tool("Undo2", "撤销高亮 Ctrl+Z", "replay(true)")}${tool("Redo2", "重做高亮 Ctrl+Y", "replay(false)")}${cut ? btn("回放 " + date(cut) + " · 返回现在", "setTime(0)", "chip") : ""}${repair ? btn("取消重新关联", "repair='';render(true)", "chip") : ""}${linkSource ? btn("已记录关联起点 · 取消", "cancelLinkSource()", "chip linkSource") : ""}<button type="button" onclick="layout('right')" title="注释 / 图层 (Alt+2)">${svg("PanelRight")}<span>注释 / 图层</span></button></div></div>
  <div class="desk" style="--l:${ws.width}px;--r:${ws.rightWidth}px">
  ${left ? `<aside class="toc">${treeHTML()}</aside><div class="grip" onpointerdown="dragWidth(event,false)"></div>` : ""}
  <div class="pages ${ws.axis}" style="--ratio:${ws.ratio || 50}%">${frame(id, 0)}${ws.side ? '<div class="divider" onpointerdown="sizePages(event)"></div>' + frame(ws.side, 1) : ""}</div>
@@ -1337,9 +1376,12 @@ async function saveColors() {
   panel.close();
 }
 function center(kind = "note") {
+  const allLayers = Object.values(all)
+    .filter((l) => l.kind === "layer" && !l.deleted)
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
   modal(
     kind === "concept" ? "概念词典" : "注释中心",
-    `<div class="actions"><input placeholder="搜索原文、笔记、#标签、章节" id="q" oninput="filterNotes()"><select id="volume" onchange="filterNotes()"><option value="">全部图书</option>${opts(bookOptions())}</select><select id="scope" onchange="filterNotes()">${opts(
+    `<div class="actions"><input placeholder="搜索原文、笔记、#标签、章节" id="q" oninput="filterNotes()"><select id="volume" onchange="filterNotes()"><option value="">全部图书</option>${opts(bookOptions())}</select><select id="centerLayer" onchange="filterNotes()"><option value="">所有图层</option>${opts(allLayers.map((l) => [l.id, layerOptionLabel(l)]))}</select><select id="scope" onchange="filterNotes()">${opts(
       [
         ["all", "截至当前层 · 全部日期"],
         ["visible", "当前图层与时间"],
@@ -1348,13 +1390,15 @@ function center(kind = "note") {
       ],
     )}</select>${btn("＋ 新建", `edit('',{},'${kind}')`, "pill")}</div><div id="cards" data-kind="${kind}"></div>`,
     true,
+    true,
   );
   filterNotes();
 }
 function filterNotes() {
   let q = $("#q").value.toLowerCase(),
     scope = $("#scope").value,
-    b = $("#volume").value;
+    b = $("#volume").value,
+    l = $("#centerLayer")?.value || "";
   let list = Object.values(all)
     .filter(
       (x) =>
@@ -1365,6 +1409,7 @@ function filterNotes() {
       (x) =>
         x.kind === $("#cards").dataset.kind &&
         (!b || identifyBook(x) === books[+b]) &&
+        (!l || x.layer === l) &&
         [x.title, x.text, x.quote, x.chapterTitle]
           .join(" ")
           .toLowerCase()
@@ -1386,22 +1431,67 @@ function filterNotes() {
           ? `<div class="card">${esc(x.title)} ${btn("恢复", `recover('${x.id}',${x.rev})`)}</div>`
           : card(x),
       )
-      .join("") || "<p>暂无条目</p>";
+      .join("") || '<p class="empty dim">暂无条目</p>';
+}
+function updateSyncBadge() {
+  const btnEl = $("#sync");
+  if (!btnEl) return;
+  const count = conflicts.length + issues.length;
+  const label = count
+    ? "同步 · " + count
+    : scheduleConfig.restored
+      ? "同步暂停"
+      : "同步";
+  btnEl.title = label;
+  btnEl.setAttribute("aria-label", label);
+  const badgeEl = btnEl.querySelector(".railBadge");
+  if (badgeEl) {
+    badgeEl.textContent = count ? String(count) : scheduleConfig.restored ? "!" : "";
+    badgeEl.hidden = !count && !scheduleConfig.restored;
+  } else {
+    btnEl.textContent = label;
+  }
+}
+function resetAutoSyncTimer() {
+  if (autoSyncTimer) {
+    clearInterval(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+  if (!scheduleConfig.enabled || scheduleConfig.restored) return;
+  const ms = Math.max(10, Math.min(3600, Number(scheduleConfig.interval) || 30)) * 1000;
+  autoSyncTimer = setInterval(() => {
+    if (
+      scheduleConfig.enabled &&
+      !scheduleConfig.restored &&
+      !panel.open &&
+      !busy &&
+      !conflicts.length &&
+      !cut &&
+      !document.hidden
+    )
+      syncNow(false).catch((e) => tip("同步失败 " + e.message, "error"));
+  }, ms);
 }
 async function syncNow(show = true, decision = {}) {
   if (busy || cut) return;
+  if (!show && scheduleConfig.restored) return;
+  if (
+    show &&
+    scheduleConfig.restored &&
+    !Object.keys(decision || {}).length &&
+    !(await askConfirm(
+      "恢复或导入后首次同步。将检查现有 Markdown 文件，差异需确认。继续吗？",
+    ))
+  )
+    return;
   busy = true;
   try {
     const before = cursor;
     const r = await api("sync", { decision, automatic: !show });
-    conflicts = r.conflicts;
-    issues = r.issues;
+    conflicts = r.conflicts || [];
+    issues = r.issues || [];
     if (r.reset || cursor !== before) render(true);
-    $("#sync").textContent =
-      "同步" +
-      (conflicts.length + issues.length
-        ? " • " + (conflicts.length + issues.length)
-        : "");
+    updateSyncBadge();
     if (show) {
       const c = conflicts[0],
         x = c && live[c.id];
@@ -1412,7 +1502,7 @@ async function syncNow(show = true, decision = {}) {
    c
      ? `<h3>${esc(c.path)}</h3><div class="pair"><div>网站 · ${esc(x.title)} ${x.deleted ? "已删除" : ""}<pre>${esc(x.text)}</pre></div><div>外部 · ${esc(c.title)} ${c.deleted ? "已删除" : ""}<pre>${esc(c.text)}</pre></div></div>
  <input id="mergedTitle" value="${esc(x.title)}"><textarea id="merged" rows="6">${esc(x.text)}</textarea><div class="actions">${["local", "external", "merge"].map((k, i) => btn(["保留网站版", "采用外部版", "保存人工合并"][i], `resolveConflict('${k}')`, "chip")).join("")}</div>`
-     : "同步完成。服务运行且页面打开时每 30 秒检查一次。"
+     : `同步完成。${scheduleConfig.enabled ? "自动同步已开启 · 每 " + scheduleConfig.interval + " 秒检查一次。" : "自动同步已关闭，可在设置中开启。"}`
  }`,
         true,
       );
@@ -1435,22 +1525,303 @@ async function portable() {
     "迁移包已校验",
     "<p>" +
       esc(r.path) +
-      "</p><p>包含阅读器、五卷 HTML、数据库和知识库。在新目录解压后使用 Python 3.10 或更高版本启动。</p>",
+      "</p><p>标准迁移包（study-portable-2）包含 SQLite 数据库、知识库与网页程序，可在网页版或桌面版直接导入互迁。</p>",
   );
+}
+async function importPortableUpload(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (
+    !(await askConfirm(
+      `确认导入迁移包「${file.name}」？当前数据库与知识库将先自动备份归档，导入后自动同步将暂停直至手动检查。`,
+    ))
+  )
+    return;
+  tip("正在上传并校验迁移包…");
+  const res = await fetch("/api/import-portable", {
+    method: "POST",
+    headers: { "Content-Type": "application/zip" },
+    body: file,
+  });
+  const r = await res.json();
+  if (!res.ok || r.error) throw Error(r.error || "迁移包导入失败");
+  sessionStorage.clear();
+  tip("迁移包导入成功，即将刷新…", "success");
+  location.reload();
+}
+async function importPortableFile(name) {
+  if (
+    !(await askConfirm(
+      `确认导入备份目录中的迁移包「${name}」？当前数据库与知识库将先自动备份归档，导入后自动同步将暂停直至手动检查。`,
+    ))
+  )
+    return;
+  await api("import_portable", { name });
+  sessionStorage.clear();
+  location.reload();
+}
+async function saveSchedule() {
+  const enabled = !!$("#autoSyncEnabled")?.checked;
+  const backup = !!$("#autoBackupEnabled")?.checked;
+  const interval = Math.max(
+    10,
+    Math.min(3600, parseInt($("#autoSyncInterval")?.value || "30", 10) || 30),
+  );
+  await api("schedule", { enabled, backup, interval });
+  tip("已保存自动任务设置", "success");
+  settings();
+}
+const PREF_UI_KEYS = [
+  "appearance",
+  "profiles",
+  "work",
+  "recentQ",
+  "trail",
+  "trailAt",
+  "lastInk",
+];
+const PREF_LEGACY_UI = new Set([
+  ...PREF_UI_KEYS,
+  "layer",
+  "dark",
+  "size",
+  "volume",
+  "libraryName",
+  "treeOpen",
+]);
+function collectUiPrefs() {
+  const out = {};
+  for (const key of PREF_UI_KEYS) {
+    let raw;
+    try {
+      raw = localStorage.getItem(key);
+    } catch {
+      raw = null;
+    }
+    if (raw === null) continue;
+    if (key === "work") {
+      try {
+        const w = JSON.parse(raw);
+        if (w && typeof w === "object" && !Array.isArray(w)) {
+          delete w.orders;
+          out[key] = JSON.stringify(w);
+        }
+      } catch {}
+    } else out[key] = raw;
+  }
+  return out;
+}
+async function readCustomFontsForExport() {
+  if (
+    !window.indexedDB ||
+    (indexedDB.databases &&
+      !(await indexedDB.databases()).some((x) => x.name === "ismism-font"))
+  )
+    return [];
+  const db = await new Promise((ok, no) => {
+    const q = indexedDB.open("ismism-font", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("fonts");
+    q.onsuccess = () => ok(q.result);
+    q.onerror = () => no(q.error);
+  });
+  const rows = await new Promise((ok, no) => {
+    const q = db.transaction("fonts").objectStore("fonts").getAll();
+    q.onsuccess = () => ok(q.result);
+    q.onerror = () => no(q.error);
+  });
+  db.close();
+  return Promise.all(
+    rows.map(
+      (x) =>
+        new Promise((ok, no) => {
+          const r = new FileReader();
+          r.onload = () => ok({ name: x.name, data: String(r.result).split(",")[1] });
+          r.onerror = () => no(r.error);
+          r.readAsDataURL(new Blob([x.bytes]));
+        }),
+    ),
+  );
+}
+async function exportPrefsJson() {
+  const bundle = {
+    format: "study-preferences-2",
+    settings: collectUiPrefs(),
+    fonts: await readCustomFontsForExport(),
+  };
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(bundle)], { type: "application/json" }),
+  );
+  link.download = "书房配置-" + Date.now() + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  tip(`已导出界面配置 JSON（含 ${bundle.fonts.length} 个字体）`, "success");
+}
+async function importPrefsJson(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const bundle = JSON.parse(await file.text());
+  const format = bundle?.format;
+  if (
+    !["study-preferences-1", "study-preferences-2"].includes(format) ||
+    !Array.isArray(bundle.fonts) ||
+    !bundle.settings ||
+    typeof bundle.settings !== "object" ||
+    Array.isArray(bundle.settings)
+  )
+    throw Error("请选择由本书房导出的配置文件");
+  const plain = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  const parse = (s) => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return undefined;
+    }
+  };
+  const isScroll = (k) => /^scroll-[01]/.test(k);
+  const isLegacyLast = (k) => /^last-/.test(k) && k !== "lastInk";
+  const isGraph = (k) => /^graph-v3-/.test(k);
+  const patch = {};
+  const writes = [];
+  for (const [k, raw] of Object.entries(bundle.settings)) {
+    if (typeof raw !== "string" || /[<>]/.test(k)) throw Error("未知配置项");
+    const val = parse(raw);
+    if (k === "work") {
+      if (!plain(val)) throw Error("工作区配置损坏");
+      if (val.shelfView !== undefined && !["grid", "list"].includes(val.shelfView))
+        throw Error("书架视图参数无效");
+      if (format === "study-preferences-1" && plain(val.orders))
+        patch.layer_orders = val.orders;
+      const copy = { ...val };
+      delete copy.orders;
+      writes.push([k, JSON.stringify(copy)]);
+      continue;
+    }
+    if (k === "appearance" && plain(val)) {
+      if (
+        /[<>"']/.test(
+          Object.values(val)
+            .filter((x) => typeof x === "string")
+            .join(""),
+        )
+      )
+        throw Error("外观参数无效");
+      if (val.skin !== undefined && !["editorial", "workspace"].includes(val.skin))
+        throw Error("外观气质参数无效");
+      if (
+        val.theme !== undefined &&
+        (!Number.isInteger(val.theme) || val.theme < 0 || val.theme > 7)
+      )
+        throw Error("主题编号无效");
+    }
+    if (format === "study-preferences-2") {
+      if (!PREF_UI_KEYS.includes(k)) throw Error("新版配置只能包含界面偏好：" + k);
+      writes.push([k, raw]);
+    } else {
+      if (k === "progressV3" && plain(val)) patch.progress = val;
+      else if (k === "readingLog" && plain(val)) patch.reading_log = val;
+      else if (k === "favorites" && Array.isArray(val)) patch.favorites = val;
+      else if (k === "last" && typeof val === "string")
+        patch.last_read = { ...(patch.last_read || { global: "", byBook: {} }), global: val };
+      else if (isLegacyLast(k) && typeof val === "string") {
+        patch.last_read ??= { global: "", byBook: {} };
+        patch.last_read.byBook[k.slice(5)] = val;
+      } else if (isGraph(k) && plain(val)) {
+        patch.graph_layouts ??= {};
+        patch.graph_layouts[k] = val;
+      } else if (PREF_LEGACY_UI.has(k) || isScroll(k)) {
+        writes.push([k, raw]);
+      } else throw Error("未知配置项：" + k);
+    }
+  }
+  const fontsToSave = bundle.fonts.map(({ name, data }) => {
+    if (typeof name !== "string" || typeof data !== "string" || !/^[\w\u3400-\u9fff.-]+$/.test(name))
+      throw Error("字体名称无效");
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return { name, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+  });
+  if (Object.keys(patch).length) {
+    const res = await api("state_set", { patch, mode: "merge" });
+    if (res?.state) adoptAssetState(res.state, true);
+  }
+  for (const [k, v] of writes) localStorage.setItem(k, v);
+  if (fontsToSave.length && window.indexedDB) {
+    const db = await new Promise((ok, no) => {
+      const q = indexedDB.open("ismism-font", 1);
+      q.onupgradeneeded = () => q.result.createObjectStore("fonts");
+      q.onsuccess = () => ok(q.result);
+      q.onerror = () => no(q.error);
+    });
+    await new Promise((ok, no) => {
+      const tx = db.transaction("fonts", "readwrite");
+      tx.oncomplete = ok;
+      tx.onabort = () => no(tx.error);
+      for (const f of fontsToSave) tx.objectStore("fonts").put(f, f.name);
+    });
+    db.close();
+  }
+  tip("界面配置已导入，即将刷新生效", "success");
+  location.reload();
 }
 async function settings(op = "list", data = {}) {
   let r = await api(op, data);
   if (op === "restore") {
+    sessionStorage.clear();
     location.reload();
     return;
   }
+  const shortcuts = [
+    ["Ctrl + K / /", "打开命令与全局检索"],
+    ["Alt + 1", "开关左侧目录栏"],
+    ["Alt + 2", "开关右侧注释 / 图层栏"],
+    ["Alt + F", "切换专注模式"],
+    ["Alt + G", "打开关系图谱"],
+    ["Alt + ← / →", "返回 / 前进阅读位置"],
+    ["1 ~ 6 / Delete", "选词后快速高亮 / 擦除高亮"],
+    ["Ctrl + Z / Y", "撤销 / 重做高亮"],
+    ["Esc", "逐层退出气泡 / 连续高亮 / 专注模式"],
+  ];
+  const portables = r.portables || [];
   modal(
     "设置与备份",
-    `<div class="actions">${btn("修改名称", "renameLibrary()", "chip")}<strong>${esc(libraryName())}</strong></div><p>知识库　${esc(r.vault)}</p><p>备份目录　${esc(r.path)}</p>
- <div class="actions">${btn("生成迁移包", "portable()")}${btn("更改目录", "changePath()")}${btn("立即备份", "settings('backup')", "chip")}${btn("高亮类型", "manageColors()")}${btn("同步笔记", "syncNow()")}</div>
- <p class="dim">/ 搜索　Alt + 1 目录　Alt + 2 注释　Alt + F 专注　Alt + G 图谱</p>
- <h3>SQLite 备份 · 日 / 周 / 月</h3>${op === "verify" ? "完整性校验通过" : ""}
- ${r.files.map((f, i) => `<div class="row"><span>${esc(f)}</span>${btn("校验", `settings('verify',{name:${JSON.stringify(f)}})`)}${btn("恢复", `restore(${JSON.stringify(f)})`)}</div>`).join("")}`,
+    `<div class="settingsGrid">
+ <section class="settingCard">
+  <h3>书房与外观</h3>
+  <div class="actions"><strong>${esc(libraryName())}</strong>${btn("修改名称", "renameLibrary()", "chip")}${btn("高亮类型", "manageColors()")}${btn("外观与皮肤", "appearance()")}</div>
+  <p class="dim">知识库目录：${esc(r.vault)}</p>
+ </section>
+ <section class="settingCard">
+  <h3>Obsidian 同步</h3>
+  <label><input type="checkbox" id="autoSyncEnabled" ${scheduleConfig.enabled ? "checked" : ""}> 自动双向同步</label>
+  <div class="actions"><span>同步间隔</span><input type="number" id="autoSyncInterval" min="10" max="3600" value="${scheduleConfig.interval}"><span>秒</span>${btn("立即同步", "syncNow()", "chip")}</div>
+  <p class="dim">最近同步 ${lastSyncAt ? date(lastSyncAt) : "暂无"} · ${conflicts.length} 项冲突</p>
+  ${scheduleConfig.restored ? '<p class="warn">已恢复或导入数据库，手动检查后才会恢复自动同步。</p>' : ""}
+ </section>
+ <section class="settingCard">
+  <h3>定时备份与备份目录</h3>
+  <label><input type="checkbox" id="autoBackupEnabled" ${scheduleConfig.backup ? "checked" : ""}> 自动备份 · 每日 / 每周 / 每月</label>
+  <p class="dim">服务运行时自动检查周期，启动时补建当前周期。最近检查 ${scheduleConfig.backupAt ? date(scheduleConfig.backupAt) : "暂无"}</p>
+  ${scheduleConfig.error ? `<p class="warn">${esc(scheduleConfig.error)}</p>` : ""}
+  <p class="dim">当前备份目录：${esc(r.path)}</p>
+  <div class="actions">${btn("保存任务设置", "saveSchedule()", "pill")}${btn("立即备份", "settings('backup')", "chip")}${btn("更改目录", "changePath()")}</div>
+  ${op === "verify" ? '<p class="dim">完整性校验通过</p>' : ""}
+  <div class="backupList">${r.files.map((f) => `<div class="row"><span>${esc(f)}</span>${btn("校验", `settings('verify',{name:${JSON.stringify(f)}})`)}${btn("恢复", `restore(${JSON.stringify(f)})`)}</div>`).join("")}</div>
+ </section>
+ <section class="settingCard">
+  <h3>整库迁移与配置</h3>
+  <p class="dim">标准迁移包（study-portable-2）包含 SQLite 数据库（含全部阅读资产）与 Obsidian 知识库，支持网页版与桌面版双向互迁。</p>
+  <div class="actions">${btn("生成迁移包", "portable()", "pill")}<label class="chip" role="button" tabindex="0">导入迁移包（上传 ZIP）<input type="file" accept=".zip,application/zip" hidden onchange="importPortableUpload(this)"></label>${btn("导出界面配置 JSON", "exportPrefsJson()")}<label class="buttonLike" role="button" tabindex="0">导入界面配置 JSON<input type="file" accept=".json,application/json" hidden onchange="importPrefsJson(this)"></label></div>
+  ${portables.length ? `<div class="backupList"><small class="dim">备份目录中的迁移包</small>${portables.map((z) => `<div class="row"><span>${esc(z)}</span>${btn("导入迁移包", `importPortableFile(${JSON.stringify(z)})`)}</div>`).join("")}</div>` : ""}
+ </section>
+ <section class="settingCard">
+  <h3>快捷键速查</h3>
+  <div class="shortcutGrid">${shortcuts.map(([k, d]) => `<div class="shortcutRow"><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("")}</div>
+ </section>
+</div>`,
+    true,
+    true,
   );
 }
 async function changePath() {
@@ -1458,13 +1829,43 @@ async function changePath() {
   if (path) settings("path", { path });
 }
 async function restore(name) {
-  if (await askConfirm("恢复数据库至 " + name + "？恢复前将自动备份当前版本。"))
+  if (await askConfirm("恢复数据库至 " + name + "？恢复前将自动备份当前版本，自动同步将暂停至下次手动检查。"))
     settings("restore", { name });
 }
-$("nav").insertAdjacentHTML(
-  "beforeend",
-  `<div class="toolsNav">${btn("注释中心", "center()")}${btn("概念词典", "center('concept')")}${btn("关系图谱", "graph()")}<button id="sync" onclick="syncNow()">同步</button>${btn("统计", "stats()")}${btn("设置", "settings()")}</div>`,
-);
+function initRail() {
+  const rail = $("#rail");
+  if (!rail) return;
+  rail.innerHTML = `<div class="railGroup">
+    <button type="button" class="railBtn logo" id="railHome" title="书架首页" aria-label="书架首页" onclick="go('home')">${svg("Library")}</button>
+    <button type="button" class="railBtn" id="railToc" title="目录栏 (Alt+1)" aria-label="开关目录栏" onclick="layout('left')">${svg("PanelLeft")}</button>
+    <button type="button" class="railBtn search" id="railSearch" title="命令与全局检索 (Ctrl+K)" aria-label="搜索全书" onclick="searchBook()">${svg("Search")}</button>
+    <button type="button" class="railBtn" id="marks" title="我的收藏" aria-label="我的收藏" onclick="show('marks')">${svg("Bookmark")}</button>
+  </div>
+  <div class="railGroup">
+    <span class="railDivider"></span>
+    <button type="button" class="railBtn" id="railNotes" title="注释中心" aria-label="注释中心" onclick="center()">${svg("FileText")}</button>
+    <button type="button" class="railBtn" id="railConcepts" title="概念词典" aria-label="概念词典" onclick="center('concept')">${svg("BookOpen")}</button>
+    <button type="button" class="railBtn" id="railGraph" title="关系图谱 (Alt+G)" aria-label="关系图谱" onclick="graph()">${svg("GitBranch")}</button>
+    <button type="button" class="railBtn" id="railStats" title="阅读统计" aria-label="阅读统计" onclick="stats()">${svg("BarChart3")}</button>
+  </div>
+  <div class="railGroup">
+    <span class="railDivider"></span>
+    <button type="button" class="railBtn" id="sync" title="Obsidian 同步" aria-label="同步" onclick="syncNow()">${svg("RefreshCw")}<span class="railBadge" hidden></span></button>
+    <button type="button" class="railBtn" id="theme" title="外观与皮肤" aria-label="外观与排版" onclick="appearance()">${svg("Palette")}</button>
+    <button type="button" class="railBtn" id="railSettings" title="设置与备份" aria-label="设置与备份" onclick="settings()">${svg("Settings")}</button>
+  </div>`;
+  updateRailState();
+  updateSyncBadge();
+}
+function updateRailState() {
+  const homeBtn = $("#railHome");
+  const tocBtn = $("#railToc");
+  if (homeBtn) homeBtn.classList.toggle("active", !current && !panel.open);
+  if (tocBtn) {
+    tocBtn.disabled = !current;
+    tocBtn.classList.toggle("active", !!current && !!ws.left);
+  }
+}
 const baseKey = document.onkeydown;
 document.onkeydown = (e) => {
   if (panel.open || dlg.open || e.defaultPrevented) return;
@@ -1479,7 +1880,7 @@ document.onkeydown = (e) => {
       e.preventDefault();
       f();
     }
-  } else baseKey(e);
+  } else if (baseKey) baseKey(e);
 };
 window.onhashchange = () => {
   dlg.close();
@@ -1507,10 +1908,8 @@ async function boot() {
   if (window.requestIdleCallback)
     requestIdleCallback(review, { timeout: 1500 });
   else setTimeout(review, 300);
-  setInterval(() => {
-    if (!panel.open && !busy && !conflicts.length && !cut && !document.hidden)
-      syncNow(false).catch((e) => tip("同步失败 " + e.message));
-  }, 30000);
+  updateSyncBadge();
+  resetAutoSyncTimer();
 }
 const glyphs = {
   PinOff:
@@ -1552,6 +1951,31 @@ const glyphs = {
     '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
   Redo2:
     '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/>',
+  ArrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  ArrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  Search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  Bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  FileText:
+    '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  BookOpen:
+    '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  GitBranch:
+    '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  BarChart3:
+    '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  RefreshCw:
+    '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  Palette:
+    '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+  Settings:
+    '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  LayoutGrid:
+    '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  List: '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>',
+  Pencil:
+    '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  MoreHorizontal:
+    '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 };
 const state = (ws.panes ??= [
   { tabs: ws.tabs, pins: ws.pins, layer: activeLayer },
@@ -1628,9 +2052,9 @@ function paneDoc(id) {
 function tabName(id) {
   return paneDoc(id)?.title || "未找到";
 }
-function tabs(i, id) {
+function tabs(i, id, inline = false) {
   const a = slot(i);
-  return `<div class="tabs" data-slot="${i}" ondragover="event.preventDefault()" ondrop="dropTab(event,${i})">${a.tabs
+  return `<div class="${inline ? "inlineTabs" : "tabs"}" data-slot="${i}" ondragover="event.preventDefault()" ondrop="dropTab(event,${i})">${a.tabs
     .map(
       (
         k,
@@ -1789,7 +2213,7 @@ function sizePages(e) {
 function frame(id, i) {
   const title =
     (all[owner(i)]?.title || "图层") + (slot(i).solo ? " · 独显" : "");
-  return `<section class="frame ${i === sideIndex ? "focused" : ""}" data-slot="${i}" onpointerdown="if(sideIndex!==${i})activate(${i})">${tabs(i, id)}
+  return `<section class="frame ${i === sideIndex ? "focused" : ""}" data-slot="${i}" onpointerdown="if(sideIndex!==${i})activate(${i})">${ws.side ? tabs(i, id) : ""}
  <div class="toolbar panehead">${i ? tool("X", "关闭对照", "closeSplit()") : tool("Library", "返回书架", "go('home')")}
  <small class="bookHint">${esc(bookFor(id)?.name || "笔记")}</small><button class="layerpick" onclick="chooseLayer(this,${i})"><i style="background:${layerColor(owner(i))}"></i><span>${esc(title)}</span>${svg("ChevronDown")}</button>
  <span class="push"></span>${by(id) ? btn(progress[id] === 100 ? "已读" : "标为已读", "setReadingStatus()", "readStatus") : ""}${by(id) ? mark(by(id)) : ""}<small class="percent"></small></div>
@@ -2010,16 +2434,20 @@ new MutationObserver((records) => {
   subtree: true,
 });
 
-const themes = [
-  ["纯白", "#ffffff", "#242424", "#235f56", "#f6f7f8"],
-  ["纸张", "#f8f7f2", "#292c28", "#226454", "#f1f0e9"],
-  ["羊皮纸", "#f3e6ce", "#493a2a", "#874d29", "#eaddc4"],
-  ["豆沙绿", "#dce9dc", "#273c30", "#235744", "#d1e0d1"],
-  ["深灰", "#252629", "#d7d8db", "#95d7c4", "#1d1e21"],
-  ["墨黑", "#101112", "#c8c9cc", "#8ed4be", "#18191b"],
+const themeList = [
+  { name: "纯白", paper: "#ffffff", ink: "#1f2328", tone: "#2563eb", rail: "#f7f7f5", isDark: false, skin: "workspace" },
+  { name: "纸张", paper: "#f8f7f2", ink: "#292c28", tone: "#226454", rail: "#f1f0e9", isDark: false, skin: "editorial" },
+  { name: "羊皮纸", paper: "#f3e6ce", ink: "#493a2a", tone: "#874d29", rail: "#eaddc4", isDark: false, skin: "editorial" },
+  { name: "豆沙绿", paper: "#dce9dc", ink: "#273c30", tone: "#235744", rail: "#d1e0d1", isDark: false, skin: "editorial" },
+  { name: "深灰", paper: "#15161a", ink: "#e1e3e8", tone: "#7dd3c0", rail: "#1c1e24", isDark: true, skin: "workspace" },
+  { name: "墨黑", paper: "#0d0e10", ink: "#cdd0d5", tone: "#8ed4be", rail: "#151619", isDark: true, skin: "editorial" },
+  { name: "Linear 午夜", paper: "#11131c", ink: "#e6e8f2", tone: "#818cf8", rail: "#171a26", isDark: true, skin: "workspace" },
+  { name: "墨水屏", paper: "#ffffff", ink: "#111111", tone: "#111111", rail: "#f4f4f4", isDark: false, skin: "workspace" },
 ];
+const themes = themeList.map((t) => [t.name, t.paper, t.ink, t.tone, t.rail]);
 const defaults = {
   theme: get("dark") ? 4 : 1,
+  skin: get("dark") ? "workspace" : "editorial",
   mode: "manual",
   daytime: "07:00",
   night: "19:00",
@@ -2039,29 +2467,38 @@ const defaults = {
   tints: {},
   paints: {},
 };
-let prefs = get("appearance") || structuredClone(defaults),
+let prefs = { ...structuredClone(defaults), ...(get("appearance") || {}) },
   profiles = get("profiles") || {};
+if (!["editorial", "workspace"].includes(prefs.skin))
+  prefs.skin = (themeList[prefs.theme] || themeList[1]).skin;
 const osTheme = matchMedia("(prefers-color-scheme: dark)");
 function themeId() {
   const now = new Date().toTimeString().slice(0, 5);
   const a = prefs.daytime,
     b = prefs.night;
   const light = a < b ? now >= a && now < b : now >= a || now < b;
-  return prefs.mode === "manual"
-    ? prefs.theme
-    : (prefs.mode === "system" ? osTheme.matches : !light)
-      ? 4
-      : 1;
+  const idx =
+    prefs.mode === "manual"
+      ? prefs.theme
+      : (prefs.mode === "system" ? osTheme.matches : !light)
+        ? 4
+        : 1;
+  return idx >= 0 && idx < themeList.length ? idx : 1;
 }
 function family(name) {
   return ["serif", "sans-serif"].includes(name) ? name : JSON.stringify(name);
 }
 function applyStyle() {
   const k = themeId(),
-    [name, paper, ink, tone, rail] = themes[k],
-    v = prefs.tints[k] || { paper, ink, tone, rail };
-  document.body.dataset.look = k;
-  document.body.classList.toggle("dark", k >= 4);
+    meta = themeList[k] || themeList[1],
+    { paper, ink, tone, rail, isDark } = meta,
+    v = { paper, ink, tone, rail, ...(prefs.tints[k] || {}) },
+    skin = prefs.skin === "workspace" ? "workspace" : "editorial";
+  document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+  document.documentElement.dataset.theme = String(k);
+  document.body.dataset.look = String(k);
+  document.body.dataset.skin = skin;
+  document.body.classList.toggle("dark", isDark);
   for (const [key, value] of Object.entries({
     ...v,
     ui: family(prefs.ui),
@@ -2237,11 +2674,26 @@ function tint(key, value) {
   })[key] = value;
   redrawStyle();
 }
+function pickTheme(i) {
+  prefs.mode = "manual";
+  prefs.theme = i;
+  prefs.skin = (themeList[i] || themeList[1]).skin;
+  redrawStyle();
+  appearance();
+}
 function appearance() {
   const k = themeId();
   modal(
     "外观与排版",
-    `<div class="looks"><div class="themes">${themes.map(([n, b, c], i) => `<button class="${k === i ? "picked" : ""}" onclick="prefs.mode='manual';changePref('theme',${i},true)" style="background:${prefs.tints[i]?.paper || b};color:${prefs.tints[i]?.ink || c}">文<span>${n}</span></button>`).join("")}</div>
+    `<div class="looks">
+ <div class="skinSwitch">
+  <small class="dim">界面气质（可与任意主题混搭）</small>
+  <div class="segmented">
+   <button type="button" class="${prefs.skin === "editorial" ? "active" : ""}" onclick="changePref('skin','editorial',true)">人文书房</button>
+   <button type="button" class="${prefs.skin === "workspace" ? "active" : ""}" onclick="changePref('skin','workspace',true)">现代工作台</button>
+  </div>
+ </div>
+ <div class="themes">${themeList.map((m, i) => `<button class="${k === i ? "picked" : ""}" onclick="pickTheme(${i})" style="background:${prefs.tints[i]?.paper || m.paper};color:${prefs.tints[i]?.ink || m.ink}">文<span>${esc(m.name)}</span></button>`).join("")}</div>
  <div class="actions"><select onchange="changePref('mode',this.value,true)">${opts(
    [
      ["manual", "手动主题"],
@@ -2251,7 +2703,7 @@ function appearance() {
    prefs.mode,
  )}</select>
  ${prefs.mode === "time" ? `日间<input type="time" value="${prefs.daytime}" onchange="changePref('daytime',this.value,true)">夜间<input type="time" value="${prefs.night}" onchange="changePref('night',this.value,true)">` : ""}
- ${btn("导入字体", "$('#fontfile').click()")}</div>
+ ${btn("导入字体", "$('#fontfile').click()", "chip")}</div>
  <div class="preview">哲学从追问世界开始。<br>在阅读中，重新审视熟悉的概念。</div>
  <div class="fontpick">${fontPicker("正文", "font")}${fontPicker("标题", "heading")}${fontPicker("界面", "ui")}</div>
  <div class="ranges">${range("字号", "size", 14, 36)}${range("字重", "weight", 300, 900, 100)}${range("行距", "line", 1.2, 2.8, 0.05)}${range("字距", "space", 0, 5, 0.25)}${range("段距", "gap", 0, 3, 0.1)}${range("宽度", "width", 460, 1300, 10)}${range("历史保留 %", "fade", 10, 100)}${range("高亮强度 %", "strength", 10, 100)}</div>
@@ -2262,6 +2714,9 @@ function appearance() {
  <div class="actions">${Object.keys(profiles)
    .map((name, i) => btn(name, `loadProfile(${i})`, "chip"))
    .join("")}</div></div>`,
+    false,
+    true,
+    "drawer",
   );
 }
 function saveProfile() {
@@ -2293,11 +2748,8 @@ setInterval(() => {
     redrawStyle();
 }, 60000);
 function uiInit() {
+  initRail();
   applyStyle();
-  $("#theme").innerHTML = svg("Type") + " 外观";
-  $("#theme").title = "外观与排版";
-  $("#theme").setAttribute("aria-label", "外观与排版");
-  $("#theme").onclick = appearance;
 }
 
 function askConfirm(question) {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,nextTick,watch,onMounted,onBeforeUnmount} from 'vue'
-import {Bookmark,Library,Columns2,X,Pin} from 'lucide-vue-next'
+import {Bookmark,Library,Columns2,X,Pin,Check,Eraser} from 'lucide-vue-next'
 import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
 import {useLibrary,read} from './bridge'
 import {clean,anchor,stroke,paint,pen,lastInk} from './marks'
 import Note from './Note.vue'
+import Picker, {type PickerOption} from './Picker.vue'
 const {i}=defineProps<{i:number}>()
 const app=useStudy(),lib=useLibrary(),ws=app.ws
 const slot=ws.panes[i],key=computed(()=>app.key(i)),c=computed(()=>app.by[key.value])
@@ -13,6 +14,49 @@ const marks=computed(()=>app.notes.filter(x=>x.chapter===key.value&&app.visible(
 const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived))
 const pos=computed(()=>pages.value.findIndex(x=>x.id===key.value))
 const pop=ref<HTMLElement>(),pick=ref<Anchor>(),related=ref<Doc[]>([]),fixed=ref(false)
+const editableNote=computed(()=>fixed.value?related.value.find(x=>!app.ink(x)&&app.editable(x)):undefined)
+const coveredColor=computed(()=>{
+ if(!pick.value||!c.value)return -1
+ const a=pick.value.start,b=a+pick.value.quote.length
+ const activeId=app.owner(i)?.id
+ if(!activeId)return -1
+ const hits=app.notes
+  .filter(d=>d.layer===activeId&&d.chapter===c.value.id&&app.ink(d))
+  .map(x=>{const s=locate(raw,x);return {x,a:s,b:s+(x.quote?.length||0)}})
+  .filter(r=>r.a>=0&&r.a<b&&r.b>a)
+ return app.colors.findIndex((_,col)=>{
+  let edge=a
+  for(const r of hits.filter(r=>(r.x.color||0)===col).sort((u,v)=>u.a-v.a))
+   if(r.a<=edge)edge=Math.max(edge,r.b)
+  return edge>=b
+ })
+})
+function followNote(d:Doc){
+ const {chapter,book,chapterTitle,quote,start,prefix,suffix}=d
+ hide()
+ app.edit(undefined,{chapter,book,chapterTitle,quote,start,prefix,suffix},'note',[{id:d.id,type:'补充'}])
+}
+async function removeNoteComment(d:Doc){
+ hide()
+ if(!confirm('仅将这条注释移入回收站？原文高亮会保留。'))return
+ await app.save({...d,deleted:true})
+ app.tip('已移入回收站')
+}
+async function createPaneLayer(){
+ const name=prompt('图层名称','')?.trim();if(!name)return
+ const g=app.group(i),id=uid()
+ await app.save({kind:'layer',title:name,id,order:Math.max(0,...g.map(x=>x.order||0))+1,scope:g[0]?.scope,opacity:80,visible:true})
+ app.switchLayer(id,i)
+}
+const layerOptions=computed<PickerOption[]>(()=>[
+ ...app.group(i).map(l=>({
+  value:l.id,
+  label:l.title+(l.locked?' · 已锁定':'')+' · '+app.notes.filter(n=>n.layer===l.id).length,
+  dot:app.badge(l.id),
+ })),
+ {value:'__new__',label:'＋ 新建图层',divider:true,action:()=>{void createPaneLayer()}},
+ {value:'__manage__',label:'管理图层',action:()=>{ws.right=true;ws.layers=true;ws.focus=false}},
+])
 let wait=0,saveTimer=0,lastKey='',ticket=0,raw='',top=0
 function later(){wait=window.setTimeout(selection,18)}
 function cancel(){clearTimeout(wait)}
@@ -158,26 +202,27 @@ function drop(e:DragEvent,target?:string){
 </script>
 <template>
 <section class="frame" :class="{focused:i===ws.active}" @pointerdown="app.activate(i)">
-<div class="tabs" @dragover.prevent @drop.prevent="drop($event)">
+<div v-if="ws.side" class="tabs" @dragover.prevent @drop.prevent="drop($event)">
 <div v-for="k in slot.tabs" :key="k" :class="{here:k===key}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',k)" @drop.prevent.stop="drop($event,k)">
 <button class="tool" :class="{active:slot.pins.includes(k)}" title="固定" @click="slot.pins=slot.pins.includes(k)?slot.pins.filter(x=>x!==k):[...slot.pins,k]"><Pin/></button>
 <a :title="app.title(k)" @click="app.go(k,i)">{{app.title(k)}}</a><button class="tool" title="对照" @click="app.go(k,1-i)"><Columns2/></button>
 <button v-if="!slot.pins.includes(k)" class="tool" @click="closeTab(k)"><X/></button></div></div>
-<div class="toolbar panehead"><button v-if="i" title="关闭分屏" @click="closeSide"><X/></button><button v-else @click="app.go('home')" title="返回书房"><Library/></button>
+<div class="toolbar panehead"><button v-if="i" class="tool" title="关闭分屏" @click="closeSide"><X/></button><button v-else class="tool" @click="app.go('home')" title="返回书房"><Library/></button>
 <small class="bookHint">{{c?.book.name||'笔记'}}</small>
-<select :value="app.owner(i)?.id" class="layerpick" @change="app.switchLayer(($event.target as HTMLSelectElement).value,i)"><option v-for="l in app.group(i)" :key="l.id" :value="l.id">{{l.title}}{{l.locked?' · 已锁定':''}}</option></select>
- <span class="push"></span><button v-if="c" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
-<button v-if="c" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small>{{pct}}%</small></div>
+<Picker :model-value="app.owner(i)?.id||''" :options="layerOptions" :dot="app.owner(i)?app.badge(app.owner(i)!.id):''" trigger-class="layerpick" aria-label="切换图层" @update:model-value="app.switchLayer(String($event),i)"/>
+ <span class="push"></span><button v-if="c" class="readStatus" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
+<button v-if="c" class="tool" title="收藏章节" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small class="percent">{{pct}}%</small></div>
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
 <article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="inspect($event,true)"></article>
 <Note v-else-if="app.doc(key)&&app.visible(app.doc(key)!,i)" :item="app.doc(key)!" full/>
 <footer v-if="c"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i)">下一章 →</button></footer>
 </div></div><div class="positionBar" :style="{transform:'scaleX('+pct/100+')'}"></div>
 <Teleport to="body"><div v-if="pick||related.length" ref="pop" id="pop" @mouseenter="cancel" @mouseleave="leave">
-<button class="detail" v-for="d in related" :key="d.id" @click="app.switchLayer(d.layer!,i);if(!app.ink(d))app.jump(d,i);hide()"><i :style="{background:app.badge(d.layer!)}"/><span>{{app.docs[d.layer!]?.title}} · {{app.owner(i)?.id===d.layer?'当前':'历史'}} · {{app.ink(d)?app.colors[d.color||0][0]:'注释'}}<small>{{date(d.created)}}　{{d.text?.slice(0,45)}}</small></span></button>
+<button class="detail" v-for="d in related" :key="d.id" @click="app.switchLayer(d.layer!,i);if(!app.ink(d))app.jump(d,i);hide()"><i :style="{background:app.badge(d.layer!)}"/><span><b>{{app.docs[d.layer!]?.title}}</b> · {{app.owner(i)?.id===d.layer?'当前':'历史'}} · {{app.ink(d)?app.colors[d.color||0][0]:'注释'}}<small>{{date(d.created)}}　{{d.text?.slice(0,45)}}</small></span></button>
+<div v-if="editableNote" class="actions popNoteActions"><button @click="app.edit(editableNote);hide()">编辑</button><button @click="followNote(editableNote)">追加</button><button @click="removeNoteComment(editableNote)">删除注释</button></div>
 <div v-if="pick" class="swatches"><button v-if="app.repair" @click="rebind">确认重新定位</button>
-<template v-else><button class="dot" v-for="([name,col],j) in app.colors" :key="j" :style="{background:col}" :title="name" :data-last="lastInk===j" @click="color(j)"></button>
-<button @click="color(-1)">擦除</button><button @click="app.edit(undefined,pick);hide()">注释</button><button @click="connect">{{app.linkStart?'完成关联':'关联'}}</button>
+<template v-else><button class="dot" v-for="([name,col],j) in app.colors" :key="j" :style="{background:col}" :title="name" :data-last="lastInk===j" @click="color(j)"><Check v-if="coveredColor===j"/></button>
+<button class="tool" title="擦除当前图层高亮" @click="color(-1)"><Eraser/></button><button @click="app.edit(undefined,pick);hide()">注释</button><button @click="connect">{{app.linkStart?'完成关联':'关联'}}</button>
 <button @click="copy">复制</button><button @click="app.query=pick.quote.slice(0,160);app.open('search');hide()">检索</button><button @click="pen=true;color(lastInk)">连续</button></template></div>
 </div></Teleport>
 </section>

@@ -1,0 +1,354 @@
+@layer base {
+  html {
+    box-sizing: border-box;
+    accent-color: var(--accent);
+    scrollbar-color: color-mix(in srgb, var(--ink-primary) 26%, transparent) transparent;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: inherit;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    font: 14px/1.6 var(--ui);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body.reading {
+    overflow: hidden;
+    height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  p {
+    margin: 0;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--ui-title-font, var(--heading));
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  small,
+  .dim {
+    color: var(--ink-muted);
+    font-size: 12.5px;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      opacity var(--dur-fast) var(--ease);
+  }
+
+  button:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+
+  :where(button, a, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea,
+  select {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    min-height: var(--control-h);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+
+  input:hover,
+  textarea:hover,
+  select:hover {
+    border-color: var(--border-strong);
+  }
+
+  input:focus,
+  textarea:focus,
+  select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: auto;
+    width: auto;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  input[type="range"] {
+    min-height: auto;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  input[type="color"] {
+    min-height: 28px;
+    width: 34px;
+    padding: 2px;
+    cursor: pointer;
+  }
+
+  textarea {
+    width: 100%;
+    resize: vertical;
+    line-height: 1.65;
+  }
+
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    font: 11px/1.4 var(--mono);
+    color: var(--ink-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
+    white-space: nowrap;
+  }
+
+  svg {
+    vertical-align: middle;
+    flex: none;
+  }
+
+  .glyph,
+  .lucide {
+    width: 16px;
+    height: 16px;
+    stroke-width: 1.75;
+    flex: none;
+  }
+
+  progress {
+    height: 6px;
+    border: 0;
+    border-radius: 99px;
+    overflow: hidden;
+    background: var(--border-subtle);
+    appearance: none;
+  }
+
+  progress::-webkit-progress-bar {
+    background: var(--border-subtle);
+    border-radius: 99px;
+  }
+
+  progress::-webkit-progress-value {
+    background: var(--accent);
+    border-radius: 99px;
+  }
+
+  progress::-moz-progress-bar {
+    background: var(--accent);
+    border-radius: 99px;
+  }
+
+  /* Native modal dialog scroll containment (per Modern Web Guidance) */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    background: var(--backdrop);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  /* Legacy scrollbar fallback only where scrollbar-color is unsupported */
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--ink-primary) 24%, transparent);
+      border-radius: 99px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+  }
+
+  /* Reading article prose */
+  .read {
+    max-width: var(--width);
+    margin: 0 auto;
+    padding: 28px 28px 96px;
+    font-family: var(--font);
+    font-size: var(--size);
+    font-weight: var(--weight);
+    line-height: var(--leading);
+    letter-spacing: var(--space);
+    text-align: var(--align);
+    overflow-wrap: anywhere;
+    color: var(--ink-primary);
+  }
+
+  .read article {
+    min-height: 1em;
+  }
+
+  .read h1,
+  .read h2,
+  .read h3,
+  .read h4 {
+    font-family: var(--heading);
+    text-align: start;
+    letter-spacing: 0.02em;
+    line-height: 1.45;
+  }
+
+  .read h1 {
+    font-size: 1.5em;
+    margin: 0.4em 0 0.9em;
+  }
+
+  .read h2 {
+    font-size: 1.25em;
+    margin: 1.5em 0 0.7em;
+  }
+
+  .read h3 {
+    font-size: 1.1em;
+    margin: 1.25em 0 0.55em;
+  }
+
+  .read p {
+    margin: var(--gap) 0;
+    text-indent: var(--indent);
+  }
+
+  .read blockquote,
+  .read .commentary-card {
+    margin: 1.1em 0;
+    padding: 0.55em 1.1em;
+    border-inline-start: 3px solid var(--accent);
+    background: var(--soft);
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+    text-indent: 0;
+  }
+
+  .read blockquote p {
+    text-indent: 0;
+    margin: 0.45em 0;
+  }
+
+  .read img {
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius-sm);
+  }
+
+  .read .table-wrap {
+    overflow: auto;
+    margin: 1em 0;
+  }
+
+  .read table {
+    border-collapse: collapse;
+    font-size: 0.86em;
+    width: 100%;
+  }
+
+  .read td,
+  .read th {
+    border: 1px solid var(--border-subtle);
+    padding: 8px 10px;
+    text-align: start;
+  }
+
+  .read footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 44px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border-subtle);
+    font-family: var(--ui);
+    font-size: 14px;
+    color: var(--accent);
+  }
+
+  .read footer button,
+  .read footer a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+  }
+
+  .read footer button:hover,
+  .read footer a:hover {
+    background: var(--bg-hover);
+  }
+
+  .chapter-subtitle {
+    color: var(--ink-muted);
+    font-size: 0.85em;
+  }
+
+  ::highlight(match) {
+    background: color-mix(in srgb, #f59e0b 45%, transparent);
+    color: inherit;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

@@ -326,7 +326,7 @@ async function until(fn, timeout = 6000, label = 'condition') {
     assert.ok(opts.includes('主义主义 · 第一遍阅读'), 'base volumes show 主义主义 prefix: ' + JSON.stringify(opts));
     assert.equal(opts.includes('第一遍阅读'), false, 'no ambiguous bare layer label');
     await pd.evaluate(() => panel.close());
-    await pd.locator('.toolsNav button', { hasText: '关系图谱' }).click();
+    await pd.locator('.activityRail button[aria-label="关系图谱"]').click();
     await pd.waitForSelector('#gl', { state: 'attached' });
     opts = await pd.evaluate(() => [...$('#gl').options].map(o => o.textContent));
     assert.ok(opts.includes('主义主义 · 第一遍阅读'), 'graph layer filter uses labelled layer too');
@@ -342,7 +342,7 @@ async function until(fn, timeout = 6000, label = 'condition') {
     assert.ok(opts.includes('阶段二测试书 · 第一遍阅读'), 'imported book layer shows its own book name: ' + JSON.stringify(opts));
     assert.equal(opts.some(x => x.startsWith('主义主义 ·')), false, 'imported scope options are not mislabeled as base volumes');
     await pd.evaluate(() => panel.close());
-    await pd.locator('.toolsNav button', { hasText: '关系图谱' }).click();
+    await pd.locator('.activityRail button[aria-label="关系图谱"]').click();
     await pd.waitForSelector('#gl', { state: 'attached' });
     opts = await pd.evaluate(() => [...$('#gl').options].map(o => o.textContent));
     assert.ok(opts.includes('阶段二测试书 · 第一遍阅读'), 'graph imported layer option labelled with imported book');
@@ -358,7 +358,7 @@ async function until(fn, timeout = 6000, label = 'condition') {
     assert.equal(booksOpts.some(x => x.includes('阶段二测试书')), false, 'archived book excluded from search book dropdown');
     await pd.evaluate(() => searchTab(0));
     await pd.evaluate(() => panel.close());
-    await pd.locator('.toolsNav button', { hasText: '关系图谱' }).click();
+    await pd.locator('.activityRail button[aria-label="关系图谱"]').click();
     await pd.waitForSelector('#graphBook', { state: 'attached' });
     const graphBooks = await pd.evaluate(() => [...$('#graphBook').options].map(o => o.textContent));
     assert.equal(graphBooks.some(x => x.includes('阶段二测试书')), false, 'archived book excluded from graph book dropdown');

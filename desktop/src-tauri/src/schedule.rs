@@ -123,7 +123,7 @@ impl Maintenance {
     }
 }
 fn scheduled(root: &Path, db: &Path, now: DateTime<Local>) -> Result<()> {
-    let base = root.join("data/backups");
+    let base = store::backup_dir(root);
     fs::create_dir_all(&base)?;
     for fmt in ["day-%Y-%m-%d.db", "week-%G-%V.db", "month-%Y-%m.db"] {
         let dst = base.join(now.format(fmt).to_string());

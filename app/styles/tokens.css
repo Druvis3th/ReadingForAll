@@ -1,0 +1,161 @@
+@layer tokens, base, layout, components;
+
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+
+    /* Base customizable palette (overridden dynamically by theme + user tints) */
+    --paper: #f8f7f2;
+    --ink: #292c28;
+    --tone: #226454;
+    --rail: #f1f0e9;
+
+    /* Typography defaults */
+    --ui: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    --font: "SimSun", "Songti SC", Georgia, serif;
+    --heading: "SimSun", "Songti SC", Georgia, serif;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    --size: 20px;
+    --leading: 1.95;
+    --weight: 400;
+    --space: 0px;
+    --gap: 1.2em;
+    --width: 780px;
+    --indent: 0;
+    --align: justify;
+
+    /* Derived semantic surfaces */
+    --bg-canvas: var(--paper);
+    --bg-rail: var(--rail);
+    --bg-surface: color-mix(in srgb, var(--paper) 74%, var(--rail));
+    --bg-elevated: color-mix(in srgb, var(--paper) 94%, #ffffff);
+    --bg-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+    --bg-active: color-mix(in srgb, var(--tone) 13%, transparent);
+    --soft: color-mix(in srgb, var(--tone) 10%, var(--paper));
+
+    /* Text hierarchy */
+    --ink-primary: var(--ink);
+    --ink-secondary: color-mix(in srgb, var(--ink) 74%, var(--paper));
+    --ink-muted: color-mix(in srgb, var(--ink) 54%, var(--paper));
+    --dim: var(--ink-muted);
+
+    /* Accent & semantic states */
+    --accent: var(--tone);
+    --accent-soft: color-mix(in srgb, var(--tone) 14%, var(--paper));
+    --accent-ink: #ffffff;
+    --danger: #c93b3b;
+    --warn: #c47616;
+    --success: #1f7a53;
+    --info: var(--accent);
+
+    /* Borders & shadows */
+    --border-subtle: color-mix(in srgb, var(--ink) 11%, var(--paper));
+    --border-strong: color-mix(in srgb, var(--ink) 22%, var(--paper));
+    --line: var(--border-subtle);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.04);
+    --shadow-md: 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.05);
+    --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.22), 0 4px 12px rgb(0 0 0 / 0.08);
+    --backdrop: rgb(15 20 18 / 0.36);
+    --backdrop-drawer: rgb(15 20 18 / 0.16);
+
+    /* Layout metrics */
+    --rail-w: 44px;
+    --topbar-h: 42px;
+    --panehead-h: 34px;
+    --control-h: 32px;
+    --radius-xs: 5px;
+    --radius-sm: 8px;
+    --radius-md: 11px;
+    --radius-lg: 15px;
+
+    /* Motion */
+    --dur-fast: 120ms;
+    --dur-mid: 170ms;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+
+    /* Unified z-index ladder */
+    --z-sticky: 10;
+    --z-drawer: 20;
+    --z-popover: 30;
+    --z-menu: 40;
+    --z-toast: 50;
+  }
+
+  /* Dark themes (4: Obsidian Slate, 5: OLED Ink, 6: Linear Midnight) */
+  body.dark {
+    --bg-surface: color-mix(in srgb, var(--rail) 78%, var(--paper));
+    --bg-elevated: color-mix(in srgb, var(--rail) 88%, #ffffff 6%);
+    --bg-hover: color-mix(in srgb, var(--ink) 8%, transparent);
+    --bg-active: color-mix(in srgb, var(--tone) 18%, transparent);
+    --soft: color-mix(in srgb, var(--tone) 14%, var(--paper));
+    --ink-secondary: color-mix(in srgb, var(--ink) 78%, var(--paper));
+    --ink-muted: color-mix(in srgb, var(--ink) 56%, var(--paper));
+    --accent-ink: #0f1412;
+    --danger: #f06a6a;
+    --warn: #e9a23b;
+    --success: #52c994;
+    --border-subtle: color-mix(in srgb, var(--ink) 12%, var(--paper));
+    --border-strong: color-mix(in srgb, var(--ink) 24%, var(--paper));
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+    --shadow-md: 0 10px 28px -6px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.65);
+    --backdrop: rgb(0 0 0 / 0.54);
+    --backdrop-drawer: rgb(0 0 0 / 0.28);
+  }
+
+  /* Theme 6: Linear Midnight luminous border & cool accent */
+  body[data-look="6"] {
+    --bg-surface: #161926;
+    --bg-elevated: #1c2032;
+    --border-subtle: rgb(255 255 255 / 0.09);
+    --border-strong: rgb(129 140 248 / 0.36);
+    --accent-ink: #0c0e18;
+  }
+
+  /* Theme 7: E-Ink pure high-contrast monochrome, zero elevation shadows */
+  body[data-look="7"] {
+    --bg-canvas: #ffffff;
+    --bg-rail: #f4f4f4;
+    --bg-surface: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-hover: #efefef;
+    --bg-active: #e4e4e4;
+    --soft: #f2f2f2;
+    --ink-primary: #111111;
+    --ink-secondary: #2b2b2b;
+    --ink-muted: #525252;
+    --accent: #111111;
+    --accent-soft: #eaeaea;
+    --accent-ink: #ffffff;
+    --border-subtle: #c8c8c8;
+    --border-strong: #111111;
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: none;
+    --danger: #111111;
+    --warn: #111111;
+    --success: #111111;
+  }
+
+  /* Skin 1: Editorial (人文书房) - warm rhythm, gentle corners, serif headings */
+  body[data-skin="editorial"] {
+    --control-h: 34px;
+    --radius-xs: 6px;
+    --radius-sm: 9px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --ui-title-font: var(--heading);
+    --card-shadow: var(--shadow-sm);
+  }
+
+  /* Skin 2: Workspace (现代工作台 Notion / Obsidian / Linear) - crisp compact density */
+  body[data-skin="workspace"] {
+    --control-h: 30px;
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 11px;
+    --ui-title-font: var(--ui);
+    --card-shadow: none;
+  }
+}

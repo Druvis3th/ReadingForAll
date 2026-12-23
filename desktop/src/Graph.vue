@@ -3,8 +3,9 @@ import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {Network} from 'vis-network/standalone'
 import {DataSet} from 'vis-data'
 import {useLibrary} from './bridge'
-import {useStudy} from './study'
+import {useStudy,scope,type Doc} from './study'
 import {types} from './marks'
+import Picker from './Picker.vue'
 const app=useStudy(),lib=useLibrary(),canvas=ref<HTMLElement>(),query=ref(''),layer=ref(''),root=ref(app.dialogId),depth=ref(2),kind=ref(''),book=ref(''),series=ref(''),author=ref(''),category=ref(''),info=ref('')
 const positionsDump=ref('{}'),domPositionsDump=ref('{}'),fixedDump=ref('')
 let net:Network|undefined
@@ -56,8 +57,14 @@ const layoutKey=computed(()=>{
  const extra=[book.value,series.value,author.value,category.value]
  return extra.some(Boolean)?base+'.f.'+encodeURIComponent(JSON.stringify(extra)):base
 })
-const optionsOf=(key:'series'|'author'|'category')=>[...new Set(lib.books.map(b=>b[key]).filter((x):x is string=>!!x))]
+const optionsOf=(key:'series'|'author'|'category')=>[...new Set(lib.books.filter(b=>!b.archived).map(b=>b[key]).filter((x):x is string=>!!x))]
+const openBooks=computed(()=>lib.books.filter(b=>!b.archived))
 const seriesOptions=computed(()=>optionsOf('series')),authorOptions=computed(()=>optionsOf('author')),categoryOptions=computed(()=>optionsOf('category'))
+function layerLabel(l:Doc){
+ const s=scope(l)
+ const name=s==='ismism'?'主义主义':lib.books.find(b=>b.slug===s||b.scope===s)?.name||s
+ return name+' · '+l.title
+}
 function nodeBook(n:any){return app.by[n.chapter!]?.book.name||n.book||''}
 function nodeLabel(n:any){return n.kind==='concept'?'概念 · '+n.title.slice(0,22):(nodeBook(n)?nodeBook(n)+' · ':'')+n.title.slice(0,22)}
 function syncDebug(){
@@ -102,14 +109,14 @@ function find(){const x=graph.value.items.find(x=>x.title.includes(query.value))
 </script>
 <template>
 <div class="actions">
-<select v-model="root" aria-label="根节点"><option value="">全局图谱</option><option v-for="n in baseItems" :value="n.id" :key="n.id">{{nodeLabel(n)}}</option></select>
-<select v-model.number="depth" aria-label="扩展层数"><option v-for="n in 3" :key="n" :value="n">{{n}} 层</option></select>
-<select v-model="kind" aria-label="关系类型"><option value="">全部关系</option><option v-for="n in [...types,'引用']" :key="n">{{n}}</option></select>
-<select v-model="book" aria-label="图书"><option value="">全部图书</option><option v-for="b in lib.books" :key="b.slug" :value="b.slug">{{b.name}}</option></select>
-<select v-model="series" aria-label="系列"><option value="">全部系列</option><option v-for="s in seriesOptions" :key="s">{{s}}</option></select>
-<select v-model="author" aria-label="作者"><option value="">全部作者</option><option v-for="s in authorOptions" :key="s">{{s}}</option></select>
-<select v-model="category" aria-label="分类"><option value="">全部分类</option><option v-for="s in categoryOptions" :key="s">{{s}}</option></select>
-<select v-model="layer" aria-label="图层"><option value="">可见图层</option><option v-for="l of app.layers" :key="l.id" :value="l.id">{{l.title}}</option></select></div>
+<Picker v-model="root" searchable aria-label="根节点" :options="[{value:'',label:'全局图谱'},...baseItems.map(n=>({value:n.id,label:nodeLabel(n)}))]"/>
+<Picker v-model="depth" aria-label="扩展层数" :options="[1,2,3].map(n=>({value:n,label:n+' 层'}))"/>
+<Picker v-model="kind" aria-label="关系类型" :options="[{value:'',label:'全部关系'},...[...types,'引用'].map(n=>({value:n,label:n}))]"/>
+<Picker v-model="book" searchable aria-label="图书" :options="[{value:'',label:'全部图书'},...openBooks.map(b=>({value:b.slug,label:b.name}))]"/>
+<Picker v-model="series" aria-label="系列" :options="[{value:'',label:'全部系列'},...seriesOptions.map(s=>({value:s,label:s}))]"/>
+<Picker v-model="author" aria-label="作者" :options="[{value:'',label:'全部作者'},...authorOptions.map(s=>({value:s,label:s}))]"/>
+<Picker v-model="category" aria-label="分类" :options="[{value:'',label:'全部分类'},...categoryOptions.map(s=>({value:s,label:s}))]"/>
+<Picker v-model="layer" searchable aria-label="图层" :options="[{value:'',label:'可见图层'},...app.layers.map(l=>({value:l.id,label:layerLabel(l),dot:app.badge(l.id)}))]"/></div>
 <div class="actions"><input v-model="query" placeholder="定位节点" @keydown.enter="find"><button @click="find">定位</button><button @click="net?.fit()">适应画布</button><button @click="lib.saveGraphLayout(layoutKey,net?.getPositions());info='已保存布局'">保存布局</button><button @click="lib.clearGraphLayout(layoutKey);draw()">重排</button><button @click="app.open('timeline')">时间轴</button></div>
 <small>{{info||'单击查看反向引用，双击打开；拖动节点后松开自动固定并保存'}} · {{graph.items.length}} 节点 / {{graph.links.length}} 关系</small><div ref="canvas" id="graph" :data-nodes="graph.items.map(n=>n.id).join(' ')" :data-links="graph.links.length" :data-positions="positionsDump" :data-dom-positions="domPositionsDump" :data-fixed="fixedDump"></div>
 </template>

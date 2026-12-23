@@ -227,10 +227,6 @@ function tagMatches(text, query) {
   return false;
 }
 function initNavigation() {
-  $(".search").onclick = () => searchBook();
-  $(".search").innerHTML =
-    icon("search") + "<span>搜索全书</span><kbd>Ctrl K</kbd>";
-  $(".search").setAttribute("aria-label", "搜索全书");
   document.addEventListener(
     "keydown",
     (e) => {
@@ -255,17 +251,57 @@ function initNavigation() {
     true,
   );
 }
+let cmdActiveIndex = 0;
+function quickCommandsList() {
+  return [
+    ["打开注释中心", "全部批注与摘录", "center()"],
+    ["打开概念词典", "全局共享概念词条", "center('concept')"],
+    ["打开关系图谱", "Alt + G", "graph()"],
+    ["外观与皮肤设置", "8 套配色 · 双气质混搭", "appearance()"],
+    [
+      "切换界面气质（人文书房 / 现代工作台）",
+      prefs.skin === "editorial" ? "当前：人文书房" : "当前：现代工作台",
+      "panel.close();changePref('skin',prefs.skin==='editorial'?'workspace':'editorial',false)",
+    ],
+    ["立即执行 Obsidian 同步", scheduleConfig.restored ? "同步暂停" : "双向增量同步", "panel.close();syncNow()"],
+    [ws.focus ? "退出专注模式" : "进入专注模式", "Alt + F", "panel.close();layout('focus')"],
+    [ws.side ? "关闭分屏对照" : "开启左右分屏", "分屏阅读", ws.side ? "panel.close();closeSplit()" : "panel.close();if(current)split()"],
+    ["打开阅读统计", "时长与分卷进度", "stats()"],
+    ["打开设置与备份", "备份、迁移包与配置", "settings()"],
+  ];
+}
+function handleCommandKey(e) {
+  if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
+  const items = [...panel.querySelectorAll(".cmdItem, .match")];
+  if (!items.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    cmdActiveIndex = (cmdActiveIndex + 1) % items.length;
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    cmdActiveIndex = (cmdActiveIndex - 1 + items.length) % items.length;
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    items[Math.min(cmdActiveIndex, items.length - 1)]?.click();
+    return;
+  }
+  items.forEach((el, idx) => el.classList.toggle("active", idx === cmdActiveIndex));
+  items[cmdActiveIndex]?.scrollIntoView({ block: "nearest" });
+}
 function searchBook(term = "", type = "all") {
   searchType = type;
+  cmdActiveIndex = 0;
   modal(
-    "搜索全书",
-    `<input maxlength="160" id="find" placeholder="搜索 ${chapters.length} 章正文、笔记、概念、#标签或原文摘录" value="${esc(term)}" oninput="deferSearch()">
+    "命令与全局检索",
+    `<input maxlength="160" id="find" placeholder="搜索 ${chapters.length} 章正文、摘录、笔记、概念或 #标签（↑↓ 选择，Enter 跳转）" value="${esc(term)}" oninput="deferSearch()" onkeydown="handleCommandKey(event)">
  <div class="actions findTabs">${SEARCH_TABS.map(([, name], i) => btn(name, `searchTab(${i})`)).join("")}</div>
  <div class="actions findFilters"><select id="findBook" onchange="lookup()">${opts([["", "全部图书"], ...bookOptions()], "")}</select>
  ${bookFilters("find", "lookup()")}<select id="findLayer" onchange="lookup()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, layerOptionLabel(l)])], "")}</select>
  <input type="date" title="笔记起始日期" id="findStart" onchange="lookup()"><input type="date" title="笔记结束日期" id="findEnd" onchange="lookup()"></div>
  <div id="matches"></div>`,
     true,
+    true,
+    "command",
   );
   $("#find").focus();
   $("#find").select();
@@ -319,7 +355,19 @@ async function lookup(offset = 0) {
       ),
     );
   if (!q) {
-    box.innerHTML = `<div class="actions">最近搜索 ${(get("recentQ") || []).map((n, i) => btn(n, `$('#find').value=get('recentQ')[${i}];lookup()`, "chip")).join("")}${btn("清空", "save('recentQ',[]);lookup()")}</div>`;
+    cmdActiveIndex = 0;
+    const recent = get("recentQ") || [];
+    const cmds = quickCommandsList();
+    box.innerHTML = `${
+      recent.length
+        ? `<div class="cmdSection"><div class="actions"><small class="dim">最近搜索</small>${recent.map((n, i) => btn(n, `$('#find').value=get('recentQ')[${i}];lookup()`, "chip")).join("")}${btn("清空", "save('recentQ',[]);lookup()", "push")}</div></div>`
+        : ""
+    }<div class="cmdSection"><small class="dim">快捷命令（↑↓ 选择，Enter 执行）</small><div class="cmdList">${cmds
+      .map(
+        ([label, hint, fn], idx) =>
+          `<button type="button" class="cmdItem${idx === 0 ? " active" : ""}" onmouseenter="cmdActiveIndex=${idx}" onclick="${esc(fn)}"><span>${esc(label)}</span><small class="dim">${esc(hint)}</small></button>`,
+      )
+      .join("")}</div></div>`;
     return;
   }
   box.textContent = "正在查找…";

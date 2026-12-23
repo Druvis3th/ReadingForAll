@@ -118,14 +118,88 @@ function filterCompare() {
     )
     .join("");
 }
+function recentReadingCards() {
+  const lastDayForBook = new Map(),
+    chapterBook = new Map();
+  for (const b of books)
+    if (!b.archived) for (const c of b.chapters) chapterBook.set(c.id, b.slug);
+  const days = Object.keys(assetState.reading_log || {}).sort().reverse();
+  for (const d of days) {
+    const entries = assetState.reading_log[d] || {};
+    for (const [cid, sec] of Object.entries(entries)) {
+      if (!sec) continue;
+      const slug = chapterBook.get(cid);
+      if (slug && !lastDayForBook.has(slug)) lastDayForBook.set(slug, d);
+    }
+  }
+  const list = [];
+  const palette = ["#1e594d", "#a24e34", "#304c74", "#805b34", "#5a4666"];
+  for (const b of books) {
+    if (b.archived) continue;
+    const saved = assetState.last_read.byBook?.[b.slug];
+    const isGlobal = b.chapters.some((c) => c.id === assetState.last_read.global);
+    const activeId =
+      saved && b.chapters.some((c) => c.id === saved)
+        ? saved
+        : isGlobal
+          ? assetState.last_read.global
+          : "";
+    const activeDay = lastDayForBook.get(b.slug) || "";
+    if (!activeId && !activeDay) continue;
+    const ch = b.chapters.find((c) => c.id === activeId) || b.chapters[0];
+    const pct = Math.round(
+      sum(b.chapters.map((c) => progress[c.id] || 0)) / Math.max(1, b.chapters.length),
+    );
+    const rank =
+      (isGlobal ? "9999-99-99" : activeDay || "0000-00-00") + (saved ? "1" : "0");
+    list.push({ b, i: books.indexOf(b), ch, pct, rank });
+  }
+  list.sort((a, b) => b.rank.localeCompare(a.rank));
+  const top = list.slice(0, 3);
+  if (!top.length) return "";
+  return `<section class="recentSection"><div class="sectionLabel"><h2>最近阅读</h2></div><div class="recentStrip">${top
+    .map(
+      ({ b, i, ch, pct }) => `<div class="recentCard">
+  <div class="recentThumb" style="--c:${palette[i % 5]}">${b.hasCover ? `<img loading="lazy" src="/cover/${b.slug}" alt="">` : `<span>${esc(b.name.slice(0, 4))}</span>`}</div>
+  <div class="recentBody"><strong>${esc(b.name)}</strong><small>${esc(ch.title)}</small><div class="recentMeta"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div></div>
+  <a class="chip" href="#${ch.id}">续读</a></div>`,
+    )
+    .join("")}</div></section>`;
+}
+function setShelfView(view) {
+  ws.shelfView = view === "list" ? "list" : "grid";
+  remember();
+  document
+    .querySelectorAll(".shelfSwitch button")
+    .forEach((b) => b.classList.toggle("active", b.dataset.view === ws.shelfView));
+  listBooks();
+}
 function bookHome() {
   const last = by(lastReadGlobal()),
-    resume = last && !books[last.v].archived ? last : chapters[0];
-  main.innerHTML = `<header class="libHead"><div><small>个人藏书　/　${books.filter((b) => !b.archived).length} 本</small><div class="homeName"><h1>${esc(libraryName())}</h1><button type="button" title="修改名称" aria-label="修改名称" onclick="renameLibrary()"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4"/></svg></button></div></div>
- <div class="actions"><a class="pill" href="#${resume.id}">${last && !books[last.v].archived ? "继续阅读" : "开始阅读"}　→</a>${btn("＋ 添加图书", "addBook()", "importBtn")}</div></header>
- <div class="libFilters actions"><input id="libraryQ" placeholder="搜索书名、作者、标签" oninput="listBooks()">${bookFilters("lib", "listBooks()")}<select id="arch" onchange="listBooks()"><option value="open">在架</option><option value="archived">已归档</option></select></div>
+    openBooks = books.filter((b) => !b.archived),
+    resume = last && !books[last.v].archived ? last : openBooks[0]?.chapters[0] || chapters[0];
+  main.innerHTML = `<header class="libHead"><div><small>个人藏书 · ${openBooks.length} 本</small><div class="homeName"><h1>${esc(libraryName())}</h1><button type="button" title="修改名称" aria-label="修改名称" onclick="renameLibrary()">${svg("Pencil")}</button></div></div>
+ <div class="actions">${resume ? `<a class="pill" href="#${resume.id}"><span>${last && !books[last.v].archived ? "继续阅读" : "开始阅读"}</span>${svg("ArrowRight")}</a>` : ""}<button type="button" class="importBtn" onclick="addBook()">${svg("Plus")}<span>添加图书</span></button></div></header>
+ ${recentReadingCards()}
+ <div class="libFilters"><input id="libraryQ" placeholder="搜索书名、作者、标签" oninput="listBooks()">${bookFilters("lib", "listBooks()")}<select id="arch" onchange="listBooks()"><option value="open">在架</option><option value="archived">已归档</option></select>
+ <div class="segmented push shelfSwitch" role="group" aria-label="书架视图"><button type="button" data-view="grid" class="${ws.shelfView !== "list" ? "active" : ""}" title="封面网格视图" onclick="setShelfView('grid')">${svg("LayoutGrid")}<span>网格</span></button><button type="button" data-view="list" class="${ws.shelfView === "list" ? "active" : ""}" title="紧凑列表视图" onclick="setShelfView('list')">${svg("List")}<span>列表</span></button></div></div>
  <div id="libraryResults"></div>`;
   listBooks();
+}
+function bookListRow(b) {
+  const i = books.indexOf(b),
+    v = i % 5,
+    palette = ["#1e594d", "#a24e34", "#304c74", "#805b34", "#5a4666"];
+  const pct = Math.round(
+    sum(b.chapters.map((c) => progress[c.id] || 0)) / Math.max(1, b.chapters.length),
+  );
+  return `<div class="libListRow">
+  <button type="button" class="libListTitle" onclick="detailsOf(${i})"><i class="libListDot" style="background:${palette[v]}"></i><span>${esc(b.name)}</span></button>
+  <span class="libListCell">${esc(b.author || b.label)}</span>
+  <span class="libListCell libListHideMd">${esc([b.category, b.tags].filter(Boolean).join(" · ") || "—")}</span>
+  <span class="libListCell libListHideMd">${b.chapters.length}</span>
+  <div class="libListProg"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div>
+  <div class="libListActions">${b.archived ? btn("恢复", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${lastReadForBook(b) ? "续读" : "阅读"}</a>`}${b.scope ? tool("SlidersHorizontal", "管理图书", `manageBook(${i})`) : ""}</div></div>`;
 }
 function listBooks() {
   const q = $("#libraryQ").value.trim().toLowerCase(),
@@ -145,18 +219,18 @@ function listBooks() {
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(b);
   }
+  const asList = ws.shelfView === "list";
   $("#libraryResults").innerHTML =
     [...groups.entries()]
-      .map(
-        ([
-          name,
-          list,
-        ]) => `<section class="libGroup"><div class="libTitle"><h2>${esc(name)}</h2><small>${list.length} 本 · ${sum(list.map((b) => b.chapters.length))} 章</small></div>
- <div class="libGrid">${list
-   .sort((a, b) => (+a.order || 0) - (+b.order || 0))
-   .map(bookCard)
-   .join("")}</div></section>`,
-      )
+      .map(([name, list]) => {
+        const sorted = list.sort((a, b) => (+a.order || 0) - (+b.order || 0));
+        return `<section class="libGroup"><div class="libTitle"><h2>${esc(name)}</h2><small>${sorted.length} 本 · ${sum(sorted.map((b) => b.chapters.length))} 章</small></div>
+ ${
+   asList
+     ? `<div class="libList"><div class="libListHead"><span>书名</span><span>作者</span><span class="libListHideMd">分类 / 标签</span><span class="libListHideMd">章节</span><span>进度</span><span>操作</span></div>${sorted.map(bookListRow).join("")}</div>`
+     : `<div class="libGrid">${sorted.map(bookCard).join("")}</div>`
+ }</section>`;
+      })
       .join("") || '<p class="empty">没有符合筛选条件的图书。</p>';
 }
 function bookCard(b) {
@@ -179,11 +253,12 @@ function detailsOf(i) {
   modal(
     b.name,
     `<small>${esc([b.series, b.author, b.publisher, b.category, b.tags, b.status].filter(Boolean).join(" · "))}</small>
- <div class="actions">${b.archived ? btn("恢复上架", `archiveBook(${i},false)`) : btn("开始阅读", `panel.close();go('${bookStart(b)}')`, "pill")}
+ <div class="actions">${b.archived ? btn("恢复上架", `archiveBook(${i},false)`) : btn(lastReadForBook(b) ? "继续阅读" : "开始阅读", `panel.close();go('${bookStart(b)}')`, "pill")}
  ${b.scope ? btn("管理图书", `manageBook(${i})`) : `<a href="${encodeURI(b.file)}" target="_blank" rel="noopener">原版 HTML ↗</a>`}</div>
  ${b.chapters.map((c, n) => `<div class="row"><small>${n + 1}</small><a href="#${c.id}" onclick="panel.close()">${esc(c.title)}</a>${mark(c)}</div>`).join("")}`,
     false,
     true,
+    "drawer",
   );
 }
 function fieldsFor(b = {}) {
@@ -351,10 +426,12 @@ async function updateRepo(i) {
     );
 }
 function libraryInit() {
-
-  document.querySelector(".logo").onclick = () => {
-    if (location.hash === "#home") render();
-  };
+  const logo = document.querySelector(".logo");
+  if (logo)
+    logo.onclick = () => {
+      if (location.hash === "#home" || !current) render();
+      else go("home");
+    };
   const msg = JSON.parse(sessionStorage.getItem("libraryNotice") || "null");
   if (msg) {
     sessionStorage.removeItem("libraryNotice");

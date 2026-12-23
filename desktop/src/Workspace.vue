@@ -2,11 +2,23 @@
 import {computed,ref,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import Pane from './Pane.vue'
 import Note from './Note.vue'
+import Picker from './Picker.vue'
 import {useLibrary,read} from './bridge'
 import {useStudy,uid,put,date,scope,type Doc} from './study'
 import {pen,undo} from './marks'
-import {PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check} from 'lucide-vue-next'
+import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,X} from 'lucide-vue-next'
 const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
+const splitBtn=ref<HTMLElement>(),splitMenuStyle=ref<Record<string,string>>({})
+async function toggleSplitMenu(){
+ menu.value=!menu.value
+ if(!menu.value)return
+ await nextTick()
+ const r=splitBtn.value?.getBoundingClientRect()
+ if(!r)return
+ const left=Math.max(8,Math.min(r.left,window.innerWidth-210))
+ const top=Math.min(window.innerHeight-220,r.bottom+5)
+ splitMenuStyle.value={left:left+'px',top:top+'px'}
+}
 const list=computed(()=>app.notes.filter(x=>x.chapter===app.key()&&app.visible(x)&&!app.ink(x)))
 const layers=computed(()=>{const order=lib.state.layer_orders[scope(app.active)]||ws.layerOrder||[]
 return [...app.group()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):999)-(order.includes(b.id)?order.indexOf(b.id):999))})
@@ -85,38 +97,62 @@ watch(()=>app.key(),async k=>{for(const group of tree.value){const x=group.nodes
 function fold(id:string){expanded.value[id]=!expanded.value[id];put('treeOpen',expanded.value)}
 function keydown(e:KeyboardEvent){if(!app.dialog&&e.ctrlKey&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();undo(e.shiftKey||e.key==='y').catch(app.tip)}}
 function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen()}
+function closeSingleTab(k:string){
+ const slot=ws.panes[0]
+ slot.tabs=slot.tabs.filter(id=>id!==k)
+ if(k===app.key(0)){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,0);else app.go('home')}
+}
+function dropSingleTab(e:DragEvent,target?:string){
+ const k=e.dataTransfer?.getData('study-tab')
+ if(!k||!app.by[k]&&!app.doc(k)||target===k)return
+ const slot=ws.panes[0]
+ slot.tabs=slot.tabs.filter(x=>x!==k)
+ slot.tabs.splice(target?slot.tabs.indexOf(target):slot.tabs.length,0,k)
+ app.go(k,0)
+}
 function outside(e:Event){if(!(e.target as HTMLElement).closest('.combo,.splitOptions'))menu.value=false}
 onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside)})
 onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.removeEventListener('pointerdown',outside)})
 </script>
 <template>
 <main :class="{quiet:ws.focus}">
-<div class="toolbar tools" v-show="!ws.focus||app.chrome">
-<button @click="app.back(-1)">←</button><button @click="app.back(1)">→</button>
-<button @click="toggle('left')"><PanelLeft/>目录</button>
-<div class="combo"><button @click="split()"><Columns2/>分屏</button><button title="选择分屏模式" @click="menu=!menu">⌄</button></div>
+<div class="toolbar tools" :class="{chromeVisible:app.chrome}">
+<div v-if="!ws.side" class="inlineTabs" @dragover.prevent @drop.prevent="dropSingleTab($event)">
+ <div v-for="k in ws.panes[0].tabs" :key="k" :class="{here:k===app.key(0)}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',k)" @drop.prevent.stop="dropSingleTab($event,k)">
+  <button class="tool" :class="{active:ws.panes[0].pins.includes(k)}" title="固定" @click="ws.panes[0].pins=ws.panes[0].pins.includes(k)?ws.panes[0].pins.filter(x=>x!==k):[...ws.panes[0].pins,k]"><Pin/></button>
+  <a :title="app.title(k)" @click="app.go(k,0)">{{app.title(k)}}</a>
+  <button class="tool" title="在右侧对照打开" @click="app.go(k,1)"><Columns2/></button>
+  <button v-if="!ws.panes[0].pins.includes(k)" class="tool" title="关闭标签页" @click="closeSingleTab(k)"><X/></button>
+ </div>
+</div>
+<div class="topControls">
+<button class="tool backStep" :disabled="app.trailAt<=0||!!app.at" title="返回上个位置 (Alt+←)" aria-label="返回上个位置" @click="app.back(-1)"><ArrowLeft/></button>
+<button class="tool nextStep" :disabled="app.trailAt>=app.trail.length-1||!!app.at" title="前往下个位置 (Alt+→)" aria-label="前往下个位置" @click="app.back(1)"><ArrowRight/></button>
+<button @click="toggle('left')" title="目录 (Alt+1)"><PanelLeft/><span>目录</span></button>
+<div class="combo" ref="splitBtn"><button @click="split()"><Columns2/><span>分屏</span></button><button class="tool" title="选择分屏模式" aria-label="选择分屏模式" @click="toggleSplitMenu"><ChevronDown/></button></div>
 <button class="chooseCompare" @click="app.open('compare')">对照选书</button>
-<button @click="ws.focus=!ws.focus;peek=''">{{ws.focus?'退出专注':'专注'}}</button>
-<button title="全屏" @click="fullscreen"><Maximize/></button>
-<button @click="undo()" title="撤销"><Undo2/></button><button @click="undo(true)" title="重做"><Redo2/></button>
+<button @click="ws.focus=!ws.focus;peek=''" title="专注模式 (Alt+F)">{{ws.focus?'退出专注':'专注'}}</button>
+<button class="tool" title="全屏" aria-label="全屏" @click="fullscreen"><Maximize/></button>
+<button class="tool" @click="undo()" title="撤销高亮 (Ctrl+Z)" aria-label="撤销高亮"><Undo2/></button><button class="tool" @click="undo(true)" title="重做高亮 (Ctrl+Y)" aria-label="重做高亮"><Redo2/></button>
 <button v-if="pen" class="chip" @click="pen=false">退出连续高亮</button>
 <button v-if="app.at" class="chip" @click="app.time(0)">回放 {{date(app.at)}} · 返回现在</button>
 <button v-if="app.repair" class="chip" @click="app.repair=''">取消重新定位</button>
 <button v-if="app.linkStart" class="chip" @click="app.linkStart=''">取消关联</button>
-<button class="push" @click="toggle('right')"><PanelRight/>注释 / 图层</button>
+<button @click="toggle('right')" title="注释 / 图层 (Alt+2)"><PanelRight/><span>注释 / 图层</span></button>
 </div>
-<div v-if="menu" class="fly splitOptions"><button @click="split()">左右分屏</button><button @click="split('vertical')">上下分屏</button>
+</div>
+<Teleport to="body"><div v-if="menu" class="fly splitOptions" :style="splitMenuStyle"><button @click="split()">左右分屏</button><button @click="split('vertical')">上下分屏</button>
 <template v-if="ws.side"><button @click="swap">交换窗格</button><button @click="ws.ratio=50;menu=false">均分窗格</button>
-<button :disabled="ws.last!==ws.side" @click="ws.link=!ws.link;menu=false">同步滚动 {{ws.link?'✓':''}}</button>
-<button :disabled="ws.last!==ws.side" @click="ws.diff=!ws.diff;menu=false">突出新增标记 {{ws.diff?'✓':''}}</button>
-<button @click="closeSplit">关闭分屏</button></template></div>
+<button :disabled="ws.last!==ws.side" @click="ws.link=!ws.link;menu=false"><span>同步滚动</span><Check v-if="ws.link"/></button>
+<button :disabled="ws.last!==ws.side" @click="ws.diff=!ws.diff;menu=false"><span>突出新增标记</span><Check v-if="ws.diff"/></button>
+<button @click="closeSplit">关闭分屏</button></template></div></Teleport>
 <div class="desk" :style="{'--l':ws.width+'px','--r':ws.rightWidth+'px'}">
 <template v-if="ws.focus?peek==='left':ws.left"><aside class="toc">
 <template v-for="{b,nodes} in tree" :key="b.slug"><details v-if="!b.archived" :open="app.by[app.key()]?.book.slug===b.slug">
 <summary>{{b.label}}　{{b.name}} <small>{{nodes.filter(n=>lib.progress[n.id]===100).length}}/{{nodes.length}}</small></summary>
 <div v-for="(n,j) in nodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
 <div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
-<button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" @click="fold(n.id)">{{expanded[n.id]?'⌄':'›'}}</button><span v-else class="leaf"></span>
+<button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" :aria-expanded="!!expanded[n.id]" @click="fold(n.id)"><ChevronDown v-if="expanded[n.id]"/><ChevronRight v-else/></button><span v-else class="leaf"></span>
 <a :title="n.title" @click="app.go(n.id,ws.active);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
 </div></div></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
 <div ref="pages" class="pages" :class="ws.axis" :style="{'--ratio':ws.ratio+'%'}" @pointerdown="peek=''">
@@ -125,21 +161,21 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <aside class="annotations">
 <div class="actions modes"><button :class="{chip:!ws.layers}" @click="ws.layers=false">本章</button><button :class="{chip:ws.layers}" @click="ws.layers=true">图层</button><button @click="app.open('timeline')">时间轴</button></div>
 <template v-if="ws.layers">
-<div class="actions"><button @click="newLayer()">＋ 图层</button><button @click="app.open('colors')">管理颜色</button><button @click="app.open('timeline')">时间</button></div>
+<div class="actions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button><button @click="app.open('timeline')">时间</button></div>
 <small>拖动排列 · 数字表示阅读顺序</small>
 <div class="layerRows"><template v-for="l in layers" :key="l.id">
 <section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="more=l.id" @click="app.switchLayer(l.id)">
-<button @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
+<button class="tool" @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
 <button class="layerName"><i :style="{background:app.badge(l.id)}"></i><span>{{app.group().indexOf(l)+1}} · {{l.title}}</span></button>
 <small>{{app.notes.filter(n=>n.layer===l.id).length}}</small><Lock v-if="l.locked"/><Check v-else-if="l.id===app.active?.id"/>
-<button @click.stop="more=more===l.id?'':l.id">•••</button>
+<button class="tool" title="更多操作" @click.stop="more=more===l.id?'':l.id"><MoreHorizontal/></button>
 </section>
 <div v-if="more===l.id" class="actions chip" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="openMerge(l,'move')">移至其他图层…</button><button @click="openMerge(l,'merge')">合并至其他图层…</button><button @click="remove(l)">删除</button></div>
 </template></div>
 <div class="layerMerge card" v-if="mergeSource" role="dialog" aria-label="移动或合并图层">
  <b>{{mergeMode==='merge'?'合并':'移动'}}图层「{{mergeSource.title}}」</b>
  <p class="dim">共 {{app.notes.filter(n=>n.layer===mergeSource?.id).length}} 条标记{{mergeMode==='merge'?'，操作后源图层归档至回收站':'，源图层保留'}}。</p>
- <select v-model="mergeTarget" aria-label="目标图层"><option value="">选择可写的目标图层…</option><option v-for="l in mergeTargets" :key="l.id" :value="l.id">{{l.title}}</option></select>
+ <Picker v-model="mergeTarget" aria-label="目标图层" :options="[{value:'',label:'选择可写的目标图层…'},...mergeTargets.map(l=>({value:l.id,label:l.title,dot:app.badge(l.id)}))]"/>
  <div class="actions"><button class="pill" :disabled="!mergeTarget" @click="confirmMerge">确认{{mergeMode==='merge'?'合并':'移动'}}</button><button @click="mergeSource=null;mergeTarget=''">取消</button></div>
  <p class="dim" v-if="!mergeTargets.length">没有其他可写的目标图层，请先解锁或新建图层。</p>
 </div>

@@ -135,7 +135,7 @@ proc.stderr.on("data", (d) => {
       setTime(0);
     });
     assert.equal(await ev(() => activeLayer), "new");
-    await click('.toolsNav button:has-text("统计")');
+    await click('.activityRail button[aria-label="阅读统计"]');
     await wait(".statTiles");
     await click("#panel .heading button");
     await shot("v3layers");

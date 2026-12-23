@@ -29,6 +29,33 @@ pub fn readonly(p: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?)
 }
+pub fn backup_dir(profile: &Path) -> PathBuf {
+    let cfg = profile.join("data/backup-path.txt");
+    if let Ok(raw) = fs::read_to_string(&cfg) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_absolute() {
+                return p;
+            }
+        }
+    }
+    profile.join("data/backups")
+}
+pub fn set_backup_dir(profile: &Path, raw: &str) -> Result<PathBuf> {
+    let trimmed = raw.trim();
+    let p = PathBuf::from(trimmed);
+    if trimmed.is_empty() || !p.is_absolute() {
+        return Err("请使用绝对路径".into());
+    }
+    fs::create_dir_all(&p)?;
+    let data = profile.join("data");
+    fs::create_dir_all(&data)?;
+    let tmp = data.join(format!("backup-path-{}.tmp", key()));
+    fs::write(&tmp, trimmed)?;
+    fs::rename(tmp, data.join("backup-path.txt"))?;
+    Ok(p)
+}
 pub const STATE_KEYS: [&str; 6] = [
     "progress",
     "reading_log",

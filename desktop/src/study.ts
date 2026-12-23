@@ -10,14 +10,26 @@ export interface Doc extends Partial<Anchor>{
  deleted?:boolean;inBin?:boolean;pending?:boolean;original?:string;badge?:string;color?:number;colors?:string[][];links?:Link[];markType?:'highlight'|'annotation'
 }
 export interface Pane{tabs:string[];pins:string[];layer:string;savedLayers:Record<string,string>;solo:boolean}
-interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;layerOrder?:string[];tabs:string[];pins:string[]}
+interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;shelfView?:'grid'|'list';layerOrder?:string[];tabs:string[];pins:string[]}
 type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
 export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
 export interface ProtocolStatus{enabled:boolean;registered:boolean;exe:string;pending:string;error?:string}
 interface Response{cursor:number;epoch:string;reset:boolean;history?:Doc[];state?:unknown;saved?:string;schedule?:Schedule;conflicts?:Conflict[];issues?:string[];changed?:number|boolean;at?:number;state_updated_at?:number}
-type Prefs={theme:number;mode:string;daytime:string;night:string;font:string;heading:string;ui:string;size:number;weight:number;line:number;space:number;gap:number;width:number;indent:boolean;justify:boolean;fade:number;strength:number;paints:Record<number,Record<number,string>>;tints:Record<number,Record<string,string>>}
-export const themes=[['纯白','#ffffff','#242424','#235f56','#f6f7f8'],['纸张','#f8f7f2','#292c28','#226454','#f1f0e9'],['羊皮纸','#f3e6ce','#493a2a','#874d29','#eaddc4'],['豆沙绿','#dce9dc','#273c30','#235744','#d1e0d1'],['深灰','#252629','#d7d8db','#95d7c4','#1d1e21'],['墨黑','#101112','#c8c9cc','#8ed4be','#18191b']]
-export const defaults:Prefs={theme:read('dark',false)?4:1,mode:'manual',daytime:'07:00',night:'19:00',font:'SimSun',heading:'SimSun',ui:'Microsoft YaHei',size:read('size',20),weight:400,line:1.95,space:0,gap:1.2,width:780,indent:false,justify:true,fade:60,strength:65,tints:{},paints:{}}
+export type Skin='editorial'|'workspace'
+type Prefs={theme:number;skin:Skin;mode:string;daytime:string;night:string;font:string;heading:string;ui:string;size:number;weight:number;line:number;space:number;gap:number;width:number;indent:boolean;justify:boolean;fade:number;strength:number;paints:Record<number,Record<number,string>>;tints:Record<number,Record<string,string>>}
+export interface ThemeMeta{name:string;paper:string;ink:string;tone:string;rail:string;isDark:boolean;skin:Skin;group:string}
+export const themeList:ThemeMeta[]=[
+ {name:'纯白',paper:'#ffffff',ink:'#1f2328',tone:'#2563eb',rail:'#f7f7f5',isDark:false,skin:'workspace',group:'现代工作台'},
+ {name:'纸张',paper:'#f8f7f2',ink:'#292c28',tone:'#226454',rail:'#f1f0e9',isDark:false,skin:'editorial',group:'人文纸墨'},
+ {name:'羊皮纸',paper:'#f3e6ce',ink:'#493a2a',tone:'#874d29',rail:'#eaddc4',isDark:false,skin:'editorial',group:'人文纸墨'},
+ {name:'豆沙绿',paper:'#dce9dc',ink:'#273c30',tone:'#235744',rail:'#d1e0d1',isDark:false,skin:'editorial',group:'人文纸墨'},
+ {name:'深灰',paper:'#15161a',ink:'#e1e3e8',tone:'#7dd3c0',rail:'#1c1e24',isDark:true,skin:'workspace',group:'现代工作台'},
+ {name:'墨黑',paper:'#0d0e10',ink:'#cdd0d5',tone:'#8ed4be',rail:'#151619',isDark:true,skin:'editorial',group:'纯粹阅读'},
+ {name:'Linear 午夜',paper:'#11131c',ink:'#e6e8f2',tone:'#818cf8',rail:'#171a26',isDark:true,skin:'workspace',group:'现代工作台'},
+ {name:'墨水屏',paper:'#ffffff',ink:'#111111',tone:'#111111',rail:'#f4f4f4',isDark:false,skin:'workspace',group:'纯粹阅读'},
+]
+export const themes=themeList.map(t=>[t.name,t.paper,t.ink,t.tone,t.rail] as const)
+export const defaults:Prefs={theme:read('dark',false)?4:1,skin:read('dark',false)?'workspace':'editorial',mode:'manual',daytime:'07:00',night:'19:00',font:'SimSun',heading:'SimSun',ui:'Microsoft YaHei',size:read('size',20),weight:400,line:1.95,space:0,gap:1.2,width:780,indent:false,justify:true,fade:60,strength:65,tints:{},paints:{}}
 export const date=(n?:number)=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'暂无'
 export const day=(n:number)=>new Date(n-new Date(n).getTimezoneOffset()*60000).toISOString().slice(0,10)
 export const put=(key:string,v:unknown)=>localStorage.setItem(key,JSON.stringify(v))
@@ -32,14 +44,21 @@ export const locate=(s:string,x:Partial<Anchor>)=>{
 }
 const initPane=():Pane=>({tabs:[],pins:[],layer:read('layer','first'),savedLayers:{},solo:false})
 export const useStudy=defineStore('study',()=>{
- const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),chrome=ref(false)
+ const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),messageKind=ref<'info'|'success'|'warn'|'error'>('info'),chrome=ref(false)
  let timer=0
- function tip(s:unknown){message.value=String(s);clearTimeout(timer);timer=window.setTimeout(()=>message.value='',4000)}
+ function tip(s:unknown,kind:'info'|'success'|'warn'|'error'='info'){
+  const text=String(s)
+  message.value=text
+  messageKind.value=kind!=='info'?kind:/失败|错误|无效|异常|无法|越界/.test(text)?'error':/暂停|冲突|锁定|警告|请先/.test(text)?'warn':/已保存|成功|完成|已恢复|已导入|已导出|已固定|已打开/.test(text)?'success':'info'
+  clearTimeout(timer);timer=window.setTimeout(()=>message.value='',4000)
+ }
  const history=shallowRef<Doc[]>([]),at=ref(0),from=ref(''),to=ref(''),prefs=reactive<Prefs>({...structuredClone(defaults),...read('appearance',{})})
+ if(!['editorial','workspace'].includes(prefs.skin))prefs.skin=(themeList[prefs.theme]||themeList[1]).skin
  const profiles=ref(read<Record<string,Prefs>>('profiles',{}))
  const savedWork=read<Record<string,unknown>>('work',{})
  delete savedWork.orders
- const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,...savedWork})
+ const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,shelfView:'grid',...savedWork})
+ if(ws.shelfView!=='grid'&&ws.shelfView!=='list')ws.shelfView='grid'
  ws.panes=[0,1].map(i=>({...initPane(),...(ws.panes?.[i]||(!i?{tabs:ws.tabs,pins:ws.pins}:{}))}))
  const favorites=computed(()=>lib.state.favorites),log=computed(()=>lib.state.reading_log)
  const fonts=ref(['SimSun','Microsoft YaHei','KaiTi','FangSong','SimHei','Noto Serif SC','Source Han Serif SC','Source Han Sans SC','STSong','PingFang SC','等线','Arial','Georgia','serif','sans-serif'])
@@ -51,10 +70,16 @@ export const useStudy=defineStore('study',()=>{
  const now=ref(Date.now()),os=matchMedia('(prefers-color-scheme:dark)'),night=ref(os.matches)
  os.onchange=e=>night.value=e.matches
  const theme=computed(()=>{const t=new Date(now.value).toTimeString().slice(0,5),a=prefs.daytime,b=prefs.night
- return prefs.mode==='manual'?prefs.theme:(prefs.mode==='system'?night.value:a<b?t<a||t>=b:t<a&&t>=b)?4:1})
+ const idx=prefs.mode==='manual'?prefs.theme:(prefs.mode==='system'?night.value:a<b?t<a||t>=b:t<a&&t>=b)?4:1
+ return idx>=0&&idx<themeList.length?idx:1})
  watchEffect(()=>{
- const k=theme.value,[,paper,ink,tone,rail]=themes[k]||themes[1]
- document.body.classList.toggle('dark',k>=4)
+ const k=theme.value,meta=themeList[k]||themeList[1],{paper,ink,tone,rail,isDark}=meta
+ const skin=prefs.skin==='workspace'?'workspace':'editorial'
+ document.documentElement.style.colorScheme=isDark?'dark':'light'
+ document.documentElement.dataset.theme=String(k)
+ document.body.dataset.look=String(k)
+ document.body.dataset.skin=skin
+ document.body.classList.toggle('dark',isDark)
  const family=(s:string)=>['serif','sans-serif'].includes(s)?s:JSON.stringify(s)
  for(const [key,v] of Object.entries({paper,ink,tone,rail,...prefs.tints[k],ui:family(prefs.ui),font:family(prefs.font),heading:family(prefs.heading),size:prefs.size+'px',leading:prefs.line,weight:prefs.weight,space:prefs.space+'px',gap:prefs.gap+'em',width:prefs.width+'px',indent:prefs.indent?'2em':'0',align:prefs.justify?'justify':'start'}))document.body.style.setProperty('--'+key,String(v))
  })
@@ -275,5 +300,5 @@ export const useStudy=defineStore('study',()=>{
   ws.focus=false
  }
  })
- return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
+ return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
 })

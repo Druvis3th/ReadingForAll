@@ -118,6 +118,13 @@ function validateWork(val: unknown) {
     if (key in val && !Number.isFinite(val[key])) throw Error("布局参数无效");
   if (!["horizontal", "vertical"].includes(val.axis as string))
     throw Error("分屏配置无效");
+  if (
+    "shelfView" in val &&
+    val.shelfView !== undefined &&
+    val.shelfView !== "grid" &&
+    val.shelfView !== "list"
+  )
+    throw Error("书架视图参数无效");
 }
 export async function restore(file: File) {
   const bundle = JSON.parse(await file.text());
@@ -146,16 +153,32 @@ export async function restore(file: File) {
         // keep it in the device/UI preference stored locally.
         ui.push([k, JSON.stringify(rest)]);
       } else {
-        if (
-          k === "appearance" &&
-          isObject(val) &&
-          /[<>"']/.test(
-            Object.values(val)
-              .filter((x) => typeof x === "string")
-              .join(""),
+        if (k === "appearance" && isObject(val)) {
+          if (
+            /[<>"']/.test(
+              Object.values(val)
+                .filter((x) => typeof x === "string")
+                .join(""),
+            )
           )
-        )
-          throw Error("外观参数无效");
+            throw Error("外观参数无效");
+          if (
+            "skin" in val &&
+            val.skin !== undefined &&
+            val.skin !== "editorial" &&
+            val.skin !== "workspace"
+          )
+            throw Error("外观气质参数无效");
+          if (
+            "theme" in val &&
+            val.theme !== undefined &&
+            (typeof val.theme !== "number" ||
+              !Number.isInteger(val.theme) ||
+              val.theme < 0 ||
+              val.theme > 7)
+          )
+            throw Error("主题编号无效");
+        }
         ui.push([k, v]);
       }
     } else if (format === "study-preferences-1" && isLegacyAssetKey(k)) {

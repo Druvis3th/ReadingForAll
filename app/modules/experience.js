@@ -68,7 +68,7 @@ function compactLayers() {
  <button class="eye" title="${l.visible ? "隐藏" : "显示"}" onclick="layerChange('${k}','visible')">${svg(l.visible ? "Eye" : "EyeOff")}</button>
  <button class="layerName" aria-pressed="${chosen}" onclick="setLayer('${k}')"><i style="background:${layerColor(k)}"></i><span>${indexOfLayer(k) + 1} · ${esc(l.title)}</span></button>
  <small>${notes.filter((x) => x.layer === k).length}</small>${l.locked ? svg("Lock") : chosen ? svg("Check") : ""}
- <button title="图层操作" onclick="layerMenu(this,'${k}')">•••</button></section>`;
+ <button type="button" class="tool" title="图层操作" aria-label="图层操作" onclick="layerMenu(this,'${k}')">${svg("MoreHorizontal")}</button></section>`;
    })
    .join("")}</div>
  <div class="layerOptions"><b>${esc(layer.title)}</b>
