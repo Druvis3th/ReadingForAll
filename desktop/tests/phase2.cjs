@@ -7,6 +7,7 @@ const path = require("path");
 const net = require("net");
 const assert = require("assert/strict");
 const { spawn, spawnSync } = require("child_process");
+const { chromium } = require("playwright-core");
 
 const desktopDir = path.resolve(__dirname, "..");
 const sourceExe = [
@@ -46,7 +47,7 @@ async function main() {
   fs.copyFileSync(sourceExe, exe);
   fs.copyFileSync(path.join(desktopDir, "study-root"), path.join(desk, "study-root"));
   const port = await freePort();
-  let proc, ws, seq = 0, pass = 0;
+  let proc, ws, browser, seq = 0, pass = 0;
   const pending = new Map();
   const ok = (name) => console.log("  ok " + (++pass) + " - " + name);
   try {
@@ -70,6 +71,9 @@ async function main() {
       } catch {}
     }
     assert.ok(target, "WebView2 CDP target");
+    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+    const page = browser.contexts()[0].pages().find(page => page.url() === target.url);
+    assert.ok(page, "Connect Playwright to the isolated WebView2 page");
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve, { once: true });
@@ -111,17 +115,15 @@ async function main() {
       const r = await rawInvoke({ op: "load" });
       const m = {}; for (const d of r.history) m[d.id] = d; return m;
     };
-    const clickText = (selector, text) => evaluate("(()=>{const s=" + JSON.stringify(selector) + ",t=" + JSON.stringify(text) + ";const q=s==='.toolsNav button'?'.activityRail button':s;const b=[...document.querySelectorAll(q)].find(x=>x.textContent.trim()===t||(x.getAttribute('aria-label')||'').includes(t)||(x.getAttribute('title')||'').includes(t));if(!b)return false;b.click();return true})()");
-    const clickContains = (selector, text) => evaluate("(()=>{const b=[...document.querySelectorAll(" + JSON.stringify(selector) + ")].find(x=>x.textContent.includes(" + JSON.stringify(text) + "));if(!b)return false;b.click();return true})()");
+    const clickText = (selector, text) => evaluate("(()=>{const items=[...document.querySelectorAll(" + JSON.stringify(selector) + ")],t=" + JSON.stringify(text) + ";const b=items.find(x=>[x.textContent.trim(),x.getAttribute('aria-label'),x.getAttribute('title')].includes(t))||items.find(x=>(x.getAttribute('aria-label')||'').includes(t)||(x.getAttribute('title')||'').includes(t));if(!b)return false;b.click();return true})()");
     const setInput = (selector, value) => evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e)return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
     const setSelect = async (selector, value) => {
       const sel = selector.replace(/select(?=\[|$|\s)/g, ".picker");
       const native = await evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e||e.tagName!=='SELECT')return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
       if (native) return true;
-      const opened = await evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(sel) + ");if(!e)return false;e.click();return true})()");
-      if (!opened) return false;
-      await delay(80);
-      return evaluate("(()=>{const v=" + JSON.stringify(String(value)) + ";const opts=[...document.querySelectorAll('.fly button[role=option]')];const b=opts.find(x=>x.dataset.value===v||x.textContent.trim()===v);if(!b)return false;b.click();return true})()");
+      await page.locator(sel).click({ timeout: 5000 });
+      await page.locator('.fly [role=option][data-value=' + JSON.stringify(String(value)) + ']').click({ timeout: 5000 });
+      return true;
     };
     const panelTitle = () => evaluate("document.querySelector('#panel[open] h2')?.textContent.trim()||''");
     const closePanel = async () => {
@@ -203,7 +205,7 @@ async function main() {
     ok("fixture seeded: imported active/archived books, concepts, tags, excerpts, layers");
 
     console.log("3. raw palette editor ignores theme paint overrides and does not pollute paints");
-    assert.equal(await clickText(".toolsNav button", "设置"), true);
+    assert.equal(await clickText(".activityRail button", "设置与备份"), true);
     await waitFor(async () => (await panelTitle()) === "设置与备份", "settings dialog");
     assert.equal(await clickText("#panel[open] button", "高亮类型"), true);
     await waitFor(async () => (await panelTitle()) === "高亮类型", "colors dialog");
@@ -222,8 +224,8 @@ async function main() {
     ok("colors dialog shows raw palette + override warning; save writes docs.palette only");
 
     console.log("4. precise Unicode tags (#AI/#AIR, boundary, parent tag)");
-    await clickContains(".search", "搜索全书");
-    await waitFor(async () => (await panelTitle()) === "搜索全书", "search dialog");
+    assert.equal(await clickText(".search", "搜索全书"), true);
+    await waitFor(async () => (await panelTitle()) === "命令与全局检索", "search dialog");
     assert.equal(await clickText("#panel[open] .actions button", "标签"), true);
     await setInput("#panel[open] #find", "AI");
     await waitFor(async () => (await evaluate("[...document.querySelectorAll('#panel[open] #cards .card h3')].map(x=>x.textContent.trim()).join('|')")) === "AI标签笔记", "AI tag exact");
@@ -236,8 +238,8 @@ async function main() {
     await closePanel();
 
     console.log("5. excerpt-only search, direct jump, original-search filter hint/labels");
-    await clickContains(".search", "搜索全书");
-    await waitFor(async () => (await panelTitle()) === "搜索全书", "search dialog 2");
+    assert.equal(await clickText(".search", "搜索全书"), true);
+    await waitFor(async () => (await panelTitle()) === "命令与全局检索", "search dialog 2");
     assert.equal(await clickText("#panel[open] .actions button", "摘录"), true);
     await setInput("#panel[open] #find", qA);
     await waitFor(() => evaluate("document.querySelectorAll('#panel[open] .excerpt-hit').length===1"), "single excerpt hit");
@@ -249,15 +251,22 @@ async function main() {
     await waitFor(() => evaluate("!!document.querySelector('article mark[data-ids~=\"quote-hit\"]')"), "excerpt jumps to exact mark");
     ok("摘录 searches only visible quote; excludes text-only match; click locates mark");
 
-    await clickContains(".search", "搜索全书");
-    await waitFor(async () => (await panelTitle()) === "搜索全书", "search dialog 3");
-    const labels = await evaluate("[...document.querySelectorAll('#panel[open] select')].flatMap(s=>[...s.options].map(o=>o.textContent.trim()))");
+    assert.equal(await clickText(".search", "搜索全书"), true);
+    await waitFor(async () => (await panelTitle()) === "命令与全局检索", "search dialog 3");
+    const choices = async (label) => {
+      const picker = '#panel[open] .picker[aria-label=' + JSON.stringify(label) + ']';
+      assert.equal(await clickText(picker, label), true);
+      const options = await waitFor(() => evaluate("(()=>{const m=document.querySelector('#panel[open] .fly');return m&&[...m.querySelectorAll('[role=option]')].map(o=>o.textContent.trim())})()"), label + " picker options");
+      assert.equal(await clickText(picker, label), true);
+      return options;
+    };
+    const labels = await choices("图层");
     assert.ok(labels.includes("主义主义 · 第一遍阅读"));
     assert.ok(labels.includes("Other Book · 第一遍阅读"));
-    const vols = await evaluate("[...document.querySelectorAll('#panel[open] #volume option')].map(o=>o.textContent.trim())");
+    const vols = await choices("图书");
     assert.ok(vols.includes("Other Book"));
     assert.equal(vols.includes("Archived Book"), false, "archived book must be excluded from book dropdown");
-    const pickedLayer = await evaluate("(()=>{const sel=[...document.querySelectorAll('#panel[open] select')].find(s=>[...s.options].some(o=>o.textContent.trim()==='主义主义 · 第一遍阅读'));if(!sel)return false;const opt=[...sel.options].find(o=>o.textContent.trim()==='主义主义 · 第一遍阅读');sel.value=opt.value;sel.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+    const pickedLayer = await setSelect('#panel[open] .picker[aria-label="图层"]', "first");
     assert.equal(pickedLayer, true);
     await setInput("#panel[open] #find", "主体性");
     await waitFor(async () => (await evaluate("document.querySelector('#panel[open] #matches')?.innerText||''")).includes("已按图层/日期限定在有匹配标记的章节内检索全文"), "exact original search hint");
@@ -271,12 +280,12 @@ async function main() {
     assert.equal(await evaluate("(()=>{const c=[...document.querySelectorAll('.annotations .card')].find(x=>x.querySelector('h3')?.textContent.trim()==='摘录命中条目');return [...c.querySelectorAll('button')].some(b=>b.textContent.trim()==='追加')})()"), true, "unlocked editable note shows 追加");
     assert.equal(await evaluate("(()=>{const c=[...document.querySelectorAll('.annotations .card')].find(x=>x.querySelector('h3')?.textContent.trim()==='摘录命中条目');const b=[...c.querySelectorAll('button')].find(b=>b.textContent.trim()==='编辑');if(!b)return false;b.click();return true})()"), true);
     await waitFor(() => evaluate("!!document.querySelector('#editor')"), "edit dialog");
-    await setSelect("#relationType", "补充");
-    assert.equal(await setSelect("#relationTarget", "relation-target"), true);
+    await setSelect('#editor .picker[aria-label="关系类型"]', "补充");
+    assert.equal(await setSelect('#editor .picker[aria-label="关联目标"]', "relation-target"), true);
     await evaluate("document.querySelector('#addRelationBtn').click();true");
     await waitFor(() => evaluate("[...document.querySelectorAll('#editor button')].some(b=>b.textContent.includes('补充 · 关系目标笔记'))"), "relation chip added");
-    assert.equal(await evaluate("document.querySelector('#relationTarget').value"), "", "target select cleared after add");
-    assert.equal(await setSelect("#relationTarget", "relation-target"), true);
+    assert.equal(await evaluate("document.querySelector('#editor .picker[aria-label=\"关联目标\"] span').textContent"), "已有笔记或概念…", "target select cleared after add");
+    assert.equal(await setSelect('#editor .picker[aria-label="关联目标"]', "relation-target"), true);
     await evaluate("document.querySelector('#addRelationBtn').click();true");
     await delay(150);
     assert.equal(await evaluate("[...document.querySelectorAll('#editor button')].filter(b=>b.textContent.includes('补充 · 关系目标笔记')).length"), 1, "same id+type must not duplicate");
@@ -289,7 +298,7 @@ async function main() {
     await waitFor(() => evaluate("!!document.querySelector('#pop') && [...document.querySelectorAll('#pop button')].some(b=>b.textContent.trim()==='关联')"), "selection popup first link");
     assert.equal(await clickText("#pop button", "关联"), true);
     await waitFor(() => evaluate("document.querySelector('#toast')?.textContent.includes('已记录关联起点')"), "first link toast");
-    assert.equal(await evaluate("[...document.querySelectorAll('.tools button')].some(b=>b.textContent.trim()==='取消关联')"), true, "linkStart state visible");
+    assert.equal(await evaluate("[...document.querySelectorAll('.topControls button')].some(b=>b.textContent.trim()==='取消关联')"), true, "linkStart state visible");
     let afterFirst = await loadDocs();
     const firstNote = Object.values(afterFirst).find((d) => d.kind === "note" && !beforeLink[d.id]);
     assert.ok(firstNote && !(firstNote.links || []).length, "first link note saved without outgoing link");
@@ -304,22 +313,20 @@ async function main() {
     let afterSecond = await loadDocs();
     const secondNote = Object.values(afterSecond).find((d) => d.kind === "note" && !afterFirst[d.id]);
     assert.ok(secondNote && secondNote.links?.some((l) => l.id === firstNote.id && l.type === "关联"));
-    assert.equal(await setSelect("#linkType", "反驳"), true);
-    await setInput("#linkText", "补充批注：这是跨章反驳");
+    assert.equal(await setSelect('#panel[open] .picker[aria-label="关系类型"]', "反驳"), true);
+    assert.equal(await evaluate("document.querySelector('#panel[open] .picker[aria-label=\"关系类型\"] span')?.textContent"), "反驳");
+    assert.equal(await setInput("#linkText", "补充批注：这是跨章反驳"), true);
     assert.equal(await clickText("#panel[open] button", "保存关联关系"), true);
     await waitFor(() => evaluate("!document.querySelector('#panel[open]')"), "relation editor closed");
-    await waitFor(async () => {
-      const d = (await loadDocs())[secondNote.id];
-      return d && d.text === "补充批注：这是跨章反驳" && d.links?.some((l) => l.id === firstNote.id && l.type === "反驳");
-    }, "relation type and note saved");
     const finalSecond = (await loadDocs())[secondNote.id], finalFirst = (await loadDocs())[firstNote.id];
+    assert.equal(finalSecond.text, "补充批注：这是跨章反驳");
     assert.deepEqual(finalSecond.links.map((l) => ({ id: l.id, type: l.type })), [{ id: firstNote.id, type: "反驳" }]);
     assert.equal((finalFirst.links || []).length, 0, "links model remains single-direction");
     await waitFor(() => evaluate("[...document.querySelectorAll('.annotations .card')].some(c=>c.querySelector('h3')?.textContent.trim()=== " + JSON.stringify(finalSecond.title) + " && [...c.querySelectorAll('button')].some(b=>b.textContent.trim()==='编辑关联'))"), "note card 编辑关联 button");
     ok("second selection auto-opens relation editor; type/target/annotation saved; reverse side untouched");
 
     console.log("8. Esc priority: popup/continuous highlight first, then focus mode");
-    assert.equal(await clickText(".tools button", "专注"), true);
+    assert.equal(await clickText(".topControls button", "专注"), true);
     await waitFor(() => evaluate("!!document.querySelector('main.quiet')"), "focus mode on");
     await evaluate("(()=>{const p=document.querySelector('.pane[data-side=\"0\"] article p.body-p');p.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()");
     await waitFor(() => evaluate("!!document.querySelector('#pop')"), "focus selection popup");
@@ -329,15 +336,15 @@ async function main() {
     await evaluate("(()=>{const p=document.querySelector('.pane[data-side=\"0\"] article p.body-p');p.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));return true})()");
     await waitFor(() => evaluate("!document.querySelector('main.quiet')"), "second Esc exits focus");
     ok("Esc closes transient popup first, only next Esc exits focus");
-    assert.equal(await clickText(".tools button", "专注"), true);
+    assert.equal(await clickText(".topControls button", "专注"), true);
     await waitFor(() => evaluate("!!document.querySelector('main.quiet')"), "focus mode on again");
     await evaluate("(()=>{const p=document.querySelector('.pane[data-side=\"0\"] article p.body-p');p.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()");
     await waitFor(() => evaluate("!!document.querySelector('#pop')"), "popup for continuous pen");
     assert.equal(await clickText("#pop button", "连续"), true);
     await waitFor(() => evaluate("!document.querySelector('#pop')"), "continuous pen auto highlight");
-    await waitFor(() => evaluate("[...document.querySelectorAll('.tools button')].some(b=>b.textContent.includes('退出连续高亮'))"), "pen state visible");
+    await waitFor(() => evaluate("[...document.querySelectorAll('.topControls button')].some(b=>b.textContent.includes('退出连续高亮'))"), "pen state visible");
     await evaluate("(()=>{const p=document.querySelector('.pane[data-side=\"0\"] article p.body-p');p.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));return true})()");
-    await waitFor(() => evaluate("![...document.querySelectorAll('.tools button')].some(b=>b.textContent.includes('退出连续高亮'))"), "first Esc exits continuous highlight");
+    await waitFor(() => evaluate("![...document.querySelectorAll('.topControls button')].some(b=>b.textContent.includes('退出连续高亮'))"), "first Esc exits continuous highlight");
     assert.equal(await evaluate("!!document.querySelector('main.quiet')"), true, "exiting pen must not exit focus");
     await evaluate("(()=>{const p=document.querySelector('.pane[data-side=\"0\"] article p.body-p');p.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));return true})()");
     await waitFor(() => evaluate("!document.querySelector('main.quiet')"), "next Esc exits focus after pen");
@@ -353,10 +360,12 @@ async function main() {
       await waitFor(() => evaluate("!!document.querySelector('.layerMerge')"), "merge target chooser");
     };
     await openLayerMenu("待移动源层", "移至其他图层…");
-    const targets = await evaluate("[...document.querySelectorAll('.layerMerge select option')].map(o=>({v:o.value,t:o.textContent.trim()}))");
-    assert.equal(targets.some((o) => o.v === "merge-src"), false, "source excluded from targets");
-    assert.equal(targets.some((o) => o.v === "lock-layer"), false, "locked layer excluded from targets");
-    assert.ok(targets.some((o) => o.v === "merge-dst"));
+    assert.equal(await clickText('.layerMerge .picker', '目标图层'), true);
+    const targets = await waitFor(() => evaluate("(()=>{const m=document.querySelector('.fly[aria-label=\"目标图层\"]');return m&&[...m.querySelectorAll('[role=option]')].map(o=>o.dataset.value)})()"), "merge options");
+    assert.equal(await clickText('.layerMerge .picker', '目标图层'), true);
+    assert.equal(targets.includes("merge-src"), false, "source excluded from targets");
+    assert.equal(targets.includes("lock-layer"), false, "locked layer excluded from targets");
+    assert.ok(targets.includes("merge-dst"));
     assert.equal(await setSelect(".layerMerge select", "merge-dst"), true);
     assert.equal(await clickText(".layerMerge button", "确认移动"), true);
     await waitFor(async () => {
@@ -382,7 +391,7 @@ async function main() {
     await delay(250);
 
     console.log("10. Graph concept-aware filters, labels, DataSet drag persistence");
-    assert.equal(await clickText(".toolsNav button", "关系图谱"), true);
+    assert.equal(await clickText(".activityRail button", "关系图谱"), true);
     await waitFor(() => evaluate("!!document.querySelector('#graph canvas')"), "graph canvas", 20000);
     await waitFor(async () => (await evaluate("document.querySelector('#graph')?.dataset.nodes||''")).includes("tag-ai"), "graph default nodes");
     const nodeIds = async () => (await evaluate("document.querySelector('#graph')?.dataset.nodes||''")).split(/\s+/).filter(Boolean);
@@ -439,7 +448,7 @@ async function main() {
     assert.ok((await evaluate("document.querySelector('#panel[open]').innerText")).includes("节点位置已固定并保存"));
     ok("DataSet dragStart unfreezes/dragEnd fixes node; positions persist under filter-complete SQLite layout key");
     await closePanel();
-    await clickText(".toolsNav button", "关系图谱");
+    await clickText(".activityRail button", "关系图谱");
     await waitFor(() => evaluate("!!document.querySelector('#graph canvas')"), "graph reopened", 20000);
     await delay(300);
     await gset("系列", "Series B");
@@ -454,7 +463,7 @@ async function main() {
     await closePanel();
 
     console.log("11. protocol settings UI (isolated registry simulation)");
-    assert.equal(await clickText(".toolsNav button", "设置"), true);
+    assert.equal(await clickText(".activityRail button", "设置与备份"), true);
     await waitFor(async () => (await panelTitle()) === "设置与备份", "settings for protocol");
     await waitFor(() => evaluate("document.querySelector('#panel[open]')?.innerText.includes('Obsidian 回链协议')"), "protocol section");
     const checkboxExpr = "(()=>{const l=[...document.querySelectorAll('#panel[open] label')].find(x=>x.textContent.includes('启用 studyreader://'));return l?l.querySelector('input[type=checkbox]'):null})()";
@@ -495,6 +504,7 @@ async function main() {
     console.log("all phase2 desktop frontend checks passed: " + pass);
   } finally {
     try { ws?.close(); } catch {}
+    await browser?.close().catch(() => {});
     if (proc?.pid) { try { spawnSync("taskkill.exe", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" }); } catch {} }
     await delay(900);
     try { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }); }

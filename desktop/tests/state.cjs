@@ -382,8 +382,8 @@ async function main() {
       "details after clear",
     );
     assert.equal(
-      await evaluate("document.querySelectorAll('#panel[open] .row')[2].querySelector('button').textContent.trim()"),
-      "★",
+      await evaluate("document.querySelectorAll('#panel[open] .row')[2].querySelector('button').classList.contains('active')"),
+      true,
     );
     await evaluate("document.querySelector('#panel[open] .heading button').click();true");
     await delay(200);
@@ -436,7 +436,7 @@ async function main() {
     await evaluate("document.querySelector('.deskPrefs').click();true");
     await waitFor(() => evaluate("!!document.querySelector('#migration[open]')"), "migration dialog");
     await evaluate(
-      "(()=>{const b=[...document.querySelectorAll('#migration button')].find(x=>x.textContent.includes('导出桌面配置'));if(!b)return false;b.click();return true})()",
+      "(()=>{const b=[...document.querySelectorAll('#migration button')].find(x=>x.textContent.includes('导出本机配置 JSON'));if(!b)return false;b.click();return true})()",
     );
     let files = [];
     for (let i = 0; i < 60 && !files.length; i++) {

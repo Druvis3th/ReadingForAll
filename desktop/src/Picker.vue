@@ -41,6 +41,7 @@ const open = ref(false);
 const query = ref("");
 const trigger = ref<HTMLButtonElement>();
 const menu = ref<HTMLElement>();
+const menuHost = ref<HTMLElement | string>("body");
 const searchInput = ref<HTMLInputElement>();
 const posStyle = ref<Record<string, string>>({});
 
@@ -94,6 +95,8 @@ async function toggle() {
     close(true);
     return;
   }
+  // A modal makes controls outside its subtree inert, even at a higher z-index.
+  menuHost.value = trigger.value?.closest("dialog") || "body";
   open.value = true;
   query.value = "";
   await nextTick();
@@ -200,7 +203,7 @@ onBeforeUnmount(() => {
     <span>{{ selected?.label || placeholder }}</span>
     <ChevronDown class="pickerChevron" />
   </button>
-  <Teleport to="body">
+  <Teleport :to="menuHost">
     <div
       v-if="open"
       ref="menu"

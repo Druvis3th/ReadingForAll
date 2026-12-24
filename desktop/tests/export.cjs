@@ -1,12 +1,14 @@
 // Validate the actual export helper from an empty browser profile using synthetic settings.
 const { chromium } = require("playwright-core"),
   assert = require("node:assert/strict"),
-  fs = require("fs");
+  fs = require("fs"),
+  path = require("node:path");
 (async () => {
   const b = await chromium.launch({ channel: "chrome" });
   try {
     const p = await b.newPage();
-    const url = "http://127.0.0.1:8765/ismism-desktop-transfer/export.html";
+    const url = "http://reader-export.test/ismism-desktop-transfer/export.html";
+    await p.route(url, route => route.fulfill({ path: path.resolve(__dirname, '../../ismism-desktop-transfer/export.html') }));
     await p.goto(url);
     await p.evaluate(async () => {
       localStorage.setItem("favorites", JSON.stringify(["v1_01-sec-1"]));
@@ -79,12 +81,14 @@ const { chromium } = require("playwright-core"),
     const task = p.waitForEvent("download", { timeout: 45000 });
     await p.click("#download");
     const d = await task;
-    await d.saveAs(".tools/check2/export.json");
     const data = JSON.parse(
-      fs.readFileSync(".tools/check2/export.json", "utf8"),
+      fs.readFileSync(await d.path(), "utf8"),
     );
+    assert.equal(data.format, "study-preferences-2");
     assert.equal(data.fonts.length, 1);
     assert.equal("unrelated" in data.settings, false);
+    assert.equal("favorites" in data.settings, false);
+    assert.equal("progressV3" in data.settings, false);
     console.log(
       "Exported settings",
       Object.keys(data.settings),

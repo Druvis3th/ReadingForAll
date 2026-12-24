@@ -1,32 +1,32 @@
-# 我的书房 · Windows 桌面预览版
+# ReadingForAll Windows 桌面版
 
-双击本目录 StudyReader.exe。请将程序放在 desktop 目录，保留 compat 子目录。日常打开书架、阅读、搜索和编辑批注无需开启网页服务或安装 Node.js。桌面版使用系统 WebView2。书房名仍可在首页编辑。
+在 `desktop` 目录双击 `StudyReader.exe`。运行需要 Windows 和 WebView2，桌面版直接读取本机书库。保留同目录的 `study-root` 文件。构建时会把原五卷编入程序，更新这些正文后需重新构建。后来导入的图书存放于书库数据库。
 
-## 第一次使用
+## 书库与旧版本兼容
 
-- 首次运行会用 SQLite 在线备份 API 只读复制上级 data/ismism.db 及 vault 目录，校验后放在 desktop/profile。原有导入书、章节 ID、图层、注释、历史、概念引用、删除状态和书房名称一并保留。
-- 复制完成后两个版本独立。桌面写入只在 desktop/profile 发生。不会自动合并两边后续的更改。请选一个版本作为日常编辑入口。
-- 保留旧版“启动阅读器.bat”和书架 http://127.0.0.1:8765/#home 。需要回退时直接打开旧版。桌面首次导入的只读来源快照保存在 profile/data/backups/baseline.db。后续可在桌面设置中手动备份、校验和恢复。恢复会先备份当前版本。
-- 桌面版使用独立的 profile/vault，需要在 Obsidian 打开这个目录。当前采用手动同步。请勿将两个版本的知识库目录互相覆盖。
-- 原五卷在构建时打包。更新五卷后需重新构建桌面版。导入的其他书以独立数据库为准。
+- 桌面版使用 `desktop/profile/data/ismism.db` 和 `desktop/profile/vault/`。首次启动且桌面资料库为空时，程序通过 SQLite 备份接口复制上级 `data/ismism.db` 和 `vault/`，校验后建立独立书库。后续分别编辑网页版和桌面版会形成两份独立的数据。
+- 打开旧版 SQLite v1 资料库时会保留升级前快照并迁移到 v2。原章节 ID、导入书、图层、注释、高亮、版本历史及书房名称随资料库保留。旧版浏览器或 WebView2 本地保存的阅读进度、时长、收藏、续读位置、图谱布局和图层顺序会在各自环境首次打开时合并到 SQLite。
+- 如果旧阅读资产只存在于浏览器，先用原来的浏览器用户配置打开原网址，等待升级完成后再生成整库迁移包。也可以导入此前保存的 `study-preferences-1` JSON，其中的旧阅读资产会合并到当前数据库。
 
-## 浏览器配置迁移
+## 双向迁移和外观配置
 
-1. 启动网页版，在平时阅读的同一个浏览器和用户配置中打开 http://127.0.0.1:8765/ismism-desktop-transfer/export.html 。如果日常使用的是内置浏览器，请直接在该浏览器内打开。
-2. 点击“导出配置”。文件包含浏览器本地保存的进度、收藏、滚动位置、标签页和分屏、图层选择、主题、阅读配置、字体、统计、图谱布局与搜索历史。只在本机下载，请妥善保管。
-3. 桌面版首页点“迁移配置”，选择自己导出的 JSON，点击“导入并重载”。会覆盖同名设置，不会覆盖 SQLite。已有桌面偏好时可以先“导出桌面配置”。请勿导入第三方提供的配置。
-4. 桌面端的偏好存放在独立 WebView2 本地存储。备份数据库时建议另存一份配置。
+1. 在源端手动同步并处理冲突。从「设置与备份 → 整库迁移与配置」点「生成迁移包」，取得备份目录下的 ZIP。
+2. 在目标端进入同一设置区。桌面版点「选择迁移包导入」并选 ZIP，网页版点「导入迁移包（上传 ZIP）」。两端使用 `study-portable-2` 格式。请直接选 ZIP 文件。
+3. 确认后，程序校验迁移包，备份目标端当前数据库并归档当前 Obsidian 知识库，再替换目标书库。导入完成后自动同步暂停，检查两端数据后在目标端手动同步一次。目标端的定时任务设置和备份目录仍使用本机原有的设置。
+4. 要带走主题、字体、排版和标签页布局，另外导出界面配置 JSON，再在目标端导入。桌面版可从设置页点「界面与字体配置 JSON」，或从书架上的「迁移配置」进入。网页版可直接在设置中操作，也可从原浏览器打开 `http://127.0.0.1:8765/ismism-desktop-transfer/export.html` 导出。
 
-## 实现边界
+整库迁移包包含导入书籍及其正文、书房名称、注释、图层、阅读状态和 Obsidian 知识库。界面配置 JSON 使用 `study-preferences-2` 格式，包含自定义字体等本机偏好。导入新版配置 JSON 会应用同名界面设置，数据库中的阅读状态继续保留。两种文件都可能包含个人信息，请保存在可信位置。
 
-- Tauri 2 本地窗口和 Rust IPC。Rust 使用 rusqlite 处理数据库、备份恢复和版本冲突，提供书目、正文与搜索。Vue 3、TypeScript、Pinia 实现桌面书架、筛选和配置迁移页面。
-- 为保留原有阅读行为，正文、图层编辑、工作区和图谱仍复用 compat 中冻结的 JavaScript 组件。导书、GitHub 更新及 Markdown 同步由 Rust 通过标准输入输出按需启动 Python 3.10+ 兼容进程，不监听 HTTP 端口。Python 查找本机 Codex 环境或 PATH。
-- 此版本不是安装包。暂未启用桌面自动同步、定时备份及整库迁移包。网页服务仍保留原功能。
+## 同步、备份与外观
 
-## 开发
+- 在 Obsidian 打开 `desktop/profile/vault/`。桌面版支持手动同步、自动同步和差异处理。启用「章节位置链接」后，桌面导出的 `studyreader://` 链接可返回阅读位置。
+- 「设置与备份」中可调整自动同步间隔、自动备份和备份目录。程序运行期间检查每日、每周和每月备份周期。默认数据库快照目录为 `desktop/profile/data/backups/`。数据库恢复前会保存当前快照，知识库的归档和替换属于整库迁移流程。
+- 双端共享八套配色和「人文书房」「效率工作台」两种界面气质，两者可以搭配。阅读区支持左右或上下分屏，书架支持网格及列表，`Ctrl+K` 打开命令与全局检索。
 
-在 desktop 目录运行 .\build.ps1。脚本优先使用 .tools 的本地工具链；其他机器需要 Rust MSVC、Visual Studio C++ 工具链、Windows SDK、Node.js 22.12+、npm、Python 3.10+。构建时会读取上级五个原仓库。先关闭需要替换的 StudyReader.exe。
-- prepare.py 生成五卷目录和阅读器兼容资源。
-- src/ 是 Vue 界面与 IPC 桥，src-tauri/src/ 是 Rust 代码。Cargo.lock 和 package-lock.json 固定依赖。
-- src-tauri 下运行 cargo test --locked --features custom-protocol 进行数据库隔离与事务测试。
-- tests/export.cjs 和 tests/native.cjs 使用隔离浏览器配置与临时资料，不应指向正式桌面目录。
+## 开发与验证
+
+开发环境需要 Node.js 22.12+、npm、Rust MSVC、Visual Studio C++ 工具链及 Windows SDK。网页版和网页版回归另外需要 Python 3.10+。在仓库根目录运行 `git submodule update --init` 准备原五卷，再进入 `desktop` 运行 `./build.ps1`。脚本会通过 `catalog.mjs` 生成五卷目录、检查 Vue 类型、构建前端，并输出桌面程序。`src/` 是 Vue 3 / TypeScript 界面，`src-tauri/src/` 实现 Rust 后端。双端样式位于仓库根目录的 `app/styles/`。
+
+- 在仓库根目录运行 `python -m unittest discover -s app -p "test_*.py"`。网页版回归入口为 `app/smoke.cjs`、`app/features.cjs`、`app/interaction.cjs`、`app/books.cjs`、`app/test_state_web.cjs` 和 `app/test_phase2_web.cjs`。
+- 在 `desktop/src-tauri` 运行 `cargo test --locked --features custom-protocol`。在仓库根目录通过 `node` 运行 `desktop/tests/export.cjs`、`desktop/tests/native.cjs`、`desktop/tests/state.cjs` 和 `desktop/tests/phase2.cjs` 验证导出助手、桌面阅读与备份、旧阅读状态迁移和界面操作。
+- 从仓库根目录运行 `node desktop/tests/portable.cjs` 可验证真实双向迁移。测试会建立临时书库及独立浏览器和 WebView2 配置，生成双向均超过 100 MiB 的真实 ZIP，核对注释历史、阅读状态、图书、附件校验值和单独导入的界面配置。需要 `playwright-core` 可被 Node.js 找到、Chrome 或 Edge 以及已构建的桌面程序。可用 `ISM_TEST_PYTHON`、`CHROME_PATH` 和 `STUDY_EXE` 指定测试程序路径。

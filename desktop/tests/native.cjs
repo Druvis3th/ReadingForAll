@@ -1,14 +1,28 @@
 // Test a disposable build and separate WebView profile. Never operate on the live profile.
 const fs = require("fs"),
+  os = require("os"),
+  net = require("net"),
   path = require("path"),
   assert = require("assert/strict"),
   cp = require("child_process"),
   { chromium } = require("playwright-core");
-const root = path.resolve(".tools/check2"),
+const desktop = path.resolve(__dirname, ".."),
+  sourceExe = process.env.STUDY_EXE || path.join(desktop, "src-tauri", "target", "debug", "study-desktop.exe"),
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "rfa-native-test-")),
   dir = path.join(root, "desktop");
 const exe = path.join(dir, "study-desktop.exe");
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function run() {
+  const port = await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject).listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  fs.mkdirSync(dir);
+  fs.copyFileSync(sourceExe, exe);
+  fs.copyFileSync(path.join(desktop, 'study-root'), path.join(dir, 'study-root'));
   const proc = cp.spawn(exe, [], {
     cwd: dir,
     windowsHide: true,
@@ -17,7 +31,7 @@ async function run() {
       STUDY_NO_SINGLE_INSTANCE: "1",
       WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview-" + Date.now()),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        "--remote-debugging-port=19271 --remote-debugging-address=127.0.0.1",
+        `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
     },
   });
   let b;
@@ -27,7 +41,7 @@ async function run() {
       await delay(350);
       if (proc.exitCode !== null) throw Error("App exit " + proc.exitCode);
       try {
-        b = await chromium.connectOverCDP("http://127.0.0.1:19271", {
+        b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
           timeout: 2000,
         });
       } catch {}
@@ -67,7 +81,7 @@ async function run() {
     await delay(500)
     await p.waitForTimeout(300);await p.keyboard.press('Control+z')
     await delay(600);console.log('undo',await p.locator('#toast').allTextContents())
-    await p.click('.annotations .modes button:text("图层")')
+    await p.locator('.annotations .modes').getByRole('button', { name: '图层', exact: true }).click()
     await p.waitForSelector('.layerRows .layerCard')
     await p.click('.search');await p.fill('#find','主体性');await p.waitForSelector('#matches .match')
     console.log('search',await p.locator('#matches .dim').textContent())
@@ -78,7 +92,12 @@ async function run() {
     await p.waitForSelector('#graph canvas')
     await p.keyboard.press('Escape')
     await p.click('.logo');await p.click('.deskPrefs')
-    await p.setInputFiles('#migration input',path.join(root,'export.json'))
+    await p.setInputFiles('#migration input', {
+      name: 'test-settings.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'study-preferences-2', fonts: [], settings: {
+        appearance: JSON.stringify({ theme: 4, mode: 'manual', size: 23 }),
+      } })),
+    })
     await p.click('#migration .pill')
     await delay(2000)
     await p.waitForSelector('.libBook')
@@ -103,8 +122,9 @@ async function run() {
     assert(fs.readFileSync(sample,'utf8').includes('ism-id:'))
     console.log('automatic import and scheduled backups passed')
   } finally {
-    if (b) await b.close();
-    proc.kill();
+    if (b) await b.close().catch(() => {});
+    if (proc.pid && proc.exitCode === null) cp.spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
   }
 }
 run().catch((e) => {

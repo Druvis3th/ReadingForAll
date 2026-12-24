@@ -38,7 +38,7 @@ proc.stderr.on("data", (d) => {
     const original = await ev(() => chapters.map((c) => c.id));
     assert.equal(original.length, 386);
     await ev(() => {
-      save("favorites", [chapters[1].id]);
+      toggleFavorite(null, chapters[1].id);
       save("scroll-0" + chapters[0].id, 600);
     });
     await shot("shelf4");

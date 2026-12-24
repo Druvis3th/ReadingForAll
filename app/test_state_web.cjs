@@ -168,7 +168,7 @@ function legacySeed() {
       await p.waitForSelector('.libBook');
       await p.waitForTimeout(800);
       assert.deepEqual(await p.evaluate(() => assetState), LEGACY, 'state restored from SQLite after localStorage loss');
-      assert.deepEqual(Object.keys(await p.evaluate(() => ({ ...localStorage }))).sort(), ['appearance', 'dark', 'stateMigratedV2', 'work']);
+      assert.deepEqual(Object.keys(await p.evaluate(() => ({ ...localStorage }))).sort(), ['appearance', 'stateMigratedV2', 'work']);
       assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#v1_01-sec-1', 'continue reading uses SQLite last_read');
       assert.match(await p.locator('.libBook').first().innerText(), /2%/, 'home progress comes from SQLite progress');
       await p.click('#marks');
@@ -183,7 +183,7 @@ function legacySeed() {
       await p.waitForTimeout(500);
       await until(async () => (await getState()).last_read.global === 'v1_03-sec-1', 3000, 'last_read persist');
       assert.equal((await getState()).last_read.byBook.realism, 'v1_03-sec-1');
-      assert.equal(await p.locator('.panehead button[title="收藏章节"]').getAttribute('class'), 'icon ', 'new chapter starts unfavorited');
+      assert.equal(await p.locator('.panehead button[title="收藏章节"].active').count(), 0, 'new chapter starts unfavorited');
       await p.locator('.panehead button[title="收藏章节"]').click();
       await until(async () => (await getState()).favorites.includes('v1_03-sec-1'), 3000, 'favorite add replace');
       assert.equal(await p.evaluate(() => localStorage.getItem('favorites')), null, 'favorites not written to legacy localStorage');
@@ -272,7 +272,7 @@ function legacySeed() {
       for (const [day, entries] of Object.entries(beforeClear.reading_log))
         for (const [chapter, seconds] of Object.entries(entries))
           assert.ok(afterClear.reading_log[day][chapter] >= seconds, 'reading_log monotonic across clear/reload');
-      assert.equal(await p.locator('.panehead button[title="收藏章节"]').getAttribute('class'), 'icon active', 'favorite star restored after clearing localStorage');
+      assert.equal(await p.locator('.panehead button[title="收藏章节"].active').count(), 1, 'favorite restored after clearing localStorage');
       assert.deepEqual(errors, [], 'no page errors during runtime state checks');
       await p.locator('button[title="返回书架"]').first().click();
       await p.waitForSelector('.libBook');

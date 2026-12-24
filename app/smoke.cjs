@@ -46,7 +46,7 @@ proc.stderr.on("data", (d) => {
     await click("mark");
     await wait("#pop .detail");
     await p.keyboard.press("Escape");
-    await click('button:text("关系图谱")');
+    await click('#railGraph');
     await wait("#graph canvas");
     await click("#panel .heading button");
 
