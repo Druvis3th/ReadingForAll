@@ -30,3 +30,4 @@
 - 在仓库根目录运行 `python -m unittest discover -s app -p "test_*.py"`。网页版回归入口为 `app/smoke.cjs`、`app/features.cjs`、`app/interaction.cjs`、`app/books.cjs`、`app/test_state_web.cjs` 和 `app/test_phase2_web.cjs`。
 - 在 `desktop/src-tauri` 运行 `cargo test --locked --features custom-protocol`。在仓库根目录通过 `node` 运行 `desktop/tests/export.cjs`、`desktop/tests/native.cjs`、`desktop/tests/state.cjs` 和 `desktop/tests/phase2.cjs` 验证导出助手、桌面阅读与备份、旧阅读状态迁移和界面操作。
 - 从仓库根目录运行 `node desktop/tests/portable.cjs` 可验证真实双向迁移。测试会建立临时书库及独立浏览器和 WebView2 配置，生成双向均超过 100 MiB 的真实 ZIP，核对注释历史、阅读状态、图书、附件校验值和单独导入的界面配置。需要 `playwright-core` 可被 Node.js 找到、Chrome 或 Edge 以及已构建的桌面程序。可用 `ISM_TEST_PYTHON`、`CHROME_PATH` 和 `STUDY_EXE` 指定测试程序路径。
+- 桌面端测试隔离环境变量：`STUDY_NO_SINGLE_INSTANCE=1` 跳过单实例监听与 `HKCU` 注册表读写（在内存中模拟协议状态）；`STUDY_NO_PROTOCOL_REGISTRY=1` 保留单实例唤起测试但跳过修改宿主机 `HKCU` 注册表；`STUDY_PICK_PORTABLE=<zip路径>` 覆盖原生文件选择框返回值，便于自动化测试导入迁移包。

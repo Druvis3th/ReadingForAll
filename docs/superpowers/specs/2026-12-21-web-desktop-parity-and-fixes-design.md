@@ -180,9 +180,9 @@ CREATE TABLE IF NOT EXISTS app_state (
    - 双端搜索面板保留现有“原文（含筛选时为：有匹配标记的章节全文）”能力，并在**双端**都显式提示：`已按图层/日期限定在有匹配标记的章节内检索全文`。
    - 双端搜索类型标签栏新增 **「摘录」**（或勾选“仅搜高亮与批注的原文摘录”），专门搜索当前可见（及符合图层/日期/图书筛选）的**高亮 + 注释**的 `quote` 原文内容，点击结果直接定位到对应章节与标记。
 6. **修复桌面端独立失效点**
-   - **图书详情页续读**：[Panels.vue](file:///f:/ReadingProject/ReadingForAll/desktop/src/Panels.vue#L136) 改用 `app_state.last_read.byBook[book.slug]`（回退 `chapters[0].id`），与首页卡片和网页版完全一致。
-   - **`Esc` 键优先级**：[study.ts](file:///f:/ReadingProject/ReadingForAll/desktop/src/study.ts#L217) 与 [Pane.vue](file:///f:/ReadingProject/ReadingForAll/desktop/src/Pane.vue#L133) 协同：按 `Esc` 依次执行 ① 关选区气泡 / 退出连续高亮 → ② 退出专注模式（单次 `Esc` 不再越级退出专注模式）。
-   - **图谱拖拽与筛选**：[Graph.vue](file:///f:/ReadingProject/ReadingForAll/desktop/src/Graph.vue) 改用 `vis-data` 的 `DataSet`，监听 `dragStart`（临时解冻）与 `dragEnd`（写入坐标并 `fixed: true`）；节点标签补齐所属书名；筛选栏补齐系列、作者、分类筛选；布局坐标改为读写 SQLite `app_state.graph_layouts`。
+   - **图书详情页续读**：[Panels.vue](../../../desktop/src/Panels.vue) 改用 `app_state.last_read.byBook[book.slug]`（回退 `chapters[0].id`），与首页卡片和网页版完全一致。
+   - **`Esc` 键优先级**：[study.ts](../../../desktop/src/study.ts) 与 [Pane.vue](../../../desktop/src/Pane.vue) 协同：按 `Esc` 依次执行 ① 关选区气泡 / 退出连续高亮 → ② 退出专注模式（单次 `Esc` 不再越级退出专注模式）。
+   - **图谱拖拽与筛选**：[Graph.vue](../../../desktop/src/Graph.vue) 改用 `vis-data` 的 `DataSet`，监听 `dragStart`（临时解冻）与 `dragEnd`（写入坐标并 `fixed: true`）；节点标签补齐所属书名；筛选栏补齐系列、作者、分类筛选；布局坐标改为读写 SQLite `app_state.graph_layouts`。
 
 ---
 
@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS app_state (
 - **导入（`import_portable`）**：
   - `[用户已确认]` **大体积 ZIP 传输与安全边界**（考虑 `StudyReader.exe` 单文件已约 33.8 MB、加上书库与导入图书可达 50–150+ MB）：
     - **网页端**：新增独立流式二进制接口 `POST /api/import-portable`（校验 Host/Origin、接受 `application/zip` 或 `application/octet-stream`，上限 **512 MB**，服务端流式写入临时文件后再用 `zipfile` 校验，不经过 JSON/base64 内存解码，避免触碰 `/api` 的 96 MB JSON 上限与内存峰值）。
-    - **桌面端**：新增原生文件选择能力（复用 `Cargo.lock` 已存在的 `windows-sys` 调用 Win32 `GetOpenFileNameW`），由前端触发选文件后直接把本地路径传给 Rust 读盘校验，不经 Tauri JSON IPC 传输大二进制；同时两端均支持直接选择当前备份目录中已存在的 `.zip` 迁移包。
+    - **桌面端**：新增原生文件选择能力（通过 Rust `extern "system"` 直接绑定系统 `comdlg32.dll` 的 Win32 `GetOpenFileNameW`，零改动 `Cargo.toml`/`Cargo.lock`），由前端触发选文件后直接把本地路径传给 Rust 读盘校验，不经 Tauri JSON IPC 传输大二进制；同时两端均支持直接选择当前备份目录中已存在的 `.zip` 迁移包。
     - **按需解压与安全上限**：导入流程**只读取并解压 `manifest.json`、`dbPath` 与 `vaultPath` 子集**（忽略包内 `StudyReader.exe`、脚本及静态 HTML 等运行文件）。安全限制仅作用于该数据子集：ZIP 文件 ≤ **512 MB**、数据子集总解压 ≤ **512 MB**、条目数 ≤ **20,000**、严格拦截 `..`、绝对路径与符号链接越界。
   - **导入执行步骤**（双端一致）：
     1. 校验 ZIP 与 `manifest.json`（兼容无 manifest 的旧版网页迁移包：自动探测 `data/ismism.db` + `vault/`）；
@@ -219,11 +219,11 @@ CREATE TABLE IF NOT EXISTS app_state (
 #### B. 桌面版补齐网页版已有功能
 1. **自定义备份目录（`op: "path"`）**：在 `profile/data/backup-path.txt` 记录绝对路径（默认 `profile/data/backups`）；定时备份、手动备份、校验、恢复、迁移包输出统一读取此目录，更换目录后自动写入一次即时备份。
 2. **设置页快捷键速查**：补充 `/ / Ctrl+K`、`Alt+1/2/F/G`、`Alt+←/→`、`1-6 / Delete`、`Ctrl+Z/Y` 说明。
-3. **选区与标记气泡对齐**（[Pane.vue](file:///f:/ReadingProject/ReadingForAll/desktop/src/Pane.vue)）：
+3. **选区与标记气泡对齐**（[Pane.vue](../../../desktop/src/Pane.vue)）：
    - 点击已有注释标记时，在气泡下方展示「编辑」「追加」「删除注释」快捷按钮（受 `editable` 与锁定状态控制）。
    - 色点为当前覆盖色显示勾选图标。
 4. **窗格顶栏图层选择器对齐**：支持直接「新建图层」与「管理图层（打开右侧图层栏）」。
-5. **工作区工具栏与菜单对齐**（[Workspace.vue](file:///f:/ReadingProject/ReadingForAll/desktop/src/Workspace.vue) & [style.css](file:///f:/ReadingProject/ReadingForAll/desktop/src/style.css)）：
+5. **工作区工具栏与菜单对齐**（[Workspace.vue](../../../desktop/src/Workspace.vue) & [style.css](../../../desktop/src/style.css)）：
    - `← / →` 按钮根据 `trailAt` 与回放状态正确设置 `disabled` 与 `title`。
    - 分屏下拉菜单 `.splitOptions` 改为基于触发按钮 `getBoundingClientRect()` 动态定位（移除写死 `top:107px;left:130px`）。
 6. **时间轴补齐快捷日期范围**：新增「本日」「本周」「本月」「本年」按钮。
@@ -239,9 +239,9 @@ CREATE TABLE IF NOT EXISTS app_state (
    - 网页版设置页补齐“自动双向同步开关 + 同步间隔（10~3600 秒）”、“自动备份开关（日/周/月）+ 最近检查时间与错误状态”配置表单，持久化至 `data/schedule.json`；前端定时同步改读服务端配置间隔，不再写死 30 秒且无法关闭。
    - 恢复数据库或导入迁移包后，同样设置 `restored: true` 暂停自动同步，直到用户确认手动同步，与桌面版安全模型完全一致。
 2. **界面与字体配置导入/导出入口内嵌**：
-   - 将 [export.html](file:///f:/ReadingProject/ReadingForAll/ismism-desktop-transfer/export.html) 的配置导出/导入逻辑直接暴露到网页版「设置与备份」弹窗（保留 `export.html` 兼容旧链接），用户可以一键在设置里导出/导入主题、排版、字体 JSON，而无需手动访问隐藏路径。
+   - 将 [export.html](../../../ismism-desktop-transfer/export.html) 的配置导出/导入逻辑直接暴露到网页版「设置与备份」弹窗（保留 `export.html` 兼容旧链接），用户可以一键在设置里导出/导入主题、排版、字体 JSON，而无需手动访问隐藏路径。
 3. **合并图层进入回收站**：
-   - [layers.js](file:///f:/ReadingProject/ReadingForAll/app/modules/layers.js#L81) 合并图层归档原层时补上 `inBin: true`，与桌面版一致，可在图层回收站恢复。
+   - [layers.js](../../../app/modules/layers.js) 合并图层归档原层时补上 `inBin: true`，与桌面版一致，可在图层回收站恢复。
 4. **图层筛选下拉带书名**：与桌面版同步，在全库检索与注释中心图层下拉中标明所属书名。
 
 ---
