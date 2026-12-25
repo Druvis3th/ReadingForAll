@@ -74,7 +74,7 @@ export function readEpub(source: string, files: Files, decode: (bytes: Uint8Arra
   }
   const warnings = new Set<string>()
   const warn = (issue: string) => { if (warnings.size < 60) warnings.add(issue) }
-  const primary: string[] = [], auxiliary: string[] = []
+  const primary = new Set<string>(), auxiliary = new Set<string>()
   const readingOrder = first(pkg, 'spine')
   for (const ref of Array.from(readingOrder?.children || [])) {
     if (ref.localName !== 'itemref') continue
@@ -85,12 +85,12 @@ export function readEpub(source: string, files: Files, decode: (bytes: Uint8Arra
       if (!optional) throw Error('EPUB 缺少正文文档：' + id)
       warn('缺少辅助文档：' + id)
     } else if (!item.props.includes('nav')) {
-      (optional ? auxiliary : primary).push(item.path)
+      (optional ? auxiliary : primary).add(item.path)
     }
   }
-  const spine = [...primary, ...auxiliary]
-  if (!primary.length || spine.length > 4000 || new Set(spine).size !== spine.length) {
-    throw Error('EPUB 正文为空、章节重复或超出章节上限')
+  const spine = [...new Set([...primary, ...auxiliary])]
+  if (!primary.size || spine.length > 4000) {
+    throw Error('EPUB 正文为空或超出章节上限')
   }
   const indices = new Map(spine.map((path, index) => [path, index]))
   const fragments: Set<string>[] = []
@@ -120,6 +120,14 @@ export function readEpub(source: string, files: Files, decode: (bytes: Uint8Arra
           const key=name.trim()
           if(/^[\w.-]+$/.test(key))rules.set(key,((rules.get(key)||'')+';'+declarations).slice(0,1024))
         }
+      }
+    }
+    // Extract only image references into the inert template, never render SVG markup.
+    for (const svg of raw.content.querySelectorAll('svg')) {
+      for (const image of svg.querySelectorAll('image')) {
+        const img = raw.content.ownerDocument.createElement('img')
+        img.setAttribute('src', image.getAttribute('href') || image.getAttribute('xlink:href') || '')
+        svg.before(img)
       }
     }
     raw.content.querySelectorAll(drop).forEach(el => el.remove())
@@ -194,7 +202,7 @@ export function readEpub(source: string, files: Files, decode: (bytes: Uint8Arra
 
     append(section, raw.content.childNodes)
     if (!section.textContent?.trim() && !section.querySelector('img')) {
-      if (index < primary.length) throw Error('EPUB 正文文档为空或无法识别：' + path)
+      if (index < primary.size) throw Error('EPUB 正文文档为空或无法识别：' + path)
       warn(path + '：辅助文档没有可显示内容')
     }
     parts.push({
@@ -256,6 +264,6 @@ export function readEpub(source: string, files: Files, decode: (bytes: Uint8Arra
       }
     } catch { warn('无法读取原书目录：' + path) }
   }
-  if (!toc.length) toc = parts.slice(0, primary.length).map(({ title }, chapter) => ({ title, chapter, anchor: '', depth: 0 }))
-  return { parts, info: { version: 1, toc, warnings: [...warnings], primary: primary.length } }
+  if (!toc.length) toc = parts.slice(0, primary.size).map(({ title }, chapter) => ({ title, chapter, anchor: '', depth: 0 }))
+  return { parts, info: { version: 1, toc, warnings: [...warnings], primary: primary.size } }
 }

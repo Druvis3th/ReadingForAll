@@ -18,12 +18,13 @@ function epubFixture(version, missing = false) {
           ? '<item id="toc" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
           : '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'}
       </manifest>
-      <spine toc="toc"><itemref idref="first"/><itemref idref="second"/></spine>
+      <spine toc="toc"><itemref idref="first"/><itemref idref="second"/><itemref idref="first"/></spine>
     </package>`,
     "OPS/first.xhtml": xml(`<h1 id="start">正文一</h1>${pause}<h2 id="附节">附节精准定位</h2>
       <p id="ref">跨文档脚注<a href="notes.xhtml#note">读脚注</a></p><p id="quote" class="excerpt" style="text-indent:1em">双端迁移的唯一摘录</p>
       <p><a href="notes.xhtml#gone">失效的脚注</a></p>
       <figure><img src="image.png" alt="测试插图"/><img src="missing.png"/><figcaption>缺图图注</figcaption></figure>
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="image.png"/></svg>
       <table><caption>对照表</caption><tbody><tr><td colspan="2">表格正文</td></tr></tbody></table>
       <pre>诗歌第一行
 诗歌第二行</pre>${pause}`),
@@ -69,6 +70,7 @@ async function verifyEpubReader(page) {
   for (const version of [2, 3]) {
     await open(epubFixture(version));
     await panel.getByText(/图片无法显示/).waitFor();
+    await panel.getByText(/2 个正文文档/).waitFor();
     assert.equal(await page.locator(".libBook").count(), existing + version - 2);
     if(version===3)await panel.getByLabel("在本机留存原件").check();
     await panel.getByRole("button", { name: "确认导入" }).click();
@@ -85,6 +87,7 @@ async function verifyEpubReader(page) {
     } else await toc.getByRole("button", { name: "展开或收起" }).click();
     await toc.getByText("附节定位").click();
     await atAnchor("附节");
+    assert.equal(await pane.locator("article img[data-epub-image]").count(), 2);
     assert.equal(await pane.getByText("失效的脚注").getAttribute("href"), null);
     const image = pane.getByAltText("测试插图");
     await image.scrollIntoViewIfNeeded();

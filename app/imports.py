@@ -215,6 +215,10 @@ class EpubContent(Clean):
             self.handle_endtag(tag)
 
     def handle_starttag(self, tag, attrs):
+        if tag == "image" and self.muted == ["svg"]:
+            d = dict(attrs)
+            self.append_image(d.get("href") or d.get("xlink:href") or "", "", {})
+            return
         if tag in self.ignore or self.muted:
             super().handle_starttag(tag, attrs)
             return
@@ -243,21 +247,25 @@ class EpubContent(Clean):
         if tag == "p":
             props["class"] = "body-p"
         if tag == "img":
-            src = self.images(d.get("src") or "")
-            # Keep this target available even if its image cannot be displayed.
-            if not src:
-                if "data-epub-anchor" in props:
-                    self.items.append('<span data-epub-anchor="' + html.escape(anchor) + '"></span>')
-                return
-            props["data-epub-image"] = src
-            props.update(alt=d.get("alt") or "", loading="lazy")
+            self.append_image(d.get("src") or "", d.get("alt") or "", props)
+            return
         for key in ("colspan", "rowspan"):
             if tag in {"td", "th"} and re.fullmatch(r"[1-9][0-9]{0,2}", d.get(key) or ""):
                 props[key] = d[key]
         attributes = "".join(f' {key}="{html.escape(value)}"' for key, value in props.items())
         self.items.append(f"<{tag}{attributes}>")
-        if tag != "img" and tag not in self.void:
+        if tag not in self.void:
             self.open_tags.append(tag)
+
+    def append_image(self, href, alt, props):
+        digest = self.images(href)
+        if digest:
+            props.update(alt=alt, loading="lazy")
+            props["data-epub-image"] = digest
+            attributes = "".join(f' {key}="{html.escape(value)}"' for key, value in props.items())
+            self.items.append(f"<img{attributes}>")
+        elif "data-epub-anchor" in props:
+            self.items.append('<span data-epub-anchor="' + html.escape(props["data-epub-anchor"]) + '"></span>')
 
     def handle_endtag(self, tag):
         if self.muted:
@@ -389,9 +397,11 @@ def read_epub(data, source, meta):
         if "nav" in props.split():
             continue
         (supplementary if auxiliary else primary).append(path)
-    spine = primary + supplementary
-    if not primary or len(spine) > 4000 or len(set(spine)) != len(spine):
-        raise ValueError("EPUB 正文为空、章节重复或超出章节上限")
+    # Keep the first linear occurrence even if an auxiliary reference comes first.
+    primary = list(dict.fromkeys(primary))
+    spine = list(dict.fromkeys(primary + supplementary))
+    if not primary or len(spine) > 4000:
+        raise ValueError("EPUB 正文为空或超出章节上限")
     paths = {p: i for i, p in enumerate(spine)}
     result, fragments, outgoing = [], [], []
     used = 0
