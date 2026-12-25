@@ -1046,3 +1046,19 @@
     }
   }
 }
+.epub-toc,
+.epub-preview {
+  padding-inline-start: 1.25em;
+}
+.epub-toc li,
+.epub-preview li {
+  margin-block: .35em;
+}
+.epub-toc [data-depth="1"], .epub-preview [data-depth="1"] { margin-inline-start: 1em; }
+.epub-toc [data-depth="2"], .epub-preview [data-depth="2"] { margin-inline-start: 2em; }
+.epub-toc [data-depth="3"], .epub-preview [data-depth="3"] { margin-inline-start: 3em; }
+.epub-toc [data-depth="4"], .epub-preview [data-depth="4"] { margin-inline-start: 4em; }
+.epub-toc [data-depth="5"], .epub-preview [data-depth="5"] { margin-inline-start: 5em; }
+.epub-toc a.here { color: var(--accent); font-weight: 600; }
+.epub-content a[data-epub-link] { text-decoration: underline; }
+.epub-content [data-epub-anchor] { scroll-margin-block-start: 1em; }

@@ -5,6 +5,7 @@ import {useStudy,type Doc,date,day,put,defaults,themes,themeList,scope,locate} f
 import {call,useLibrary,read} from './bridge'
 import {types,clean,anchor,tagsOf,tagMatches} from './marks'
 import Note from './Note.vue'
+import EpubToc from './EpubToc.vue'
 import Picker from './Picker.vue'
 const Graph=defineAsyncComponent(()=>import('./Graph.vue'))
 const BookForm=defineAsyncComponent(()=>import('./BookForm.vue'))
@@ -72,10 +73,13 @@ async function changeBackupPath(){
  backup.value={files:result.files||[],portables:result.portables||[],path:result.path||'',vault:result.vault||''}
  hint.value='已更换备份目录并生成即时快照'
 }
+const includeOriginals=ref(false)
+const toggleLayout=globalThis.epubToggle
+const originalLayout=(slug:string)=>localStorage.getItem('epub-layout-'+slug)==='1'
 async function exportPortable(){
  portableBusy.value=true
  try{
-  const res=await call<{path:string;name:string}>({op:'portable'})
+  const res=await call<{path:string;name:string}>({op:'portable',includeOriginals:includeOriginals.value})
   hint.value='已生成并校验迁移包：'+res.path
   await settings('list')
  }catch(e){hint.value=String(e)}
@@ -275,7 +279,9 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <template v-else-if="name==='details'">
 <small class="dim">{{[book.series,book.author,book.publisher,book.category,book.tags,book.status].filter(Boolean).join(' · ')}}</small>
 <div class="actions"><button class="pill" @click="app.go(lib.lastFor(book.slug)||book.chapters[0].id)">{{lib.lastFor(book.slug)?'继续阅读':'开始阅读'}}</button><button v-if="book.scope" @click="app.open('manage',id)">管理图书</button></div>
-<div class="row" v-for="(c,i) in book.chapters" :key="c.id"><small class="dim">{{i+1}}</small><a @click="app.go(c.id)">{{c.title}}</a><button class="tool" :class="{active:app.favorites.includes(c.id)}" title="收藏章节" @click="app.favorite(c.id)"><Bookmark/></button></div>
+<label v-if="book.epub"><input type="checkbox" :checked="originalLayout(book.slug)" @change="toggleLayout(book.slug,($event.target as HTMLInputElement).checked,call)">保留原书排版</label>
+<EpubToc v-if="book.epub?.toc.length" :book="book" @select="(id, anchor) => app.epubGo(id, anchor, 0)"/>
+<template v-else><div class="row" v-for="(c,i) in book.chapters" :key="c.id"><small class="dim">{{i+1}}</small><a @click="app.go(c.id)">{{c.title}}</a><button class="tool" :class="{active:app.favorites.includes(c.id)}" title="收藏章节" @click="app.favorite(c.id)"><Bookmark/></button></div></template>
 </template>
 <template v-else-if="name==='compare'"><input id="chooseTitle" placeholder="书名或作者" v-model="q"><div id="compareBooks"><button v-for="n in lib.books.filter(n=>!n.archived&&[n.name,n.author].join(' ').toLowerCase().includes(needle))" :key="n.slug" class="match" @click="app.go(n.chapters.find(c=>c.id===lib.lastFor(n.slug))?.id||n.chapters[0].id,1)">{{n.name}} · {{n.chapters.length}} 章</button></div></template>
 <template v-else-if="name==='favorites'"><div class="row" v-for="c in app.chapters.filter(x=>app.favorites.includes(x.id))" :key="c.id"><a @click="app.go(c.id,app.ws.active)">{{c.book.name}} · {{c.title}}</a><button @click="app.favorite(c.id)">取消收藏</button></div><p v-if="!app.favorites.length" class="empty dim">暂无收藏</p></template>
@@ -366,7 +372,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
  <h3><Download/> 整库迁移与配置</h3>
  <p class="dim">标准迁移包（study-portable-2）包含 SQLite 数据库（含全部阅读进度/时长/收藏/图谱布局）与 Obsidian 知识库，支持网页版与桌面版双向互迁。</p>
  <div class="actions">
-  <button class="pill" :disabled="portableBusy" @click="exportPortable"><Download/> 生成迁移包</button>
+  <label><input type="checkbox" v-model="includeOriginals">附带已留存的 EPUB 原件</label><button class="pill" :disabled="portableBusy" @click="exportPortable"><Download/> 生成迁移包</button>
   <button class="chip" :disabled="portableBusy" @click="importPortableFromPicker"><Upload/> 选择迁移包导入</button>
   <button @click="$emit('transfer')">界面与字体配置 JSON</button>
  </div>

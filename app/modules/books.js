@@ -248,6 +248,30 @@ function bookCard(b) {
  <div class="libMeta"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div>
  ${b.archived ? btn("恢复上架", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${lastReadForBook(b) ? "继续阅读" : "开始阅读"} →</a>`}</div>`;
 }
+function webEpubImage(request) {
+  return api("epub_image",request);
+}
+function epubToc(book, currentKey = "", modalLink = false) {
+  const stack = [];
+  const roots = [];
+  for (const entry of book.epub.toc) {
+    const chapter = book.chapters[entry.chapter];
+    if (!chapter) continue;
+    const depth = Math.max(0, Math.min(12, Number(entry.depth) || 0));
+    while (stack.length && stack.at(-1).depth >= depth) stack.pop();
+    const node = { chapter, entry, depth, children: [] };
+    (stack.at(-1)?.children || roots).push(node);
+    stack.push(node);
+  }
+  function containsCurrent({chapter, children}) {
+    return chapter.id === currentKey || children.some(containsCurrent);
+  }
+  function item({ chapter, entry, children }) {
+    const link = `<a href="#${esc(chapter.id)}" class="${currentKey === chapter.id ? "here" : ""}" data-epub-chapter="${esc(chapter.id)}" data-epub-fragment="${esc(entry.anchor)}"${modalLink ? ' data-epub-modal=""' : ""}>${esc(entry.title)}</a>`;
+    return `<li>${children.length ? `<details ${children.some(containsCurrent) ? "open" : ""}><summary>${link}</summary><ol>${children.map(item).join("")}</ol></details>` : link}</li>`;
+  }
+  return `<ol class="epub-toc">${roots.map(item).join("")}</ol>`;
+}
 function detailsOf(i) {
   const b = books[i];
   modal(
@@ -255,7 +279,8 @@ function detailsOf(i) {
     `<small>${esc([b.series, b.author, b.publisher, b.category, b.tags, b.status].filter(Boolean).join(" · "))}</small>
  <div class="actions">${b.archived ? btn("恢复上架", `archiveBook(${i},false)`) : btn(lastReadForBook(b) ? "继续阅读" : "开始阅读", `panel.close();go('${bookStart(b)}')`, "pill")}
  ${b.scope ? btn("管理图书", `manageBook(${i})`) : `<a href="${encodeURI(b.file)}" target="_blank" rel="noopener">原版 HTML ↗</a>`}</div>
- ${b.chapters.map((c, n) => `<div class="row"><small>${n + 1}</small><a href="#${c.id}" onclick="panel.close()">${esc(c.title)}</a>${mark(c)}</div>`).join("")}`,
+ ${b.epub ? `<label><input type="checkbox" ${localStorage.getItem("epub-layout-"+b.slug)==="1"?"checked":""} onchange="epubToggle(books[${i}].slug,this.checked,webEpubImage)">保留原书排版</label>` : ""}
+ ${b.epub?.toc?.length ? epubToc(b, "", true) : b.chapters.map((c, n) => `<div class="row"><small>${n + 1}</small><a href="#${c.id}" onclick="panel.close()">${esc(c.title)}</a>${mark(c)}</div>`).join("")}`,
     false,
     true,
     "drawer",
@@ -301,9 +326,11 @@ async function readMeta() {
 }
 let importing = false,
   repoToken = "",
-  repoFiles = [];
+  repoFiles = [],
+  epubPreviewData = null;
 function addBook(kind = "file") {
   if (importing) return;
+  epubPreviewData = null;
   repoToken = "";
   modal(
     "添加图书",
@@ -376,6 +403,13 @@ async function importBook() {
         });
     }
     if (!el.isConnected) return;
+    const selected = data.files?.map((file) => file.path) || data.paths || [];
+    if (selected.length === 1 && /\.epub$/i.test(selected[0])) {
+      const r = await api("preview_epub", data);
+      if (!el.isConnected) return;
+      showEpubPreview(data, r);
+      return;
+    }
     const r = await api("import", data);
     reloadLibrary(r.id, "已导入 " + r.added + " 章");
   } catch (e) {
@@ -385,16 +419,60 @@ async function importBook() {
     importing = false;
   }
 }
+function showEpubPreview(data, r, bookIndex) {
+  const updating = bookIndex !== undefined;
+  const action = updating ? "更新" : "导入";
+  epubPreviewData = { ...data, epubPreviewStamp: r.stamp };
+  modal(`EPUB ${action}预览`, `<p>${esc(data.name || r.title)} · ${r.epub.primary} 个正文文档</p>
+    <p>${esc(data.plan?.summary || "")}</p>${r.excerpt ? `<blockquote>${esc(r.excerpt)}</blockquote>` : ""}
+    ${r.epub.warnings.length ? `<details open><summary>${action}提示 · ${r.epub.warnings.length} 条</summary><ul>${r.epub.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></details>` : ""}
+    <details open><summary>目录 · ${r.epub.toc.length} 项</summary><ol class="epub-preview">${r.epub.toc.map((entry) => `<li data-depth="${Math.min(5, entry.depth)}">${esc(entry.title)}</li>`).join("")}</ol></details>
+    <label><input id="keepOriginal" type="checkbox">在本机留存原件</label><div class="actions">${btn("确认" + action, "confirmEpubImport()", "pill")}${btn("返回", updating ? `manageBook(${bookIndex})` : "addBook()")}</div><p id="epub-feedback" role="status"></p>`);
+}
+async function confirmEpubImport() {
+  if (importing || !epubPreviewData) return;
+  const status = $("#epub-feedback");
+  importing = true;
+  try {
+    status.textContent = "正在写入书库…";
+    const updating = !!epubPreviewData.id;
+    if (epubPreviewData.plan) {
+      const {id, files, revision, plan} = epubPreviewData;
+      const fresh = await api("preview_epub", {id, files});
+      if (revision !== fresh.revision || JSON.stringify(plan) !== JSON.stringify(epubPlan(fresh.old,fresh.parts,notes)))
+        throw Error("匹配结果已变化，请重新预览");
+    }
+    const r = await api(epubPreviewData.plan ? "upgrade" : updating ? "update" : "import", { ...epubPreviewData, keepOriginal: $("#keepOriginal").checked, confirmEpubWarnings: true });
+    epubPreviewData = null;
+    if (updating)
+      reloadLibrary(r.id, r.unchanged === true ? "当前已是最新版本。" : `新增 ${r.added} 章，修改 ${r.modified} 章，移除 ${r.removed} 章。请检查待关联笔记。`);
+    else reloadLibrary(r.id, "已导入 " + r.added + " 章");
+  } catch (e) {
+    status.textContent = e.message;
+  } finally {
+    importing = false;
+  }
+}
 function reloadLibrary(id, msg) {
   sessionStorage.setItem("libraryNotice", JSON.stringify({ id, msg }));
   history.replaceState(null, "", "#home");
   location.reload();
 }
+async function upgradeBook(i,file) {
+  if(!file)return;
+  const status=$("#updateInfo");
+  try {
+    const data={id:books[i].slug,files:[{path:file.name,data:await as64(file)}]};
+    const preview=await api("preview_epub",data);
+    const plan=epubPlan(preview.old,preview.parts,notes);
+    showEpubPreview({...data,plan,revision:preview.revision,previous:preview.previous},preview,i);
+  }catch(e){status.textContent=e.message}
+}
 function manageBook(i) {
   const b = books[i];
   modal(
     "管理图书",
-    `${fieldsFor(b)}
+    `${b.format?.toUpperCase()==="EPUB"?`<label>原位升级 EPUB<input type="file" accept=".epub" onchange="upgradeBook(${i},this.files[0])"></label>`:""}${fieldsFor(b)}
  <div class="actions">${btn("保存修改", `saveMeta(${i})`, "pill")}${b.repo ? btn("检查更新", `updateRepo(${i})`, "chip") : ""}${btn(b.archived ? "恢复上架" : "归档并保留笔记", `archiveBook(${i},${!b.archived})`)}</div>
  <small>${esc(b.repo || "本地导入")}　${b.chapters.length} 章</small><p id="updateInfo"></p>`,
   );
@@ -416,14 +494,24 @@ async function archiveBook(i, archive) {
 }
 async function updateRepo(i) {
   const el = $("#updateInfo");
-  el.textContent = "正在检查仓库版本…";
-  const r = await api("update", { id: books[i].slug });
-  if (r.unchanged) el.textContent = "当前已是最新版本，无内容变化。";
-  else
-    reloadLibrary(
-      r.id,
-      `新增 ${r.added} 章，修改 ${r.modified} 章，移除 ${r.removed} 章，保留 ${r.unchanged} 章。请检查待关联笔记。`,
-    );
+  const book = books[i];
+  if (importing) return;
+  importing = true;
+  try {
+    el.textContent = "正在检查仓库版本…";
+    const r = await api(book.epub ? "preview_epub" : "update", { id: book.slug });
+    if (r.unchanged === true) el.textContent = "当前已是最新版本，无内容变化。";
+    else if (book.epub) {
+      if (el.isConnected) showEpubPreview({ id: book.slug, previous: r.previous, name: book.name }, r, i);
+    } else reloadLibrary(
+        r.id,
+        `新增 ${r.added} 章，修改 ${r.modified} 章，移除 ${r.removed} 章，保留 ${r.unchanged} 章。请检查待关联笔记。`,
+      );
+  } catch (e) {
+    el.textContent = e.message;
+  } finally {
+    importing = false;
+  }
 }
 function libraryInit() {
   const logo = document.querySelector(".logo");

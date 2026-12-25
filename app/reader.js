@@ -734,14 +734,15 @@ function dragWidth(e, right) {
 }
 function pane(id, second = false) {
   const c = paneDoc(id),
+    book = by(id) && bookFor(id),
     seq = by(id)
-      ? bookFor(id).scope
-        ? bookFor(id).chapters
+      ? book.scope
+        ? book.chapters.slice(0, book.epub?.primary ?? book.chapters.length)
         : chapters.filter((c) => !books[c.v].scope)
       : [],
     n = seq.indexOf(c);
   const target = (k) => `go('${k}',${second})`;
-  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${n >= 0 ? `<article>${c.body}</article><footer>${n ? btn("← 上一章", target(seq[n - 1].id)) : ""}${seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
+  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${book ? `<article>${c.body}</article><footer>${n > 0 ? btn("← 上一章", target(seq[n - 1].id)) : ""}${n >= 0 && seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
 }
 let drawTicket = 0,
   navStamp;
@@ -764,8 +765,15 @@ function navigationStamp(left, right) {
 }
 function focusTree() {
   const key = sideIndex ? ws.side : current.id;
+  for (const link of document.querySelectorAll(".toc [data-epub-chapter]")) {
+    const active = link.dataset.epubChapter === key;
+    link.classList.toggle("here", active);
+    if (active)
+      for (let parent = link.parentElement; parent && !parent.matches(".toc"); parent = parent.parentElement)
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
   const row = $('.toc [data-progress="' + key + '"]')?.closest(".treeRow");
-  $(".toc .here")?.classList.remove("here");
+  $(".toc .treeRow.here")?.classList.remove("here");
   if (!row) return;
   row.classList.add("here");
   row.closest("details").open = true;
@@ -883,6 +891,11 @@ function render(keep = false) {
     if (reuse && p.onscroll) return;
     const k = p.dataset.key;
     if (by(k)) paint(p, k);
+    if (by(k) && bookFor(k).epub) {
+      const root=p.querySelector("article");
+      root.dataset.epubBook=bookFor(k).slug;
+      epubLayout(root,bookFor(k).slug,webEpubImage);
+    }
     p.onscroll = () => onPaneScroll(p, k);
     p.scrollTop =
       oldPos.get(p.dataset.side + k)?.[0] ??
@@ -896,7 +909,7 @@ function render(keep = false) {
       if (pos) p.scrollTo(pos[1], pos[0]);
     }
   else $(".toc .here")?.scrollIntoView({ block: "center" });
-  finishLocation();
+  finishLocation(revealEpub());
   warmAdjacent();
   $(".tabs .here")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   if (pendingScroll) {
@@ -1520,7 +1533,7 @@ function resolveConflict(use) {
   });
 }
 async function portable() {
-  const r = await api("portable");
+  const r = await api("portable", {includeOriginals: !!$("#includeOriginals")?.checked});
   modal(
     "迁移包已校验",
     "<p>" +
@@ -1812,7 +1825,7 @@ async function settings(op = "list", data = {}) {
  <section class="settingCard">
   <h3>整库迁移与配置</h3>
   <p class="dim">标准迁移包（study-portable-2）包含 SQLite 数据库（含全部阅读资产）与 Obsidian 知识库，支持网页版与桌面版双向互迁。</p>
-  <div class="actions">${btn("生成迁移包", "portable()", "pill")}<label class="chip" role="button" tabindex="0">导入迁移包（上传 ZIP）<input type="file" accept=".zip,application/zip" hidden onchange="importPortableUpload(this)"></label>${btn("导出界面配置 JSON", "exportPrefsJson()")}<label class="buttonLike" role="button" tabindex="0">导入界面配置 JSON<input type="file" accept=".json,application/json" hidden onchange="importPrefsJson(this)"></label></div>
+  <label><input type="checkbox" id="includeOriginals">附带已留存的 EPUB 原件</label><div class="actions">${btn("生成迁移包", "portable()", "pill")}<label class="chip" role="button" tabindex="0">导入迁移包（上传 ZIP）<input type="file" accept=".zip,application/zip" hidden onchange="importPortableUpload(this)"></label>${btn("导出界面配置 JSON", "exportPrefsJson()")}<label class="buttonLike" role="button" tabindex="0">导入界面配置 JSON<input type="file" accept=".json,application/json" hidden onchange="importPrefsJson(this)"></label></div>
   ${portables.length ? `<div class="backupList"><small class="dim">备份目录中的迁移包</small>${portables.map((z) => `<div class="row"><span>${esc(z)}</span>${btn("导入迁移包", `importPortableFile(${JSON.stringify(z)})`)}</div>`).join("")}</div>` : ""}
  </section>
  <section class="settingCard">

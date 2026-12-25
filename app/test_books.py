@@ -127,6 +127,35 @@ class Library(unittest.TestCase):
             self.assertIn("app/imports.py", z.namelist())
             self.assertIn("app/python_lib/mistune/__init__.py", z.namelist())
 
+    def test_epub_remote_preview_requires_the_same_source_at_commit(self):
+        def bundle(content, etag):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as outer, zipfile.ZipFile(io.BytesIO(epub())) as original:
+                book = io.BytesIO()
+                with zipfile.ZipFile(book, "w") as inner:
+                    for filename in original.namelist():
+                        inner.writestr(filename, content if filename == "OPS/one.xhtml" else original.read(filename))
+                outer.writestr("book.epub", book.getvalue())
+            return imports.unpack(buf.getvalue()), {"book.epub": "book.epub"}, etag
+
+        original = bundle("<h1>末章</h1><p>旧版</p>", "v1")
+        changed = bundle("<h1>末章</h1><p>已预览的版本</p>", "v2")
+        newer = bundle("<h1>末章</h1><p>预览后变更</p>", "v3")
+        with patch.object(imports, "fetch_repo", side_effect=[original, changed, newer, changed]):
+            token = r.api(dict(op="repo", url="https://github.com/example/test"))["token"]
+            imported = r.api(dict(op="import", token=token, paths=["book.epub"]))
+            before = self.catalog()
+            preview = r.api(dict(op="preview_epub", id=imported["id"]))
+            self.assertEqual(preview["epub"]["primary"], 2)
+            self.assertEqual(self.catalog(), before)
+            request = dict(op="update", id=imported["id"], previous=preview["previous"],
+                           epubPreviewStamp=preview["stamp"], confirmEpubWarnings=True)
+            with self.assertRaisesRegex(ValueError, "已变更"):
+                r.api(request)
+            self.assertEqual(self.catalog(), before)
+            self.assertEqual(r.api(request)["modified"], 1)
+            self.assertEqual(self.catalog()[0]["chapters"], before[0]["chapters"])
+
 
 if __name__ == "__main__":
     unittest.main()

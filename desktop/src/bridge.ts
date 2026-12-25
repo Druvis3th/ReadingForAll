@@ -1,6 +1,13 @@
+import '../../app/modules/epub.js'
+declare global {
+  var epubPlan: (old:unknown, parts:unknown, notes:unknown)=>{summary:string}
+  var epubLayout: (root:HTMLElement, book:string, fetchImage:typeof call)=>void
+  var epubToggle: (book:string, enabled:boolean, fetchImage:typeof call)=>void
+}
 import { invoke } from "@tauri-apps/api/core";
 import { defineStore } from "pinia";
 import { ref, computed, shallowRef, reactive } from "vue";
+import type { EpubInfo } from './epub'
 export interface Book {
   name: string;
   slug: string;
@@ -14,6 +21,7 @@ export interface Book {
   tags?: string;
   cover?: string;
   format?: string;
+  epub?: EpubInfo;
   label: string;
   chapters: { id: string; title: string }[];
 }

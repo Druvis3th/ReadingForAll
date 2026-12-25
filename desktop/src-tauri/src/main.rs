@@ -115,6 +115,11 @@ impl App {
                     json!({"books":catalog::books(&store::readonly(&self.db)?)?,"profile":self.profile}),
                 )
             }
+            "upgrade_source" => return import::upgrade_source(&store::readonly(&self.db)?, &req),
+            "epub_image" => {
+                let uri:String=store::readonly(&self.db)?.query_row("SELECT uri FROM epub_images WHERE book=? AND digest=?",rusqlite::params![req["book"].as_str(),req["digest"].as_str()],|row|row.get(0))?;
+                return Ok(json!({"uri":uri}));
+            }
             "chapters" => {
                 return catalog::chapters(
                     &store::readonly(&self.db)?,
@@ -201,7 +206,7 @@ impl App {
                 return Ok(out);
             }
             "portable" => {
-                return portable::export_portable(&self.root, &self.profile, &self.db, &backups);
+                return portable::export_portable(&self.root, &self.profile, &self.db, &backups, req["includeOriginals"] == true);
             }
             "import_portable" => {
                 let target = if let Some(raw_path) = req["path"].as_str().filter(|s| !s.is_empty()) {
@@ -257,8 +262,8 @@ impl App {
                 }
                 return Ok(out);
             }
-            "import" | "metadata" | "archive" | "update" => {
-                if op == "update" {
+            "import" | "metadata" | "archive" | "update" | "upgrade" => {
+                if op == "update" || op == "upgrade" {
                     fs::create_dir_all(&backups)?;
                     store::snapshot(
                         &self.db,

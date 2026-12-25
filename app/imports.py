@@ -4,7 +4,7 @@ import subprocess, tempfile, shutil, os
 import base64, hashlib, html, io, json, posixpath, re, sys, uuid, zipfile, time
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from urllib.error import URLError
 import xml.etree.ElementTree as ET
@@ -182,6 +182,309 @@ def relative(path, href):
     )
 
 
+def epub_target(path, href):
+    try:
+        url = urlsplit(href)
+        target = unquote(url.path, errors="strict")
+        anchor = unquote(url.fragment, errors="strict")
+    except (UnicodeError, ValueError):
+        return None
+    if url.scheme or url.netloc or "?" in href.split("#", 1)[0] or target.startswith("/"):
+        return None
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), target)) if target else path
+    if target in (".", "..") or target.startswith("../") or "\\" in target:
+        return None
+    return target, anchor
+
+
+class EpubContent(Clean):
+    allowed = Clean.allowed | set("a aside caption col colgroup dl dt dd div ruby rt rp span tfoot section article hgroup header footer".split())
+    ignore = Clean.ignore - {"aside", "footer"} | {"svg", "math", "select", "button"}
+    void = {"br", "hr", "col"}
+
+    def __init__(self, image, link):
+        super().__init__(image)
+        self.link = link
+        self.targets = []
+        self.open_tags = []
+        self.rules = {}
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag != "img":
+            self.handle_endtag(tag)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.ignore or self.muted:
+            super().handle_starttag(tag, attrs)
+            return
+        d = dict(attrs)
+        if tag not in self.allowed and tag != "img":
+            return
+        props = {}
+        selectors = [tag]
+        for name in (d.get("class") or "").split():
+            selectors.extend(("."+name,tag+"."+name))
+        style = ";".join([self.rules.get(s,"") for s in selectors]+[d.get("style") or ""]) if self.rules else d.get("style") or ""
+        style = style.strip(";")
+        if d.get("align"):
+            style = "text-align:" + d["align"] + ";" + style
+        if style and tag != "a":
+            props["data-epub-style"] = style[:1024]
+        anchor = d.get("id") or (d.get("name") if tag == "a" else "")
+        if anchor and anchor not in self.ids:
+            self.ids.add(anchor)
+            props["data-epub-anchor"] = anchor
+        if tag == "a" and d.get("href"):
+            target = self.link(d["href"])
+            if target is not None:
+                props["data-epub-pending"] = str(len(self.targets))
+                self.targets.append(target)
+        if tag == "p":
+            props["class"] = "body-p"
+        if tag == "img":
+            src = self.images(d.get("src") or "")
+            # Keep this target available even if its image cannot be displayed.
+            if not src:
+                if "data-epub-anchor" in props:
+                    self.items.append('<span data-epub-anchor="' + html.escape(anchor) + '"></span>')
+                return
+            props["data-epub-image"] = src
+            props.update(alt=d.get("alt") or "", loading="lazy")
+        for key in ("colspan", "rowspan"):
+            if tag in {"td", "th"} and re.fullmatch(r"[1-9][0-9]{0,2}", d.get(key) or ""):
+                props[key] = d[key]
+        attributes = "".join(f' {key}="{html.escape(value)}"' for key, value in props.items())
+        self.items.append(f"<{tag}{attributes}>")
+        if tag != "img" and tag not in self.void:
+            self.open_tags.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.muted:
+            super().handle_endtag(tag)
+        elif tag in self.open_tags:
+            while self.open_tags:
+                name = self.open_tags.pop()
+                self.items.append(f"</{name}>" + ("\n" if name in {"p", "li", "tr", "div"} else ""))
+                if name == tag:
+                    break
+
+    def close(self):
+        super().close()
+        self.muted.clear()
+        while self.open_tags:
+            self.handle_endtag(self.open_tags[-1])
+
+
+def epub_toc(z, manifest, paths, anchors, warn, ncx_id):
+    def entry(path, href, title, depth):
+        target = epub_target(path, href)
+        if not title or target is None:
+            return None
+        file, anchor = target
+        if file not in paths or (anchor and anchor not in anchors[paths[file]]):
+            warn("目录项无法定位：" + title[:120])
+            return None
+        return dict(title=title[:240], chapter=paths[file], anchor=anchor, depth=min(depth, 12))
+
+    def nav_entries(tree, path):
+        def items(lst, depth):
+            for li in lst.findall("{*}li"):
+                a = li.find("{*}a")
+                if a is not None:
+                    item = entry(path, a.get("href", ""), " ".join("".join(a.itertext()).split()), depth)
+                    if item:
+                        yield item
+                for child in li.findall("{*}ol") + li.findall("{*}ul"):
+                    yield from items(child, depth + 1)
+
+        nav = next((n for n in tree.iter("{http://www.w3.org/1999/xhtml}nav") if "toc" in n.get("{http://www.idpf.org/2007/ops}type", "").split()), None)
+        if nav is None:
+            nav = next((n for n in tree.findall(".//{*}nav") if n.get("role") == "doc-toc" or "toc" in n.get("{http://www.idpf.org/2007/ops}type", "").split()), None)
+        if nav is None:
+            nav = tree.find(".//{*}nav")
+        if nav is not None:
+            for lst in nav.findall("{*}ol") + nav.findall("{*}ul"):
+                yield from items(lst, 0)
+
+    def ncx_entries(node, path, depth):
+        for point in node.findall("{*}navPoint"):
+            target = point.find("{*}content")
+            if target is not None:
+                item = entry(path, target.get("src", ""), (point.findtext("{*}navLabel/{*}text") or "").strip(), depth)
+                if item:
+                    yield item
+            yield from ncx_entries(point, path, depth + 1)
+
+    ncx = manifest.get(ncx_id, ("", ""))[0]
+    candidates = sorted(manifest.values(), key=lambda m: (0 if "nav" in m[1].split() else 1 if m[0] == ncx else 2))
+    for path, props in candidates:
+        navigation = "nav" in props.split()
+        if not path or (not navigation and path != ncx and ext(path) != ".ncx"):
+            continue
+        try:
+            tree = xml(z.read(path))
+            if navigation:
+                entries = list(nav_entries(tree, path))
+            else:
+                nmap = tree.find(".//{*}navMap")
+                entries = list(ncx_entries(nmap, path, 0)) if nmap is not None else []
+            if entries:
+                return entries
+        except (ET.ParseError, KeyError, ValueError, RecursionError):
+            warn("无法读取原书目录：" + path)
+    return []
+
+
+def read_epub(data, source, meta):
+    z = unpack(data)
+    package = xml(z.read("META-INF/container.xml")).find(".//{*}rootfile").get("full-path")
+    opf = xml(z.read(package))
+    if any(n.get("property") == "rendition:layout" and (n.text or "").strip() == "pre-paginated"
+           for n in opf.findall(".//{*}metadata/{*}meta")):
+        raise ValueError("当前仅支持可重排 EPUB")
+    items = opf.findall(".//{*}manifest/{*}item")
+    manifest = {}
+    text_files = set()
+    for item in items:
+        key = item.get("id")
+        if not key or key in manifest:
+            raise ValueError("EPUB 资源编号缺失或重复，无法确定阅读顺序")
+        href = item.get("href")
+        target = epub_target(package, href) if href else None
+        path = target[0] if target else ""
+        props = item.get("properties", "")
+        manifest[key] = path, props
+        if (path in z.NameToInfo and "nav" not in props.split()
+                and item.get("media-type") in ("application/xhtml+xml", "text/html")):
+            text_files.add(path)
+    for key, tag in [("name", "title"), ("author", "creator"), ("publisher", "publisher")]:
+        val = opf.findtext(".//{*}metadata/{*}" + tag)
+        if val and val.strip():
+            meta[key] = val.strip()[:200]
+    cover = next((m.get("content") for m in opf.findall(".//{*}meta") if m.get("name") == "cover"), None)
+    for key, (path, props) in manifest.items():
+        if (key == cover or "cover-image" in props.split() or PurePosixPath(path).stem.lower() == "cover") and path in z.NameToInfo:
+            if data_uri := raster(z.read(path)):
+                meta["cover"] = data_uri
+                break
+
+    primary, supplementary = [], []
+    warnings = []
+
+    def warn(message):
+        if len(warnings) < 60 and message not in warnings:
+            warnings.append(message)
+
+    reading_order = opf.find(".//{*}spine")
+    for ref in reading_order.findall("{*}itemref"):
+        item = manifest.get(ref.get("idref"))
+        auxiliary = ref.get("linear") == "no"
+        if not item or item[0] not in z.NameToInfo:
+            if auxiliary:
+                warn("缺少辅助文档：" + str(ref.get("idref")))
+                continue
+            raise ValueError("EPUB 缺少正文文档：" + str(ref.get("idref")))
+        path, props = item
+        if "nav" in props.split():
+            continue
+        (supplementary if auxiliary else primary).append(path)
+    spine = primary + supplementary
+    if not primary or len(spine) > 4000 or len(set(spine)) != len(spine):
+        raise ValueError("EPUB 正文为空、章节重复或超出章节上限")
+    paths = {p: i for i, p in enumerate(spine)}
+    result, fragments, outgoing = [], [], []
+    used = 0
+    resources = {}
+    image_keys = {}
+
+    for path in spine:
+        def image(href):
+            nonlocal used
+            target = epub_target(path, href) if href else None
+            value = ""
+            if target and target[0] in z.NameToInfo:
+                if target[0] in image_keys:
+                    return image_keys[target[0]]
+                info = z.getinfo(target[0])
+                if info.file_size <= 3 * 1024 * 1024 and not info.flag_bits & 1:
+                    value = raster(z.read(info))
+            if not value or used + len(value) > 20 * 1024 * 1024:
+                warn(path + "：图片无法显示或超出大小限制")
+                return ""
+            digest = sha(value.encode())
+            if digest not in resources:
+                resources[digest] = value
+                used += len(value)
+            image_keys[target[0]] = digest
+            return digest
+
+        def link(href):
+            target = epub_target(path, href)
+            if target is None:
+                return None
+            if target[0] not in paths and target[0] in text_files and len(spine) < 4000:
+                paths[target[0]] = len(spine)
+                spine.append(target[0])
+            if target[0] not in paths:
+                warn(path + "：有书内链接指向未导入的文档")
+                return None
+            return paths[target[0]], target[1]
+
+        parser = EpubContent(image, link)
+        raw = decode(z.read(path))
+        sheets = re.findall(r"<style\b[^>]*>(.*?)</style>",raw,re.I|re.S)
+        for link_tag in re.findall(r"<link\b[^>]*>",raw,re.I):
+            if "stylesheet" not in link_tag.lower():
+                continue
+            href = re.search(r"""href\s*=\s*['"]([^'"]+)""",link_tag,re.I)
+            target = href and epub_target(path,href[1])
+            try:
+                if not target or z.getinfo(target[0]).file_size > 512*1024:
+                    raise ValueError()
+                sheets.insert(0,decode(z.read(target[0])))
+            except (KeyError,ValueError,RuntimeError,zipfile.BadZipFile):
+                warn(path+"：样式表缺失或无法读取")
+        for sheet in sheets:
+            for names,declarations in re.findall(r"([^{}]+)\{([^{}]*)\}",re.sub(r"/\*.*?\*/","",sheet,flags=re.S)):
+                for selector in names.split(","):
+                    key=selector.strip()
+                    if re.fullmatch(r"[\w.-]+",key):
+                        parser.rules[key]=(parser.rules.get(key,"")+";"+declarations)[:1024]
+        parser.feed(raw)
+        parser.close()
+        markup = "".join(parser.items).strip()
+        heading = re.search(r"<h[1-3]\b[^>]*>(.*?)</h[1-3]>", markup, re.S)
+        title = " ".join(plain(heading[1]).split())[:240] if heading else PurePosixPath(path).stem
+        body = '<section class="chapter-section epub-content">' + markup + '</section>'
+        if not plain(markup) and "<img " not in markup:
+            if paths[path] < len(primary):
+                raise ValueError("EPUB 正文文档为空或无法识别：" + path)
+            warn(path + "：辅助文档没有可显示内容")
+        result.append(dict(title=title or PurePosixPath(path).stem, source=source + "!" + path,
+                           body=body, text=plain(body)))
+        fragments.append(parser.ids)
+        outgoing.append(parser.targets)
+    for path, part, targets in zip(spine, result, outgoing):
+        def resolve_link(match):
+            prefix, index = match.groups()
+            chapter, anchor = targets[int(index)]
+            if anchor and anchor not in fragments[chapter]:
+                warn(path + "：有脚注或链接无法定位到原文")
+                return prefix
+            link = html.escape(json.dumps([chapter, anchor], ensure_ascii=False))
+            return f'{prefix} href="#" data-epub-link="{link}"'
+
+        part["body"] = re.sub(r'(<a(?: data-epub-anchor="[^"]*")?) data-epub-pending="(\d+)"', resolve_link, part["body"])
+        part["checksum"] = sha(part["body"].encode())
+    toc = epub_toc(z, manifest, paths, fragments, warn, reading_order.get("toc"))[:16000]
+    if not toc:
+        toc = [dict(title=chapter["title"], chapter=i, anchor="", depth=0) for i, chapter in enumerate(result[:len(primary)])]
+    meta["_resources"] = resources
+    meta["epub"] = dict(version=1, toc=toc, warnings=warnings, primary=len(primary))
+    return result
+
+
 def epub(data, source, meta):
     z = unpack(data)
     package = (
@@ -268,7 +571,7 @@ def epub(data, source, meta):
     return out
 
 
-def parse_files(files):
+def parse_files(files, enhanced_epub=True):
     out = []
     meta = {}
     total = 0
@@ -282,7 +585,8 @@ def parse_files(files):
         fallback = PurePosixPath(path).stem
         if typ == ".epub":
             try:
-                out.extend(epub(buf, path, meta))
+                parse_epub = read_epub if enhanced_epub and len(files) == 1 else epub
+                out.extend(parse_epub(buf, path, meta))
             except (
                 AttributeError,
                 ET.ParseError,
@@ -489,15 +793,20 @@ def signature(files):
     )
 
 
-def reconcile(db, key, parts):
+def reconcile(db, key, parts, plan=None, add=None):
     old = db.execute(
         "select id,title,source,checksum,ord from chapters where book=? order by ord",
         (key,),
     ).fetchall()
     remaining = {x[0] for x in old}
     match = {}
+    if plan:
+        for i, cid in enumerate(plan["ids"]):
+            if cid:
+                match[i] = next(r for r in old if r[0] == cid)
+                remaining.remove(cid)
     # Match content before title; never recycle a position for different text.
-    for old_id, new_id in [
+    for old_id, new_id in [] if plan else [
         (lambda r: r[3], lambda c: c["checksum"]),
         (lambda r: (r[2], r[1]), lambda c: (c["source"], c["title"])),
         (lambda r: r[1], lambda c: c["title"]),
@@ -534,7 +843,39 @@ def reconcile(db, key, parts):
             "insert or replace into chapters values (?,?,?,?,?,?,?,?)",
             (cid, key, i, c["title"], c["source"], c["checksum"], c["body"], c["text"]),
         )
+    if plan:
+        ids = [row[0] for row in db.execute("select id from chapters where book=? order by ord",(key,))]
+        apply_upgrade(db, key, plan, ids, parts, add)
     return changes
+
+
+def apply_upgrade(db, key, plan, ids, parts, add):
+    docs = {k:json.loads(s) for k,s,_ in db.execute("select id,doc,max(seq) from versions group by id")}
+    for change in plan["changes"]:
+        note = docs[change["id"]]
+        index = change["index"]
+        if note["rev"] != change["rev"] or docs[note["layer"]].get("locked"):
+            raise ValueError("批注已变更或图层锁定，请重新预览")
+        note.update(chapter=ids[index],chapterTitle=parts[index]["title"],pending=change["start"]<0,
+                    start=max(0,change["start"]),original=note.get("original") or note["quote"])
+        add(db,note)
+    redirect = {k:ids[i] for k,i in plan["redirects"].items() if k not in ids}
+    for name,raw in db.execute("select key,val from app_state").fetchall():
+        value=json.loads(raw)
+        if name=="progress":
+            for old,new in redirect.items():
+                if old in value:
+                    value[new]=max(value.get(new,0),value.pop(old))
+        elif name=="favorites":
+            value=list(dict.fromkeys(redirect.get(k,k) for k in value))
+        elif name=="last_read":
+            for obj in (value,value.get("byBook",{})):
+                for k,v in obj.items():
+                    if isinstance(v,str) and v in redirect:
+                        obj[k]=redirect[v]
+        else:
+            continue
+        db.execute("update app_state set val=?,updated_at=? where key=?", (json.dumps(value),int(time.time()*1000),name))
 
 
 def fields(a):
@@ -560,7 +901,7 @@ def save_book(db, a, add, backup):
     row = db.execute(
         "select meta,source,etag,selection,stamp from books where id=?", (key,)
     ).fetchone()
-    if op != "import" and not row:
+    if (op not in ("import", "preview_epub") or key) and not row:
         raise ValueError("该书不存在")
     if op == "import" and key:
         raise ValueError("新书不能指定已有 ID")
@@ -580,8 +921,17 @@ def save_book(db, a, add, backup):
         return dict(id=key)
     url = etag = ""
     paths = []
-    if op == "update":
+    upgrade = op == "upgrade" or (op=="preview_epub" and row and a.get("files"))
+    if upgrade:
+        if not row or json.loads(row[0]).get("format","").upper()!="EPUB":
+            raise ValueError("仅支持单本 EPUB 升级")
+        if op=="upgrade" and (a.get("previous")!=row[4] or not a.get("plan") or a.get("revision")!=db.execute("select max(seq) from versions").fetchone()[0]):
+            raise ValueError("书库已变更，请重新预览")
+        etag=row[2]
+    if op == "update" or (op == "preview_epub" and row and not upgrade):
         _, url, etag, selection, stamp = row
+        if a.get("previous") and a["previous"] != stamp:
+            raise ValueError("图书已变更，请刷新后重试")
         if not url:
             raise ValueError("本地图书没有远程更新源")
         result = fetch_repo(url, etag)
@@ -602,13 +952,36 @@ def save_book(db, a, add, backup):
         files = {p: z.read(names[p]) for p in paths}
     else:
         files = local_files(a["files"])
+    if upgrade and (len(files)!=1 or ext(next(iter(files)))!=".epub"):
+        raise ValueError("请选择一个 EPUB")
+    if op == "preview_epub":
+        if len(files) != 1 or ext(next(iter(files))) != ".epub":
+            raise ValueError("请选择一个 EPUB 预览")
+        sig = signature(files)
+        if row and not upgrade and sig == row[4]:
+            return dict(id=key, unchanged=True)
+        meta, parts = parse_files(files)
+        extra={}
+        if upgrade:
+            extra["old"]=[dict(id=k,title=t,source=s,text=p) for k,t,s,p in db.execute("select id,title,source,plain from chapters where book=? order by ord",(key,))]
+            extra["parts"]=[dict(source=p["source"],text=p["text"]) for p in parts]
+            extra["revision"]=db.execute("select max(seq) from versions").fetchone()[0]
+        return dict(**extra,epub=meta["epub"], title=meta.get("name", ""), chapters=len(parts),
+                    excerpt=" ".join(parts[0]["text"].split())[:240], stamp=sig,
+                    previous=row[4] if row else None)
     sig = signature(files)
-    if row and sig == row[4]:
+    if a.get("epubPreviewStamp") and a["epubPreviewStamp"] != sig:
+        raise ValueError("预览的 EPUB 已变更，请重新预览")
+    if row and not upgrade and sig == row[4]:
         db.execute("update books set etag=? where id=?", (etag, key))
         return dict(id=key, unchanged=True)
     if not row and db.execute("select 1 from books where stamp=?", (sig,)).fetchone():
         raise ValueError("相同文件已经导入，请在图书馆或已归档中查看")
-    meta, parts = parse_files(files)
+    previous_meta = json.loads(row[0]) if row else {}
+    meta, parts = parse_files(files, enhanced_epub=upgrade or not row or bool(previous_meta.get("epub")))
+    resources = meta.pop("_resources", {})
+    if meta.get("epub", {}).get("warnings") and a.get("confirmEpubWarnings") is not True:
+        raise ValueError("此 EPUB 有导入提示，请预览并确认后再导入")
     if not row:
         key = "b" + uid()
         cover = meta.pop("cover", "")
@@ -638,5 +1011,14 @@ def save_book(db, a, add, backup):
         )
     else:
         backup("before-update-" + str(time.time_ns()))
-        db.execute("update books set etag=?,stamp=? where id=?", (etag, sig, key))
-    return dict(id=key, **reconcile(db, key, parts))
+        if "epub" in meta:
+            previous_meta["epub"] = meta["epub"]
+        db.execute("update books set etag=?,stamp=?,meta=? where id=?", (etag, sig, json.dumps(previous_meta), key))
+    if "epub" in meta:
+        db.execute("CREATE TABLE IF NOT EXISTS epub_images(book TEXT, digest TEXT, uri TEXT, PRIMARY KEY(book,digest))")
+        db.execute("DELETE FROM epub_images WHERE book=?", (key,))
+        db.executemany("INSERT INTO epub_images VALUES(?,?,?)", ((key,k,v) for k,v in resources.items()))
+        if a.get("keepOriginal"):
+            db.execute("CREATE TABLE IF NOT EXISTS epub_originals(book TEXT PRIMARY KEY, content BLOB)")
+            db.execute("INSERT OR REPLACE INTO epub_originals VALUES(?,?)", (key,next(iter(files.values()))))
+    return dict(id=key, **reconcile(db, key, parts, a["plan"] if upgrade else None, add))

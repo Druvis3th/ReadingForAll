@@ -148,7 +148,7 @@ export const useStudy=defineStore('study',()=>{
  try{const r=await request('sync',{decision});open('sync');tip('已检查知识库，更新 '+r.changed+' 个文件')}finally{syncing.value=false}
  }
  const trail=ref(read<{key:string;top:number}[][]>('trail',[])),trailAt=ref(read('trailAt',-1))
- const jumpTarget=ref<{id?:string;term?:string;index?:number;time:number;i:number}>()
+ const jumpTarget=ref<{id?:string;term?:string;index?:number;time:number;i:number;epub?:{chapter:string;anchor:string}}>()
  function open(name:string,id=''){dialog.value=name;dialogId.value=id}
  function close(){dialog.value='';dialogId.value=''}
  function bookDialog(name:string,i:number){open(name,String(i))}
@@ -179,6 +179,11 @@ export const useStudy=defineStore('study',()=>{
  trailAt.value=idx;ws.side=t[1]?.key||''
  t.forEach((x,i)=>put('scroll-'+i+x.key,x.top))
  go(t[0].key,0,false);jumpTarget.value={i:0,time:Date.now()}
+ }
+ function epubGo(chapter:string,anchor:string,i=ws.active){
+ if(!by.value[chapter]?.book.epub)return
+ go(chapter,i)
+ jumpTarget.value={i:ws.active,time:Date.now(),epub:{chapter,anchor}}
  }
  const selected=ref(''),repair=ref(''),linkStart=ref(''),draft=ref<Doc>(),query=ref('')
  const protocol=ref<ProtocolStatus>({enabled:true,registered:false,exe:'',pending:'',error:''})
@@ -300,5 +305,5 @@ export const useStudy=defineStore('study',()=>{
   ws.focus=false
  }
  })
- return {init,ws,dialog,dialogId,open,close,go,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
+ return {init,ws,dialog,dialogId,open,close,go,epubGo,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
 })

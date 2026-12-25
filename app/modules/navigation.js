@@ -62,6 +62,8 @@ function treeHTML() {
   return books
     .map((b, i) => {
       if (b.archived) return "";
+      if (b.epub?.toc?.length)
+        return `<details ${i === (by(key)?.v ?? vol) ? "open" : ""}><summary>${esc(b.label)}　${esc(b.name)}</summary>${epubToc(b, key)}</details>`;
       const roots = [],
         stack = [];
       for (const c of b.chapters) {
@@ -99,6 +101,44 @@ let trail = get("trail") || [],
   trailAt = get("trailAt") ?? trail.length - 1,
   restoreSpot = null,
   searchSpot = null;
+let epubSpot = null;
+function epubGo(chapter, anchor, side) {
+  epubSpot = { chapter, anchor, side: current ? side : 0 };
+  navigate(chapter, epubSpot.side);
+}
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest("a[data-epub-link],a[data-epub-chapter]");
+  if (!link) return;
+  event.preventDefault();
+  if (link.dataset.epubChapter) {
+    if (link.hasAttribute("data-epub-modal")) panel.close();
+    epubGo(link.dataset.epubChapter, link.dataset.epubFragment, link.hasAttribute("data-epub-modal") ? 0 : sideIndex);
+    return;
+  }
+  const pane = link.closest(".pane");
+  const book = pane && bookFor(pane.dataset.key);
+  if (!book?.epub) return;
+  try {
+    const [index, anchor] = JSON.parse(link.dataset.epubLink);
+    const chapter = book.chapters[index];
+    if (Number.isInteger(index) && typeof anchor === "string" && chapter)
+      return epubGo(chapter.id, anchor, Number(pane.dataset.side));
+  } catch {}
+  tip("此书内链接无法定位");
+});
+function revealEpub() {
+  if (!epubSpot) return false;
+  const spot = epubSpot;
+  epubSpot = null;
+  const pane = $(`.pane[data-side="${spot.side}"]`);
+  if (pane?.dataset.key !== spot.chapter) return false;
+  if (!spot.anchor) { pane.scrollTop = 0; return true; }
+  const anchor = [...pane.querySelectorAll("article [data-epub-anchor]")].find(el => el.dataset.epubAnchor === spot.anchor);
+  if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  else tip("此书内链接无法定位");
+  return !!anchor;
+}
 function snapshot() {
   return Array.from(document.querySelectorAll(".pane"), (p) => ({
     key: p.dataset.key,
@@ -111,7 +151,7 @@ function captureLocation() {
   if (old.length && old[0].key === trail[trailAt]?.[0].key)
     trail[trailAt] = old;
 }
-function finishLocation() {
+function finishLocation(epubJump = false) {
   const here = snapshot();
   if (!here.length) return;
   lastTree = sideIndex ? ws.side : current.id;
@@ -122,7 +162,7 @@ function finishLocation() {
     restoreSpot = null;
   } else if (
     !cut &&
-    (searchSpot ||
+    (epubJump || searchSpot ||
       pendingScroll ||
       trail[trailAt]?.map((x) => x.key).join("|") !==
         here.map((x) => x.key).join("|"))

@@ -1,5 +1,6 @@
 import {unzipSync,strFromU8} from 'fflate'
 import {call,type Book} from './bridge'
+import {readEpub, type EpubInfo} from './epub'
 import {clean,md} from './marks'
 type FileMap=Record<string,Uint8Array>
 export type Meta=Record<string,string>
@@ -19,7 +20,7 @@ function decode(bytes:Uint8Array){
  for(const enc of ['utf-8','gb18030','big5'])try{return new TextDecoder(enc,{fatal:true}).decode(bytes)}catch{}
  return strFromU8(bytes)
 }
-function encode(bytes:Uint8Array){
+export function encode(bytes:Uint8Array){
  let out='';for(let i=0;i<bytes.length;i+=16384)out+=String.fromCharCode(...bytes.subarray(i,i+16384))
  return btoa(out)
 }
@@ -110,12 +111,19 @@ export async function github(url:string,etag=''){
 async function digest(data:Uint8Array){
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(data))),x=>x.toString(16).padStart(2,'0')).join('')
 }
-export async function importBook(files:FileMap,meta:Meta,url='',etag='',prev?:Book){
+export async function prepareBook(files:FileMap,meta:Meta,url='',etag='',prev?:Book,upgrade=false){
  const paths=Object.keys(files)
  if(!paths.length||paths.reduce((sum,k)=>sum+files[k].length,0)>limit)throw Error('请选择 64 MB 以内的文件')
  const pairs=await Promise.all([...paths].sort().map(async k=>JSON.stringify([k,await digest(files[k])]).replace('","','", "')))
  const stamp=await digest(new TextEncoder().encode('['+pairs.join(', ')+']'))
+ const resources=new Map<string,string>()
+ let info:EpubInfo|undefined
  const parts=paths.sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})).flatMap(p=>{
+ if(paths.length===1&&/\.epub$/i.test(p)&&(!prev||prev.epub||upgrade)){
+  const result=readEpub(p,zip(files[p]),decode,cover,meta,resources)
+  info=result.info
+  return result.parts
+ }
  if(/\.epub$/i.test(p))return epub(p,files[p],meta)
  let text=decode(files[p]).replace(/\r\n?/g,'\n')
  if(/\.(md|markdown)$/i.test(p))text=md(text)
@@ -129,6 +137,15 @@ export async function importBook(files:FileMap,meta:Meta,url='',etag='',prev?:Bo
  })
  meta.name ||=basename(paths[0]);meta.format=paths.length>1?'合集':paths[0].split('.').at(-1)!.toUpperCase()
  const {cover:img,...fields}=meta
- return await call<{id:string;unchanged?:boolean;added:number;modified:number;removed:number}>({op:prev?'update':'import',id:prev?.slug,previous:prev?.stamp,meta:prev?{}:fields,parts,stamp,url,etag,paths,cover:img||''})
+ const images:Record<string,string>={}
+ const keys=new Map<string,string>()
+ for(const [path,uri] of resources){
+   const key=await digest(new TextEncoder().encode(uri))
+   keys.set(encodeURIComponent(path),key)
+   images[key]=uri
+ }
+ if(info)for(const part of parts)part.body=part.body.replace(/data-epub-image="([^"]+)"/g,(_,path)=>'data-epub-image="'+keys.get(path)+'"')
+ const request={images,op:upgrade?'upgrade':prev?'update':'import',id:prev?.slug,previous:prev?.stamp,meta:prev?{}:fields,parts,stamp,url,etag,paths,cover:img||'',epub:info}
+ return {request, preview: info && {title:meta.name, chapters:parts.length, excerpt:parts[0].text.trim().replace(/\s+/g,' ').slice(0,240), ...info}}
 }
 

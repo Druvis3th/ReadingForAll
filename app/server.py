@@ -1280,12 +1280,16 @@ def api(a):
         return {"schedule": schedule_status()}
     if op == "repo":
         return imports.stage_repo(a["url"])
-    if op in ("import", "update", "metadata", "archive"):
+    if op in ("import", "preview_epub", "upgrade", "update", "metadata", "archive"):
         with closing(sqlite3.connect(DB)) as db, db:
             return imports.save_book(db, a, add, backup)
     if op == "search":
         with closing(sqlite3.connect(DB)) as db:
             return library.query(ROOT, a, db, imports.catalog(db))
+    if op == "epub_image":
+        with closing(sqlite3.connect(DB)) as db:
+            row = db.execute("SELECT uri FROM epub_images WHERE book=? AND digest=?", (a["book"],a["digest"])).fetchone()
+            return {"uri": row[0] if row else ""}
     if op == "chapters":
         _, bodies, _ = library.library(ROOT)
         result = {k: bodies[k] for k in a["ids"] if k in bodies}
@@ -1325,6 +1329,11 @@ def api(a):
     if op == "portable":
         name = "portable-" + str(time.time_ns())
         snap = config() / backup(name)
+        if not a.get("includeOriginals"):
+            with closing(sqlite3.connect(snap)) as copy:
+                copy.execute("DROP TABLE IF EXISTS epub_originals")
+                copy.commit()
+                copy.execute("VACUUM")
         dst = snap.with_suffix(".zip")
         manifest = {
             "format": "study-portable-2",
@@ -1528,6 +1537,7 @@ STYLES = [
 SCRIPTS = [APP / "vendor/markdown-it.min.js", APP / "reader.js"] + [
     APP / "modules" / (name + ".js")
     for name in (
+        "epub",
         "navigation",
         "knowledge",
         "experience",

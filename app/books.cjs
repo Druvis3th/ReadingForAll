@@ -34,6 +34,27 @@ proc.stderr.on("data", (d) => {
         p.screenshot({ path: process.env.TEMP + "/ismtest/" + n + ".png" });
 
     await wait(".libBook");
+    if (process.env.STUDY_TEST_EPUB === "1") {
+      const { verifyEpubReader, verifyRestoredEpub } = require("../desktop/tests/epub-compat.cjs");
+      if (process.env.STUDY_EPUB_IMPORT) {
+        const response = await p.request.post(new URL("/api/import-portable", p.url()).href, {
+          headers: { "Content-Type": "application/zip", Origin: new URL(p.url()).origin },
+          data: fs.readFileSync(process.env.STUDY_EPUB_IMPORT),
+        });
+        assert(response.ok(), await response.text());
+        await p.reload();
+        await verifyRestoredEpub(p);
+        console.log("Desktop EPUB migration restored in web reader");
+        return;
+      }
+      await verifyEpubReader(p);
+      if (process.env.STUDY_EPUB_EXPORT) {
+        const result = await p.evaluate(includeOriginals => api("portable",{includeOriginals}), process.env.STUDY_EPUB_ORIGINALS === "1");
+        fs.copyFileSync(result.path, process.env.STUDY_EPUB_EXPORT);
+      }
+      console.log("Web EPUB 2/3 compatibility passed");
+      return;
+    }
     const legacy = await ev(() => JSON.stringify(historyData));
     const original = await ev(() => chapters.map((c) => c.id));
     assert.equal(original.length, 386);
@@ -75,7 +96,7 @@ proc.stderr.on("data", (d) => {
     const oldLayer = await ev(() => activeLayer);
     await click(".chooseCompare");
     await click('#compareBooks button:has-text("我的阅读手记")');
-    await wait(".frame:last-child .body-p");
+    await wait('.pane[data-side="1"] .body-p');
     const id = await ev(() => activeLayer);
     assert.notEqual(id, oldLayer);
     assert(await ev(() => all[activeLayer].scope === books[5].slug));

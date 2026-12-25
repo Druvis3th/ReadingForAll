@@ -2,7 +2,7 @@
 import {computed,ref,nextTick,watch,onMounted,onBeforeUnmount} from 'vue'
 import {Bookmark,Library,Columns2,X,Pin,Check,Eraser} from 'lucide-vue-next'
 import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
-import {useLibrary,read} from './bridge'
+import {call,useLibrary,read} from './bridge'
 import {clean,anchor,stroke,paint,pen,lastInk} from './marks'
 import Note from './Note.vue'
 import Picker, {type PickerOption} from './Picker.vue'
@@ -11,7 +11,7 @@ const app=useStudy(),lib=useLibrary(),ws=app.ws
 const slot=ws.panes[i],key=computed(()=>app.key(i)),c=computed(()=>app.by[key.value])
 const pane=ref<HTMLElement>(),article=ref<HTMLElement>(),pct=ref(0),source=ref(''),busy=ref(false)
 const marks=computed(()=>app.notes.filter(x=>x.chapter===key.value&&app.visible(x,i)))
-const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived))
+const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived&&(!x.book.epub||x.i<x.book.epub.primary)))
 const pos=computed(()=>pages.value.findIndex(x=>x.id===key.value))
 const pop=ref<HTMLElement>(),pick=ref<Anchor>(),related=ref<Doc[]>([]),fixed=ref(false)
 const editableNote=computed(()=>fixed.value?related.value.find(x=>!app.ink(x)&&app.editable(x)):undefined)
@@ -127,6 +127,10 @@ function repaint(){
  const root=article.value;if(!root||!source.value)return
  root.innerHTML=source.value;raw=root.textContent||''
  paint(root,marks.value,i,app)
+ if(c.value?.book.epub){
+   root.dataset.epubBook=c.value.book.slug
+   epubLayout(root,c.value.book.slug,call)
+ }else delete root.dataset.epubBook
 }
 function flush(){
  if(lastKey&&!app.at)put('scroll-'+i+lastKey,top)
@@ -146,7 +150,15 @@ function scroll(){
 function reveal(){
  const root=article.value,p=pane.value,t=app.jumpTarget
  if(!p||!root||!t||t.i!==i)return
- if(t.id){
+ if(t.epub){
+ if(t.epub.chapter===key.value){
+ const anchor=t.epub.anchor
+ const dest=anchor&&[...root.querySelectorAll<HTMLElement>('[data-epub-anchor]')].find(el=>el.dataset.epubAnchor===anchor)
+ if(dest)p.scrollTop+=dest.getBoundingClientRect().top-p.getBoundingClientRect().top
+ else if(!anchor)p.scrollTop=0
+ else app.tip('此书内链接无法定位')
+ }
+ }else if(t.id){
  const mark=root.querySelector<HTMLElement>('mark[data-ids~="'+CSS.escape(t.id)+'"]')
  if(mark){mark.scrollIntoView({block:'center'});mark.animate([{outline:'3px solid #dc8930'},{outline:'3px solid transparent'}],1600)}
  else app.open('rematch',t.id)
@@ -162,6 +174,20 @@ function reveal(){
  CSS.highlights.set('match',new Highlight(r));setTimeout(()=>CSS.highlights.delete('match'),8000)
  }else p.scrollTop=read('scroll-'+i+key.value,0)
  app.jumpTarget=undefined
+}
+function articleClick(e:MouseEvent){
+ const link=(e.target as Element).closest<HTMLAnchorElement>('a[data-epub-link]')
+ const book=c.value?.book
+ if(!link||!book?.epub)return inspect(e,true)
+ e.preventDefault()
+ try{
+ const [index,anchor]=JSON.parse(link.dataset.epubLink!)
+ if(Number.isInteger(index)&&typeof anchor==='string'&&book.chapters[index]){
+ app.epubGo(book.chapters[index].id,anchor,i)
+ return
+ }
+ }catch{}
+ app.tip('此书内链接无法定位')
 }
 let loading=false
 async function load(k:string){
@@ -213,9 +239,9 @@ function drop(e:DragEvent,target?:string){
  <span class="push"></span><button v-if="c" class="readStatus" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
 <button v-if="c" class="tool" title="收藏章节" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small class="percent">{{pct}}%</small></div>
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
-<article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="inspect($event,true)"></article>
+<article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="articleClick"></article>
 <Note v-else-if="app.doc(key)&&app.visible(app.doc(key)!,i)" :item="app.doc(key)!" full/>
-<footer v-if="c"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i)">下一章 →</button></footer>
+<footer v-if="pos>=0"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i)">下一章 →</button></footer>
 </div></div><div class="positionBar" :style="{transform:'scaleX('+pct/100+')'}"></div>
 <Teleport to="body"><div v-if="pick||related.length" ref="pop" id="pop" @mouseenter="cancel" @mouseleave="leave">
 <button class="detail" v-for="d in related" :key="d.id" @click="app.switchLayer(d.layer!,i);if(!app.ink(d))app.jump(d,i);hide()"><i :style="{background:app.badge(d.layer!)}"/><span><b>{{app.docs[d.layer!]?.title}}</b> · {{app.owner(i)?.id===d.layer?'当前':'历史'}} · {{app.ink(d)?app.colors[d.color||0][0]:'注释'}}<small>{{date(d.created)}}　{{d.text?.slice(0,45)}}</small></span></button>

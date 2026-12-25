@@ -57,6 +57,84 @@ pub fn download(r: &V) -> Result<V> {
     Ok(json!({"zip":STANDARD.encode(data),"etag":tag}))
 }
 
+pub fn upgrade_source(db: &Connection, r: &V) -> Result<V> {
+    let revision: i64 = db.query_row("select coalesce(max(seq),0) from versions", [], |row| {
+        row.get(0)
+    })?;
+    let mut st =
+        db.prepare("select id,title,source,plain from chapters where book=? order by ord")?;
+    let old=st.query_map([field(r,"id")],|row|Ok(json!({"id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,"source":row.get::<_,String>(2)?,"text":row.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"revision":revision,"old":old}))
+}
+
+fn apply_upgrade(db: &Connection, r: &V, parts: &[V]) -> Result<()> {
+    let snapshot = upgrade_source(db, r)?;
+    if snapshot["revision"] != r["revision"] {
+        return Err("书库已变更，请重新预览".into());
+    }
+    let chapters = snapshot["old"].as_array().ok_or("缺少章节")?;
+    let mut docs = store::latest(db)?;
+    for change in r["plan"]["changes"].as_array().ok_or("缺少批注匹配结果")? {
+        let mut note = docs.get(field(change, "id")).ok_or("批注已变更")?.clone();
+        let index = change["index"].as_u64().ok_or("章节无效")? as usize;
+        let chapter = chapters.get(index).ok_or("章节无效")?;
+        if note["rev"] != change["rev"] {
+            return Err("批注已变更".into());
+        }
+        note["chapter"] = chapter["id"].clone();
+        note["chapterTitle"] = parts[index]["title"].clone();
+        let start = change["start"].as_i64().ok_or("位置无效")?;
+        note["pending"] = json!(start < 0);
+        note["start"] = json!(start.max(0));
+        if note["original"].is_null() {
+            note["original"] = note["quote"].clone();
+        }
+        store::add(db, &mut docs, note)?;
+    }
+    let mut state = store::read_state(db)?;
+    for (old, index) in r["plan"]["redirects"].as_object().ok_or("缺少章节映射")? {
+        if chapters.iter().any(|c| c["id"] == *old) {
+            continue;
+        }
+        let chapter = chapters
+            .get(index.as_u64().ok_or("章节无效")? as usize)
+            .ok_or("章节无效")?;
+        let new = field(chapter, "id");
+        if let Some(progress) = state["progress"].as_object_mut() {
+            if let Some(p) = progress.remove(old) {
+                if p.as_f64() > progress.get(new).and_then(V::as_f64) {
+                    progress.insert(new.to_string(), p);
+                }
+            }
+        }
+        if let Some(fav) = state["favorites"].as_array_mut() {
+            if fav.contains(&json!(old)) {
+                fav.retain(|v| v != old);
+                if !fav.contains(&json!(new)) {
+                    fav.push(json!(new));
+                }
+            }
+        }
+        if state["last_read"]["global"] == *old {
+            state["last_read"]["global"] = json!(new);
+        }
+        if let Some(by) = state["last_read"]["byBook"].as_object_mut() {
+            for v in by.values_mut() {
+                if *v == *old {
+                    *v = json!(new);
+                }
+            }
+        }
+    }
+    for key in ["progress", "favorites", "last_read"] {
+        db.execute(
+            "update app_state set val=?,updated_at=? where key=?",
+            params![state[key].to_string(), store::now(), key],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn change(db: &mut Connection, r: &V) -> Result<V> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let op = field(r, "op");
@@ -93,16 +171,41 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
             meta[k] = json!(s.trim().chars().take(180).collect::<String>())
         }
     }
+    if let Some(epub) = r.get("epub").filter(|v| !v.is_null()) {
+        let chapters = r["parts"].as_array().ok_or("没有 EPUB 正文")?.len();
+        let toc = epub["toc"].as_array().ok_or("EPUB 目录格式无效")?;
+        let warnings = epub["warnings"].as_array().ok_or("EPUB 提示格式无效")?;
+        if epub["version"] != 1
+            || toc.len() > 16000
+            || warnings.len() > 60
+            || !epub["primary"]
+                .as_u64()
+                .is_some_and(|n| (1..=chapters as u64).contains(&n))
+            || toc.iter().any(|entry| {
+                !entry["chapter"]
+                    .as_u64()
+                    .is_some_and(|n| n < chapters as u64)
+                    || !entry["depth"].as_u64().is_some_and(|n| n <= 12)
+                    || !entry["title"].is_string()
+                    || !entry["anchor"].is_string()
+            })
+            || warnings.iter().any(|item| !item.is_string())
+        {
+            return Err("EPUB 目录格式无效".into());
+        }
+        if !warnings.is_empty() && r["confirmEpubWarnings"] != true {
+            return Err("此 EPUB 有导入提示，请预览并确认后再导入".into());
+        }
+        meta["epub"] = epub.clone();
+    }
     if field(&meta, "name").is_empty() {
         return Err("书名不可为空".into());
     }
-    if !new {
+    if op == "metadata" || op == "archive" {
         tx.execute(
             "update books set meta=?1 where id=?2",
             params![meta.to_string(), id],
         )?;
-    }
-    if op == "metadata" || op == "archive" {
         if let Some(data) = r["cover"].as_str() {
             tx.execute("update books set cover=?1 where id=?2", params![data, id])?;
         }
@@ -145,18 +248,47 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
         if old != field(r, "previous") {
             return Err("图书已变更，请刷新后重试".into());
         }
-        tx.execute(
-            "update books set stamp=?1,etag=?2 where id=?3",
-            params![stamp, field(r, "etag"), id],
-        )?;
-        if old == stamp {
+        if old == stamp && op != "upgrade" {
+            tx.execute(
+                "update books set etag=?1 where id=?2",
+                params![field(r, "etag"), id],
+            )?;
             tx.commit()?;
             return Ok(json!({"id":id,"unchanged":true}));
         }
+        tx.execute(
+            "update books set stamp=?1,etag=?2,meta=?3 where id=?4",
+            params![stamp, field(r, "etag"), meta.to_string(), id],
+        )?;
     }
     let parts = r["parts"].as_array().ok_or("没有章节")?;
     if parts.is_empty() || parts.len() > 4000 {
         return Err("章节数量需为 1 到 4000".into());
+    }
+    if r["epub"].is_object() {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS epub_images(book TEXT,digest TEXT,uri TEXT,PRIMARY KEY(book,digest))")?;
+        tx.execute("DELETE FROM epub_images WHERE book=?", [&id])?;
+        if let Some(images) = r["images"].as_object() {
+            for (digest, value) in images {
+                let uri = value.as_str().ok_or("插图格式错误")?;
+                if !uri.starts_with("data:image/") || hash(uri) != *digest {
+                    return Err("插图校验失败".into());
+                }
+                tx.execute(
+                    "INSERT INTO epub_images VALUES(?,?,?)",
+                    params![id, digest, uri],
+                )?;
+            }
+        }
+        if let Some(raw) = r["original"].as_str() {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS epub_originals(book TEXT PRIMARY KEY,content BLOB)",
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO epub_originals VALUES(?,?)",
+                params![id, STANDARD.decode(raw)?],
+            )?;
+        }
     }
     let mut old = tx
         .prepare("select id,checksum,source,title from chapters where book=?1")?
@@ -182,7 +314,21 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
             ]
         })
         .collect::<Vec<_>>();
-    for level in 0..3 {
+    if op == "upgrade" {
+        let ids = r["plan"]["ids"].as_array().ok_or("缺少升级预览")?;
+        if ids.len() != parts.len() || !r["epub"].is_object() {
+            return Err("升级内容已变更".into());
+        }
+        for (index, id) in ids.iter().enumerate() {
+            if let Some(key) = id.as_str() {
+                matched.insert(
+                    index,
+                    (key.to_string(), old.remove(key).ok_or("原章节已变更")?),
+                );
+            }
+        }
+    }
+    for level in 0..if op == "upgrade" { 0 } else { 3 } {
         let key = |a: &[String; 3]| match level {
             0 => a[0].clone(),
             1 => format!("{}\0{}", a[1], a[2]),
@@ -233,6 +379,9 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
             format!("{}_{}", id, store::key())
         };
         tx.execute("insert or replace into chapters(id,book,ord,title,source,checksum,body,plain) values(?,?,?,?,?,?,?,?)",params![cid,id,i,v[2],v[1],v[0],field(c,"body"),field(c,"text")])?;
+    }
+    if op == "upgrade" {
+        apply_upgrade(&tx, r, parts)?;
     }
     tx.commit()?;
     Ok(

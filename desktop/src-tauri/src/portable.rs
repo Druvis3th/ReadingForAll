@@ -758,6 +758,7 @@ pub fn export_portable(
     profile: &Path,
     db: &Path,
     backups: &Path,
+    include_originals: bool,
 ) -> Result<V> {
     fs::create_dir_all(backups)?;
     let stamp = store::now();
@@ -766,6 +767,9 @@ pub fn export_portable(
     let dst = backups.join(format!("portable-{}.zip", stamp));
 
     store::snapshot(db, &snap)?;
+    if !include_originals {
+        rusqlite::Connection::open(&snap)?.execute_batch("DROP TABLE IF EXISTS epub_originals; VACUUM;")?;
+    }
     let manifest = json!({
         "format": "study-portable-2",
         "source": "desktop",
@@ -1107,7 +1111,7 @@ mod tests {
         let backups_a = prof_a.join("data/backups");
         let backups_b = prof_b.join("data/backups");
 
-        let exported = export_portable(&root_a, &prof_a, &db_a, &backups_a)?;
+        let exported = export_portable(&root_a, &prof_a, &db_a, &backups_a,false)?;
         let zip_path = PathBuf::from(exported["path"].as_str().unwrap());
         assert!(zip_path.is_file());
         assert_eq!(exported["manifest"]["format"], "study-portable-2");

@@ -58,6 +58,24 @@ async function run() {
     await delay(1800);
     await p.waitForSelector('.libBook')
     assert.equal(await p.evaluate(()=>typeof window.readerActions),'undefined')
+    if (process.env.STUDY_TEST_EPUB === "1") {
+      const { verifyEpubReader, verifyRestoredEpub } = require("./epub-compat.cjs");
+      const call = (request) => p.evaluate((request) => window.__TAURI_INTERNALS__.invoke("study", { request }), request);
+      if (process.env.STUDY_EPUB_IMPORT) {
+        await call({ op: "import_portable", path: path.resolve(process.env.STUDY_EPUB_IMPORT) });
+        await p.reload();
+        await verifyRestoredEpub(p);
+        console.log("Web EPUB migration restored in desktop reader");
+        return;
+      }
+      await verifyEpubReader(p);
+      if (process.env.STUDY_EPUB_EXPORT) {
+        const result = await call({ op: "portable", includeOriginals: process.env.STUDY_EPUB_ORIGINALS === "1" });
+        fs.copyFileSync(result.path, process.env.STUDY_EPUB_EXPORT);
+      }
+      console.log("Desktop EPUB 2/3 compatibility passed");
+      return;
+    }
     console.log('shelf',await p.locator('.libBook').count())
     await p.locator('.libBook .book').first().click()
     await p.waitForSelector('#panel[open] .row')
@@ -124,7 +142,12 @@ async function run() {
   } finally {
     if (b) await b.close().catch(() => {});
     if (proc.pid && proc.exitCode === null) cp.spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
+    } catch (error) {
+      if (error.code !== "EBUSY") throw error;
+      console.warn("WebView2 still holds the disposable test directory:", root);
+    }
   }
 }
 run().catch((e) => {

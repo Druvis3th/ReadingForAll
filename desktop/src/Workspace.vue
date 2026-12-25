@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import Pane from './Pane.vue'
+import EpubToc from './EpubToc.vue'
 import Note from './Note.vue'
 import Picker from './Picker.vue'
 import {useLibrary,read} from './bridge'
@@ -150,11 +151,13 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <template v-if="ws.focus?peek==='left':ws.left"><aside class="toc">
 <template v-for="{b,nodes} in tree" :key="b.slug"><details v-if="!b.archived" :open="app.by[app.key()]?.book.slug===b.slug">
 <summary>{{b.label}}　{{b.name}} <small>{{nodes.filter(n=>lib.progress[n.id]===100).length}}/{{nodes.length}}</small></summary>
+<EpubToc v-if="b.epub?.toc.length" :book="b" :current="app.key()" @select="(id, anchor) => {app.epubGo(id, anchor);peek=''}"/>
+<template v-else>
 <div v-for="(n,j) in nodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
 <div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
 <button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" :aria-expanded="!!expanded[n.id]" @click="fold(n.id)"><ChevronDown v-if="expanded[n.id]"/><ChevronRight v-else/></button><span v-else class="leaf"></span>
 <a :title="n.title" @click="app.go(n.id,ws.active);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
-</div></div></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
+</div></div></template></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
 <div ref="pages" class="pages" :class="ws.axis" :style="{'--ratio':ws.ratio+'%'}" @pointerdown="peek=''">
 <Pane :i="0"/><template v-if="ws.side"><div class="divider" @pointerdown="drag($event,'ratio')"></div><Pane :i="1"/></template></div>
 <template v-if="ws.focus?peek==='right':ws.right"><div class="grip" @pointerdown="drag($event,'rightWidth')"></div>
