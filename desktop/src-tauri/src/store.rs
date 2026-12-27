@@ -437,7 +437,7 @@ pub fn snapshot(source: &Path, dest: &Path) -> Result<()> {
     let temp = dest.with_extension(format!("{}.part", key()));
     let result = (|| -> Result<()> {
         let mut dst = Connection::open(&temp)?;
-        Backup::new(&src, &mut dst)?.run_to_completion(256, Duration::from_millis(10), None)?;
+        Backup::new(&src, &mut dst)?.run_to_completion(4096, Duration::ZERO, None)?;
         verify(&dst)?;
         drop(dst);
         fs::rename(&temp, dest)?;

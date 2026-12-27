@@ -104,7 +104,7 @@ pub fn install(
     let source = store::readonly(staged)?;
     let commit = || -> Result<()> {
         let mut dest = Connection::open(db)?;
-        Backup::new(&source, &mut dest)?.run_to_completion(256, Duration::from_millis(10), None)?;
+        Backup::new(&source, &mut dest)?.run_to_completion(4096, Duration::ZERO, None)?;
         Ok(())
     };
     if let Some(new_vault) = incoming {
