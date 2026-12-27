@@ -310,6 +310,72 @@ class Library(unittest.TestCase):
         self.assertEqual(mixed["total"], 1)
         self.assertEqual(mixed["hits"][0]["id"], "c2")
 
+    def test_catalog_and_search_equivalence_edge_cases(self):
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            for key, meta in [
+                ("b1", {"name": "一"}),
+                ("b_arch", {"name": "归档", "archived": True}),
+                ("b2", {"name": "二"}),
+                ("b3", {"name": "空书"}),
+            ]:
+                db.execute("insert into books(id,meta) values(?,?)", (key, r.dump(meta)))
+            prefix = "😀" * 35
+            suffix = "🌊" * 60
+            db.executemany(
+                "insert into chapters(id,book,ord,title,plain) values(?,?,?,?,?)",
+                [
+                    ("b1_2", "b1", 1, "第二章", "aaa 实践 道 Sample+7.[X]"),
+                    ("b1_1", "b1", 0, "第一章", f"{prefix}实践{suffix}"),
+                    ("arch_1", "b_arch", 0, "隐", "实践 道 aaa Sample+7.[x]"),
+                    ("b2_1", "b2", 0, "甲", "道与实践 ſimple Kelvin sample+7.[x]"),
+                ],
+            )
+            queries = []
+            db.set_trace_callback(queries.append)
+            books = r.imports.catalog(db)
+            db.set_trace_callback(None)
+            self.assertEqual([b["slug"] for b in books], ["b1", "b_arch", "b2", "b3"])
+            self.assertEqual([c["id"] for c in books[0]["chapters"]], ["b1_1", "b1_2"])
+            self.assertEqual(books[3]["chapters"], [])
+            chapter_selects = [q for q in queries if "from chapters" in q.lower()]
+            self.assertEqual(len(chapter_selects), 1, chapter_selects)
+
+            queries.clear()
+            db.set_trace_callback(queries.append)
+            short = r.library.query(r.ROOT, {"q": "实践", "books": ["b1", "b_arch", "b2"]}, db)
+            db.set_trace_callback(None)
+            self.assertEqual(short["total"], 3)
+            self.assertEqual(short["counts"], {5: 2, 7: 1})
+            self.assertEqual([h["id"] for h in short["hits"]], ["b1_1", "b1_2", "b2_1"])
+            self.assertEqual(short["hits"][0]["snippet"], "😀" * 32 + "实践" + "🌊" * 52)
+            search_selects = [q for q in queries if "from chapters" in q.lower()]
+            self.assertEqual(len(search_selects), 1, search_selects)
+
+            one_char = r.library.query(r.ROOT, {"q": "道", "books": ["b1", "b2"]}, db)
+            self.assertEqual(one_char["total"], 2)
+            self.assertEqual(one_char["counts"], {5: 1, 7: 1})
+
+            overlap = r.library.query(r.ROOT, {"q": "aa", "bookId": "b1"}, db)
+            self.assertEqual(overlap["total"], 1)
+            self.assertEqual(overlap["hits"][0]["n"], 0)
+
+            meta_hit = r.library.query(r.ROOT, {"q": "sample+7.[x]", "books": ["b1", "b2"]}, db)
+            self.assertEqual(meta_hit["total"], 2)
+            self.assertEqual([h["id"] for h in meta_hit["hits"]], ["b1_2", "b2_1"])
+
+            # Unicode case-folding aliases (long s U+017F and Kelvin sign U+212A).
+            self.assertEqual(r.library.query(r.ROOT, {"q": "simple", "bookId": "b2"}, db)["total"], 1)
+            self.assertEqual(r.library.query(r.ROOT, {"q": "kelvin", "bookId": "b2"}, db)["total"], 1)
+
+            # Fallback when SQLite lacks json_extract.
+            class NoJsonDb:
+                def execute(self, sql, params=()):
+                    if "json_extract" in sql:
+                        raise sqlite3.OperationalError("no such function: json_extract")
+                    return db.execute(sql, params)
+            fallback = r.library.query(r.ROOT, {"q": "实践", "books": ["b1", "b_arch", "b2"]}, NoJsonDb())
+            self.assertEqual(fallback, short)
+
     def test_backup_root_can_contain_vault_without_omitting_notes(self):
         (r.VAULT / "private.md").write_text("note")
         r.api(dict(op="path",path=str(r.DATA)))

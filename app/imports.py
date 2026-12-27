@@ -761,6 +761,11 @@ def init(db):
 
 
 def catalog(db):
+    by_book = {}
+    for book, key, title in db.execute(
+        "select book,id,title from chapters order by book,ord"
+    ):
+        by_book.setdefault(book, []).append(dict(id=key, title=title))
     result = []
     for key, meta, source, stamp, cover in db.execute(
         "select id,meta,source,stamp,length(cover) from books order by rowid"
@@ -775,13 +780,7 @@ def catalog(db):
                 repo=source,
                 stamp=stamp,
                 hasCover=bool(cover),
-                chapters=[
-                    dict(id=k, title=t)
-                    for k, t in db.execute(
-                        "select id,title from chapters where book=? order by ord",
-                        (key,),
-                    )
-                ],
+                chapters=by_book.get(key, []),
             )
         )
     return result
