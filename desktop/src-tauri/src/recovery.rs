@@ -5,9 +5,122 @@ use crate::{
     store::{self, Result},
 };
 use rusqlite::{backup::Backup, Connection};
+use serde_json::{json, Value as V};
 use std::{fs, path::Path, time::Duration};
 
 const PENDING: &str = "data/vault-restore.pending";
+
+pub fn format_error(
+    action: &str,
+    err: impl std::fmt::Display,
+) -> Box<dyn std::error::Error + Send + Sync> {
+    let raw = err.to_string();
+    let msg = raw.trim();
+    let msg = if msg.is_empty() { "操作失败" } else { msg };
+    if msg.contains("原书库未受影响") || msg.contains("原目录在") {
+        return msg.into();
+    }
+    let guidance = match action {
+        "path" => "原书库未受影响，请点击「更改目录」检查磁盘空间并选择知识库外可写的本地目录后重试。",
+        "backup" | "portable" => "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "verify" | "restore" => "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "import_portable" => "原书库未受影响，请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+        _ => "原书库未受影响，请检查备份目录与磁盘空间后重试。",
+    };
+    let sep = if msg.ends_with(['。', '！', '!', '.', '；', ';']) {
+        ""
+    } else {
+        "。"
+    };
+    format!("{msg}{sep}{guidance}").into()
+}
+
+pub fn list_backups(profile: &Path, backups: &Path) -> V {
+    let vault = profile.join("vault");
+    let entries_iter = fs::create_dir_all(backups).and_then(|_| fs::read_dir(backups));
+    let Ok(dir_entries) = entries_iter else {
+        let detail = entries_iter.err().map(|e| e.to_string()).unwrap_or_default();
+        return json!({
+            "path": backups,
+            "files": [],
+            "portables": [],
+            "sizes": {},
+            "lastVerified": V::Null,
+            "vault": vault,
+            "pathError": format!(
+                "当前备份目录不可用（{detail}）。原书库未受影响，请在「设置与备份」点击「更改目录」选择知识库外可写的本地目录。"
+            )
+        });
+    };
+    let mut entries = Vec::new();
+    let mut sizes = json!({});
+    let mut last = V::Null;
+    let proof = fs::read(profile.join("data/last-verified.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<V>(&bytes).ok())
+        .unwrap_or_default();
+    for entry in dir_entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".db") && !lower.ends_with(".zip") {
+            continue;
+        }
+        let Ok(stat) = entry.metadata() else { continue };
+        if !stat.is_file() {
+            continue;
+        }
+        let mtime = modified(&stat);
+        if proof["path"] == json!(entry.path())
+            && proof["modified"] == mtime.to_string()
+            && proof["size"] == stat.len()
+            && proof["at"].is_u64()
+        {
+            last = json!({"name": name, "at": proof["at"]});
+        }
+        sizes[&name] = json!(stat.len());
+        entries.push((mtime, name, lower.ends_with(".db")));
+    }
+    entries.sort_unstable_by(|a, b| b.cmp(a));
+    let mut files = Vec::new();
+    let mut portables = Vec::new();
+    for (_, name, db) in entries {
+        if db {
+            files.push(name);
+        } else {
+            portables.push(name);
+        }
+    }
+    json!({
+        "path": backups,
+        "files": files,
+        "portables": portables,
+        "sizes": sizes,
+        "lastVerified": last,
+        "vault": vault,
+        "pathError": ""
+    })
+}
+
+pub fn verify_and_record(profile: &Path, source: &Path) -> Result<()> {
+    let run = (|| -> Result<()> {
+        if !source.is_file() {
+            return Err("无效备份".into());
+        }
+        store::verify(&store::readonly(source)?)?;
+        let stat = source.metadata()?;
+        let proof = json!({
+            "path": source,
+            "size": stat.len(),
+            "modified": modified(&stat).to_string(),
+            "at": store::now()
+        });
+        store::write_atomic(&profile.join("data/last-verified.json"), &proof.to_string())?;
+        Ok(())
+    })();
+    run.map_err(|e| format_error("verify", e))
+}
 
 pub fn modified(stat: &fs::Metadata) -> u128 {
     stat.modified()
@@ -58,11 +171,17 @@ pub fn restore(
     backups: &Path,
     jobs: &mut Maintenance,
 ) -> Result<()> {
-    let staged = profile.join(format!("data/restore-{}.tmp", store::key()));
-    store::snapshot(source, &staged)?;
-    let result = install(profile, db, backups, &staged, None, jobs);
-    let _ = fs::remove_file(staged);
-    result
+    let run = (|| -> Result<()> {
+        if !source.is_file() {
+            return Err("无效备份".into());
+        }
+        let staged = profile.join(format!("data/restore-{}.tmp", store::key()));
+        store::snapshot(source, &staged)?;
+        let result = install(profile, db, backups, &staged, None, jobs);
+        let _ = fs::remove_file(staged);
+        result
+    })();
+    run.map_err(|e| format_error("restore", e))
 }
 
 pub fn install(
@@ -266,6 +385,79 @@ mod tests {
             store::set_backup_dir(&profile, &db, profile.join("vault/sub").to_str().unwrap())
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_backup_dir_degrades_list_and_protects_library() -> Result<()> {
+        let f = fixture()?;
+        let profile = f.0.join("profile");
+        let db = store::initialize(&f.0, &profile)?;
+        let mut jobs = Maintenance::open(&profile)?;
+        store::state_set(
+            &mut Connection::open(&db)?,
+            &json!({"favorites":["keep"]}),
+            "replace",
+        )?;
+        fs::write(profile.join("vault/keep.md"), "original")?;
+
+        let blocker = f.0.join("not-a-dir");
+        fs::write(&blocker, "regular file blocking backup dir")?;
+        let listed = list_backups(&profile, &blocker);
+        assert_eq!(listed["path"], json!(blocker));
+        assert_eq!(listed["vault"], json!(profile.join("vault")));
+        assert_eq!(listed["files"], json!([]));
+        assert_eq!(listed["portables"], json!([]));
+        let path_err = listed["pathError"].as_str().unwrap_or("");
+        assert!(path_err.contains("备份目录"), "unexpected pathError: {path_err}");
+        assert!(path_err.contains("更改目录"), "unexpected pathError: {path_err}");
+
+        let set_err = store::set_backup_dir(&profile, &db, blocker.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(set_err.contains("原书库未受影响"), "unexpected set_err: {set_err}");
+        let snap_err = restore(&blocker, &profile, &db, &blocker, &mut jobs)
+            .unwrap_err()
+            .to_string();
+        assert!(snap_err.contains("原书库未受影响"), "unexpected snap_err: {snap_err}");
+
+        assert_eq!(
+            store::read_state(&store::readonly(&db)?)?["favorites"],
+            json!(["keep"])
+        );
+        assert_eq!(fs::read_to_string(profile.join("vault/keep.md"))?, "original");
+        Ok(())
+    }
+
+    #[test]
+    fn corrupted_pending_marker_fails_without_touching_vault() -> Result<()> {
+        let f = fixture()?;
+        let p = &f.0;
+        let db = p.join("data/ismism.db");
+        fs::write(p.join(PENDING), "corrupted-marker")?;
+        let err = recover(p, &db).unwrap_err().to_string();
+        assert!(err.contains("备份"), "unexpected err: {err}");
+        assert!(err.contains("vault-restore.pending"), "unexpected err: {err}");
+        assert_eq!(fs::read_to_string(p.join("vault/keep.md"))?, "original");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_verify_preserves_previous_last_verified_proof() -> Result<()> {
+        let f = fixture()?;
+        let profile = f.0.join("profile");
+        let db = store::initialize(&f.0, &profile)?;
+        let backups = store::backup_dir(&profile);
+        let good = backups.join("good.db");
+        store::snapshot(&db, &good)?;
+        verify_and_record(&profile, &good)?;
+        assert_eq!(list_backups(&profile, &backups)["lastVerified"]["name"], "good.db");
+
+        let bad = backups.join("bad.db");
+        fs::write(&bad, b"not a valid sqlite database")?;
+        let err = verify_and_record(&profile, &bad).unwrap_err().to_string();
+        assert!(err.contains("原书库未受影响"), "unexpected verify err: {err}");
+        assert_eq!(list_backups(&profile, &backups)["lastVerified"]["name"], "good.db");
         Ok(())
     }
 }

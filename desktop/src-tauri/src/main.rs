@@ -58,41 +58,8 @@ impl App {
             protocol,
         })
     }
-    fn list_backups(&self, backups: &std::path::Path) -> Result<V> {
-        fs::create_dir_all(backups)?;
-        let mut entries = Vec::new();
-        let mut sizes = json!({});
-        let mut last = V::Null;
-        let proof = fs::read(self.profile.join("data/last-verified.json")).ok()
-            .and_then(|bytes| serde_json::from_slice::<V>(&bytes).ok()).unwrap_or_default();
-        for entry in fs::read_dir(backups)?.flatten() {
-            let Ok(name) = entry.file_name().into_string() else { continue };
-            let lower = name.to_ascii_lowercase();
-            if !lower.ends_with(".db") && !lower.ends_with(".zip") { continue }
-            let Ok(stat) = entry.metadata() else { continue };
-            if !stat.is_file() { continue }
-            let modified = recovery::modified(&stat);
-            if proof["path"] == json!(entry.path()) && proof["modified"] == modified.to_string()
-                && proof["size"] == stat.len() && proof["at"].is_u64() {
-                last = json!({"name":name,"at":proof["at"]});
-            }
-            sizes[&name] = json!(stat.len());
-            entries.push((modified, name, lower.ends_with(".db")));
-        }
-        entries.sort_unstable_by(|a,b| b.cmp(a));
-        let mut files = Vec::new();
-        let mut portables = Vec::new();
-        for (_, name, db) in entries {
-            if db { files.push(name) } else { portables.push(name) }
-        }
-        Ok(json!({
-            "path": backups,
-            "files": files,
-            "portables": portables,
-            "sizes": sizes,
-            "lastVerified": last,
-            "vault": self.profile.join("vault")
-        }))
+    fn list_backups(&self, backups: &std::path::Path) -> V {
+        recovery::list_backups(&self.profile, backups)
     }
     fn protocol_request(&mut self, req: &V) -> Result<V> {
         let action = req["action"].as_str().unwrap_or("status");
@@ -169,36 +136,38 @@ impl App {
                     store::set_backup_dir(
                         &self.profile,
                         &self.db,
-                        req["path"].as_str().ok_or("请提供备份目录")?,
+                        req["path"]
+                            .as_str()
+                            .ok_or_else(|| recovery::format_error("path", "请提供备份目录"))?,
                     )?
                 } else {
                     backups.clone()
                 };
-                fs::create_dir_all(&active_backups)?;
                 if op == "backup" {
+                    fs::create_dir_all(&active_backups)
+                        .map_err(|e| recovery::format_error("backup", e))?;
                     store::snapshot(
                         &self.db,
                         &active_backups.join(format!("manual-{}.db", store::now())),
-                    )?
+                    )
+                    .map_err(|e| recovery::format_error("backup", e))?;
                 }
                 if op == "restore" || op == "verify" {
-                    let name = req["name"].as_str().ok_or("未指定备份")?;
+                    let name = req["name"]
+                        .as_str()
+                        .ok_or_else(|| recovery::format_error(op, "未指定备份"))?;
                     if !name.to_ascii_lowercase().ends_with(".db") || name.contains(['/', '\\', ':']) {
-                        return Err("无效备份".into());
+                        return Err(recovery::format_error(op, "无效备份"));
                     }
                     let source = active_backups.join(name);
                     if op == "restore" {
                         recovery::restore(&source, &self.profile, &self.db, &active_backups, &mut self.jobs)?;
                         self.epoch = store::key();
                     } else {
-                        store::verify(&store::readonly(&source)?)?;
-                        let stat = source.metadata()?;
-                        let proof = json!({"path":source,"size":stat.len(),
-                            "modified":recovery::modified(&stat).to_string(),"at":store::now()});
-                        store::write_atomic(&self.profile.join("data/last-verified.json"), &proof.to_string())?;
+                        recovery::verify_and_record(&self.profile, &source)?;
                     }
                 }
-                let mut out = self.list_backups(&active_backups)?;
+                let mut out = self.list_backups(&active_backups);
                 if op == "restore" {
                     let db = store::readonly(&self.db)?;
                     let data = store::history(&db, &req, &self.epoch)?;
@@ -216,19 +185,21 @@ impl App {
                 let target = if let Some(raw_path) = req["path"].as_str().filter(|s| !s.is_empty()) {
                     let p = PathBuf::from(raw_path);
                     if !p.is_absolute() || p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) != Some("zip".to_string()) {
-                        return Err("请选择有效的 .zip 迁移包".into());
+                        return Err(recovery::format_error("import_portable", "请选择有效的 .zip 迁移包"));
                     }
                     p
                 } else {
-                    let name = req["name"].as_str().ok_or("未指定迁移包")?;
+                    let name = req["name"]
+                        .as_str()
+                        .ok_or_else(|| recovery::format_error("import_portable", "未指定迁移包"))?;
                     if !name.to_ascii_lowercase().ends_with(".zip") || name.contains(['/', '\\', ':']) {
-                        return Err("无效迁移包".into());
+                        return Err(recovery::format_error("import_portable", "无效迁移包"));
                     }
                     backups.join(name)
                 };
                 let info = portable::import_portable(&target, &self.profile, &self.db, &backups, &mut self.jobs)?;
                 self.epoch = store::key();
-                let mut out = self.list_backups(&backups)?;
+                let mut out = self.list_backups(&backups);
                 let db = store::readonly(&self.db)?;
                 let data = store::history(&db, &json!({"since": 0}), &self.epoch)?;
                 out["ok"] = json!(true);

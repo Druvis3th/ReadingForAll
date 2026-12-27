@@ -54,8 +54,9 @@ const prefsFields=[['字号','size',14,36,1],['字重','weight',300,900,100],['�
 const fontFields=[['正文','font'],['标题','heading'],['界面','ui']] as const
 const tintKeys=['paper','ink','tone','rail']
 const schedule=ref({...app.schedule})
-type BackupList={files:string[];portables:string[];path:string;vault:string;sizes:Record<string,number>;lastVerified?:{name:string;at:number}}
-const backup=ref<BackupList>({files:[],portables:[],path:'',vault:'',sizes:{}})
+type BackupList={files:string[];portables:string[];path:string;vault:string;sizes:Record<string,number>;lastVerified?:{name:string;at:number}|null;pathError?:string}
+const backup=ref<BackupList>({files:[],portables:[],path:'',vault:'',sizes:{},pathError:''})
+const settingsError=ref('')
 function sizeLabel(file:string){
  const n=backup.value.sizes[file]
  return n<1024?n+' B':n<1048576?Math.ceil(n/1024)+' KiB':(n/1048576).toFixed(2)+' MiB'
@@ -67,48 +68,60 @@ watch(currentConflict,conflict=>{if(conflict){merged.value=app.docs[conflict.id]
 function resolve(use:string){return app.sync({...currentConflict.value,use,text:merged.value,title:mergeTitle.value})}
 async function settings(op='list',file=''){
  if(op==='restore'&&!confirm('恢复至 '+file+'？仅替换数据库，保留当前知识库文件。恢复前将自动备份，自动同步暂停到下次手动检查。'))return
- const result=await call<BackupList>({op,name:file})
- if(op==='restore'){sessionStorage.clear();location.reload();return}
- backup.value=result
- hint.value=op==='verify'?'校验通过':op==='backup'?'备份成功':''
+ settingsError.value=''
+ try{
+  const result=await call<BackupList>({op,name:file})
+  if(op==='restore'){sessionStorage.clear();location.reload();return}
+  backup.value=result
+  hint.value=op==='verify'?'校验通过':op==='backup'?'备份成功':''
+ }catch(e){
+  hint.value=''
+  settingsError.value=e instanceof Error?e.message:String(e)
+ }
 }
 async function changeBackupPath(){
  const next=prompt('输入本地或同步盘的绝对路径作为备份目录',backup.value.path)?.trim()
  if(!next)return
- const result=await call<BackupList>({op:'path',path:next})
- backup.value=result
- hint.value='已更换备份目录并生成即时快照'
+ settingsError.value=''
+ try{
+  const result=await call<BackupList>({op:'path',path:next})
+  backup.value=result
+  hint.value='已更换备份目录并生成即时快照'
+ }catch(e){
+  hint.value=''
+  settingsError.value=e instanceof Error?e.message:String(e)
+ }
 }
 const includeOriginals=ref(false)
 const toggleLayout=globalThis.epubToggle
 const originalLayout=(slug:string)=>localStorage.getItem('epub-layout-'+slug)==='1'
 async function exportPortable(){
- portableBusy.value=true
+ portableBusy.value=true;settingsError.value=''
  try{
   const res=await call<{path:string;name:string}>({op:'portable',includeOriginals:includeOriginals.value})
   hint.value='已生成并校验迁移包：'+res.path
   await settings('list')
- }catch(e){hint.value=String(e)}
+ }catch(e){hint.value='';settingsError.value=e instanceof Error?e.message:String(e)}
  finally{portableBusy.value=false}
 }
 async function importPortableFromPicker(){
- portableBusy.value=true
+ portableBusy.value=true;settingsError.value=''
  try{
   const picked=await call<{path:string}>({op:'pick_portable'})
   if(!picked.path)return
   if(!confirm('确认导入迁移包「'+picked.path+'」？当前数据库与知识库将先自动备份归档，随后被迁移包覆盖，自动同步暂停直至手动检查。'))return
   await call({op:'import_portable',path:picked.path})
   sessionStorage.clear();location.reload()
- }catch(e){hint.value=String(e)}
+ }catch(e){hint.value='';settingsError.value=e instanceof Error?e.message:String(e)}
  finally{portableBusy.value=false}
 }
 async function importPortableByName(file:string){
  if(!confirm('确认导入备份目录中的迁移包「'+file+'」？当前数据库与知识库将先自动备份归档，自动同步暂停直至手动检查。'))return
- portableBusy.value=true
+ portableBusy.value=true;settingsError.value=''
  try{
   await call({op:'import_portable',name:file})
   sessionStorage.clear();location.reload()
- }catch(e){hint.value=String(e)}
+ }catch(e){hint.value='';settingsError.value=e instanceof Error?e.message:String(e)}
  finally{portableBusy.value=false}
 }
 async function config(){
@@ -359,6 +372,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <Graph v-else-if="name==='graph'"/>
 
 <template v-else-if="name==='settings'">
+<p v-if="settingsError" class="warn settingsAlert" role="alert">{{settingsError}}</p>
 <div class="settingsGrid">
 <section class="settingCard">
  <h3><Palette/> 书房与外观</h3>
@@ -385,6 +399,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
  <label><input type="checkbox" v-model="schedule.backup"> 自动备份 · 每日 / 每周 / 每月</label>
  <p class="dim">程序运行时自动检查周期，启动时补建当前周期。最近检查 {{date(app.schedule.backupAt)}}</p>
  <p v-if="app.schedule.error" class="warn">{{app.schedule.error}}</p>
+ <p v-if="backup.pathError" class="warn backupPathError" role="alert">{{backup.pathError}}</p>
  <p class="dim">当前备份目录：{{backup.path}}</p>
  <div class="actions"><button class="pill" @click="config">保存任务设置</button><button class="chip" @click="settings('backup')">立即备份</button><button @click="changeBackupPath"><FolderOpen/> 更改目录</button></div>
  <p class="dim">数据库快照包含书籍、批注和阅读状态。恢复快照会替换数据库，保留当前知识库文件。</p>

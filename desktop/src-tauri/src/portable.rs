@@ -719,6 +719,17 @@ pub fn export_portable(
     backups: &Path,
     include_originals: bool,
 ) -> Result<V> {
+    export_portable_inner(app_root, profile, db, backups, include_originals)
+        .map_err(|e| recovery::format_error("portable", e))
+}
+
+fn export_portable_inner(
+    app_root: &Path,
+    profile: &Path,
+    db: &Path,
+    backups: &Path,
+    include_originals: bool,
+) -> Result<V> {
     store::check_backup_dir(profile, backups)?;
     let stamp = store::now();
     let snap = backups.join(format!("portable-{}.db.tmp", stamp));
@@ -812,6 +823,17 @@ pub fn export_portable(
 }
 
 pub fn import_portable(
+    zip_path: &Path,
+    profile: &Path,
+    db: &Path,
+    backups: &Path,
+    jobs: &mut Maintenance,
+) -> Result<V> {
+    import_portable_inner(zip_path, profile, db, backups, jobs)
+        .map_err(|e| recovery::format_error("import_portable", e))
+}
+
+fn import_portable_inner(
     zip_path: &Path,
     profile: &Path,
     db: &Path,
@@ -1100,5 +1122,59 @@ mod tests {
         assert!(safe_zip_rel("a\\b").is_err());
         assert!(safe_zip_rel("C:/db").is_err());
         assert_eq!(safe_zip_rel("vault/02-阅读笔记/a.md").unwrap(), "vault/02-阅读笔记/a.md");
+    }
+
+    #[test]
+    fn rejects_corrupted_truncated_and_bad_inner_db_zips() -> Result<()> {
+        let (root_a, prof_a, db_a) = make_profile("source-a")?;
+        let (root_b, prof_b, db_b) = make_profile("target-b")?;
+        let backups_a = prof_a.join("data/backups");
+        let backups_b = prof_b.join("data/backups");
+        let exported = export_portable(&root_a, &prof_a, &db_a, &backups_a, false)?;
+        let good_zip = fs::read(exported["path"].as_str().unwrap())?;
+
+        // 1. Non-ZIP bytes
+        let non_zip = backups_b.join("not-zip.zip");
+        fs::write(&non_zip, b"this is not a zip archive at all")?;
+        // 2. Truncated ZIP
+        let trunc_zip = backups_b.join("truncated.zip");
+        fs::write(&trunc_zip, &good_zip[..good_zip.len() / 2])?;
+        // 3. Corrupted CRC / corrupted payload inside a valid ZIP structure
+        let bad_crc_zip = backups_b.join("bad-crc.zip");
+        let mut flipped = good_zip.clone();
+        if let Some(pos) = flipped.windows(16).position(|w| w == b"SQLite format 3\0") {
+            flipped[pos + 20] ^= 0xFF;
+        }
+        fs::write(&bad_crc_zip, &flipped)?;
+        // 4. Valid ZIP containing corrupted inner SQLite DB
+        let bad_inner_zip = backups_b.join("bad-inner.zip");
+        {
+            let mut zw = ZipWriter::new(File::create(&bad_inner_zip)?);
+            zw.write_bytes("data/ismism.db", b"corrupted sqlite bytes")?;
+            zw.write_bytes("vault/evil.md", b"should never be written")?;
+            zw.finish()?;
+        }
+
+        let mut jobs = Maintenance::open(&prof_b)?;
+        for bad in [&non_zip, &trunc_zip, &bad_crc_zip, &bad_inner_zip] {
+            let err = import_portable(bad, &prof_b, &db_b, &backups_b, &mut jobs)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("原书库未受影响"),
+                "expected safety guidance for {}: {err}",
+                bad.display()
+            );
+        }
+
+        // Verify target DB and Vault remain completely untouched.
+        let conn_b = store::readonly(&db_b)?;
+        assert_eq!(store::latest(&conn_b)?["n1"]["title"], "target-b");
+        assert!(fs::read_to_string(prof_b.join("vault/02-阅读笔记/笔记.md"))?.contains("target-b"));
+        assert!(!prof_b.join("vault/evil.md").exists());
+
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+        Ok(())
     }
 }

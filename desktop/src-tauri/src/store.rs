@@ -61,15 +61,18 @@ pub fn check_backup_dir(profile: &Path, backups: &Path) -> Result<()> {
 }
 
 pub fn set_backup_dir(profile: &Path, db: &Path, raw: &str) -> Result<PathBuf> {
-    let trimmed = raw.trim();
-    let p = PathBuf::from(trimmed);
-    if trimmed.is_empty() || !p.is_absolute() {
-        return Err("请使用绝对路径".into());
-    }
-    check_backup_dir(profile, &p)?;
-    snapshot(db, &p.join(format!("manual-{}.db", now())))?;
-    write_atomic(&profile.join("data/backup-path.txt"), trimmed)?;
-    Ok(p)
+    let run = (|| -> Result<PathBuf> {
+        let trimmed = raw.trim();
+        let p = PathBuf::from(trimmed);
+        if trimmed.is_empty() || !p.is_absolute() {
+            return Err("请使用绝对路径".into());
+        }
+        check_backup_dir(profile, &p)?;
+        snapshot(db, &p.join(format!("manual-{}.db", now())))?;
+        write_atomic(&profile.join("data/backup-path.txt"), trimmed)?;
+        Ok(p)
+    })();
+    run.map_err(|e| crate::recovery::format_error("path", e))
 }
 pub const STATE_KEYS: [&str; 6] = [
     "progress",
