@@ -27,6 +27,7 @@ python app/server.py
 
 ## 文档
 
+- [开发文档总览与索引（架构、契约、接口、测试速查）](docs/README.md)
 - [使用说明](使用说明.md)
 - [项目差距、下一步与 1.0 验收计划](docs/roadmap.md)
 - [桌面端构建与测试](desktop/README.md)
