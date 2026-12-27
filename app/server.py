@@ -1,4 +1,4 @@
-import library, imports, base64
+import library, imports, base64, pdf_store
 import copy
 import math
 import shutil
@@ -149,6 +149,7 @@ def verify(p):
             or version not in (1, 2)
         ):
             raise ValueError("备份不完整或版本不兼容")
+        pdf_store.verify(db)
         for (s,) in db.execute("select doc from versions"):
             json.loads(s)
         if version == 2:
@@ -156,26 +157,36 @@ def verify(p):
                 json.loads(val)
 
 
-def backup(name):
-    path = config() / (name + ".db")
+def backup(name, *, directory=None, source=None):
+    path = (directory or config()) / (name + ".db")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    with closing(sqlite3.connect(DB)) as src, closing(sqlite3.connect(tmp)) as dst:
-        src.backup(dst)
-    verify(tmp)
-    tmp.replace(path)
+    tmp = path.with_suffix("." + uid() + ".tmp")
+    try:
+        _copy_database(source or DB, tmp)
+        verify(tmp)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path.name
 
 
-def upgrade_db():
+def _copy_database(src, dst):
+    # A failed SQLite online backup rolls the destination transaction back.
+    with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True)) as source, \
+            closing(sqlite3.connect(dst)) as target:
+        source.backup(target)
+
+
+def upgrade_db(path=None):
     """Upgrade a restored/opened v1 database after taking a verified snapshot."""
-    with closing(sqlite3.connect(DB)) as db:
+    path = path or DB
+    with closing(sqlite3.connect(path)) as db:
         version = db.execute("pragma user_version").fetchone()[0]
     if version > schema:
         raise ValueError("数据库版本过高")
     if version == 1:
-        backup("upgrade-" + str(time.time_ns()))
-        with closing(sqlite3.connect(DB)) as db, db:
+        backup("upgrade-" + str(time.time_ns()), source=path)
+        with closing(sqlite3.connect(path)) as db, db:
             db.executescript(
                 """create table if not exists app_state(
                     key text primary key,
@@ -424,6 +435,7 @@ def add(db, x, force=False):
 
 
 def init():
+    _recover_vault()
     with closing(sqlite3.connect(DB)) as db:
         v = db.execute("pragma user_version").fetchone()[0]
         if v > schema:
@@ -465,8 +477,11 @@ def safe(s):
 def write(p, s):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix("." + uid() + ".tmp")
-    tmp.write_bytes(s.encode())
-    tmp.replace(p)
+    try:
+        tmp.write_bytes(s.encode())
+        tmp.replace(p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read(p):
@@ -552,7 +567,12 @@ def _context(x, docs, targets, backlinks=True):
     if x.get("quote"):
         end += "> " + x["quote"].replace("\n", "\n> ") + "\n\n"
     if x.get("chapter"):
-        end += f"[{x.get('chapterTitle', '阅读')}]({BASE}/#{x['chapter']})\n\n"
+        target = x["chapter"]
+        title = x.get("chapterTitle", "阅读")
+        if isinstance(x.get("pdfBoxes"), list) or isinstance(x.get("pdfRect"), list):
+            target += "?mark=" + x["id"]
+            title = title.replace("[", "［").replace("]", "］").replace("\n", " ")
+        end += f"[{title}]({BASE}/#{target})\n\n"
     seen = set()
     for link in x.get("links", []) or []:
         y = docs.get(link["id"])
@@ -824,6 +844,8 @@ def sync(db, decision):
     tracked = {k: (VAULT / p, h, r) for k, p, h, r in db.execute("select * from files")}
     generated = dict(db.execute("select * from generated"))
     previous_context = dict(db.execute("select id,hash from sync_context"))
+    db.execute("create table if not exists detached_notes(id text primary key)")
+    detached = {row[0] for row in db.execute("select id from detached_notes")}
     found = {}
     issues = []
     conflicts = []
@@ -888,7 +910,7 @@ def sync(db, decision):
                 )
             ]
     for k, items in found.items():
-        if k not in docs:
+        if k not in docs and k not in detached:
             issues.append("未知 ID，保留 " + str(items[0][0]))
     targets = {k: v[0][0] for k, v in found.items() if len(v) == 1}
     active = {}
@@ -1092,6 +1114,11 @@ def _safe_zip_rel(raw):
     return "/".join(parts)
 
 
+def _check_backup_dir(directory):
+    if directory.resolve().is_relative_to(VAULT.resolve()):
+        raise ValueError("请将备份目录放在知识库目录之外，避免恢复时丢失备份")
+
+
 def _archive_vault(dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if VAULT.exists():
@@ -1100,37 +1127,121 @@ def _archive_vault(dst):
         dst.mkdir(parents=True, exist_ok=True)
 
 
-def _replace_vault(src):
-    VAULT.mkdir(parents=True, exist_ok=True)
-    for child in list(VAULT.iterdir()):
-        if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-    if src.is_dir():
-        for item in src.rglob("*"):
-            rel = item.relative_to(src)
-            target = VAULT / rel
-            if item.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, target)
+def _prepare_restore(path, receipt=None):
+    # Finish every upgrade and reset on the staged copy, never on the live DB.
+    verify(path)
+    upgrade_db(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        imports.init(db)
+        db.execute("update files set rev=-1")
+        if receipt:
+            db.execute("create table if not exists vault_restore(token text not null)")
+            db.execute("delete from vault_restore")
+            db.execute("insert into vault_restore values(?)", (receipt,))
+    verify(path)
 
 
-def _backup_listing():
+def _recover_vault():
+    # A process exit can fall between the two folder renames and the atomic
+    # SQLite commit. The receipt travels in that same commit.
+    pending = DATA / "vault-restore.pending"
+    if not pending.exists():
+        return
+    token = read(pending).strip()
+    if not re.fullmatch("[0-9a-f]{32}", token):
+        raise ValueError("知识库恢复标记异常，请检查备份与 " + str(pending))
+    previous = VAULT.with_name("vault-previous-" + token)
+    if previous.exists():
+        if not DB.is_file():
+            raise ValueError("恢复期间数据库丢失，原知识库在 " + str(previous))
+        with closing(sqlite3.connect(DB)) as db:
+            committed = db.execute("select 1 from sqlite_master where type='table' "
+                                   "and name='vault_restore'").fetchone() and db.execute(
+                "select 1 from vault_restore where token=?", (token,)).fetchone()
+        if not committed:
+            if VAULT.exists():
+                VAULT.rename(VAULT.with_name("vault-interrupted-" + token))
+            previous.rename(VAULT)
+    # On interrupted runs retain any displaced directory for inspection.
+    pending.unlink()
+
+
+def _install_restore(path, incoming=None, token=None):
+    _check_backup_dir(config())
+    stamp = str(time.time_ns())
+    moving = incoming is not None
+    backup(("before-import-" if moving else "before-restore-") + stamp)
+    if moving:
+        if VAULT.is_symlink() or getattr(VAULT, "is_junction", lambda: False)():
+            raise ValueError("知识库为目录链接，请先将知识库移回本机目录")
+        pending = DATA / "vault-restore.pending"
+        if pending.exists():
+            raise ValueError("上次迁移未完成，请重启阅读器后重试")
+        previous = VAULT.with_name("vault-previous-" + token)
+        _archive_vault(config() / ("vault-before-import-" + stamp))
+    paused = read_schedule()["restored"]
+    write_schedule({"restored": True})
+    try:
+        if moving:
+            write(pending, token)
+            VAULT.rename(previous)
+            incoming.rename(VAULT)
+        _copy_database(path, DB)
+    except Exception:
+        if moving:
+            try:
+                if previous.exists():
+                    if not incoming.exists():
+                        VAULT.rename(incoming)
+                    previous.rename(VAULT)
+                pending.unlink(missing_ok=True)
+            except OSError as error:
+                raise OSError("请关闭占用知识库的应用并重启阅读器，原目录在 " + str(previous)) from error
+        if not paused:
+            write_schedule({"restored": False})
+        raise
+    if moving:
+        # The snapshot and its vault archive are already complete. Failure to
+        # remove redundant files must not report a committed import as failed.
+        try:
+            pending.unlink()
+            shutil.rmtree(previous)
+        except OSError:
+            pass
+
+
+def _backup_listing(verified=None):
     base = config()
     base.mkdir(parents=True, exist_ok=True)
+    record = DATA / "last-verified.json"
+    if verified:
+        stat = verified.stat()
+        proof = dict(path=str(verified), size=stat.st_size, modified=str(stat.st_mtime_ns),
+                     at=int(time.time() * 1000))
+        write(record, dump(proof))
+    else:
+        try:
+            proof = json.loads(read(record))
+            if not isinstance(proof, dict):
+                proof = {}
+        except (OSError, ValueError):
+            proof = {}
+    entries, last = [], None
+    for path in base.iterdir():
+        if path.suffix.lower() not in (".db", ".zip") or not path.is_file():
+            continue
+        stat = path.stat()
+        entries.append((stat.st_mtime_ns, path.name, stat.st_size))
+        if (str(path) == proof.get("path") and proof.get("modified") == str(stat.st_mtime_ns)
+                and proof.get("size") == stat.st_size and type(proof.get("at")) is int):
+            last = dict(name=path.name, at=proof["at"])
+    entries.sort(reverse=True)
     return {
         "path": str(base),
-        "files": [
-            p.name
-            for p in sorted(base.glob("*.db"), key=lambda p: -p.stat().st_mtime)
-        ],
-        "portables": [
-            p.name
-            for p in sorted(base.glob("*.zip"), key=lambda p: -p.stat().st_mtime)
-        ],
+        "files": [name for _, name, _ in entries if name.lower().endswith(".db")],
+        "portables": [name for _, name, _ in entries if name.lower().endswith(".zip")],
+        "sizes": {name: size for _, name, size in entries},
+        "lastVerified": last,
         "vault": str(VAULT),
     }
 
@@ -1211,20 +1322,9 @@ def import_portable_zip(zip_path):
                         dst_f.write(chunk)
             if not got_db or not tmp_db.is_file():
                 raise ValueError("迁移包缺少有效的数据库文件")
-            verify(tmp_db)
-            stamp = str(time.time_ns())
-            backup("before-import-" + stamp)
-            _archive_vault(config() / ("vault-before-import-" + stamp))
-            with closing(sqlite3.connect(tmp_db)) as src_db, closing(
-                sqlite3.connect(DB)
-            ) as dst_db:
-                src_db.backup(dst_db)
-            with closing(sqlite3.connect(DB)) as dst_db, dst_db:
-                imports.init(dst_db)
-                dst_db.execute("update files set rev=-1")
-            upgrade_db()
-            _replace_vault(tmp_vault)
-            write_schedule({"restored": True})
+            token = uid()
+            _prepare_restore(tmp_db, token)
+            _install_restore(tmp_db, tmp_vault, token)
             _schedule_meta["conflicts"] = []
             _schedule_meta["issues"] = []
             _last_sync = None
@@ -1250,9 +1350,85 @@ def import_portable_zip(zip_path):
     )
 
 
+def delete_book(a):
+    key = a.get("id", "")
+    if not re.fullmatch(r"b[a-f0-9]{32}", key):
+        raise ValueError("仅可删除导入的图书")
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("select stamp from books where id=?", (key,)).fetchone()
+        if not row or not row[0] or row[0] != a.get("previous"):
+            raise ValueError("图书已变更，请刷新后重试")
+        docs = latest(db)
+        layers = {k for k, d in docs.items() if d["kind"] == "layer" and d.get("scope") == key}
+        removed = layers | {k for k, d in docs.items()
+                            if d["kind"] == "note" and d.get("layer") in layers}
+        updates = []
+        if any(docs[k].get("locked") for k in layers):
+            raise ValueError("请先解锁本书图层再删除")
+        for k, doc in docs.items():
+            if k in removed or doc["kind"] not in ("note", "concept"):
+                continue
+            links = doc.get("links") or []
+            kept = [link for link in links if link.get("id") not in removed]
+            if len(kept) != len(links):
+                if docs.get(doc.get("layer"), {}).get("locked"):
+                    raise ValueError("其他书籍的锁定图层关联了本书，请先解锁关联图层")
+                updates.append(dict(doc, links=kept))
+        snapshot = backup("before-delete-" + str(time.time_ns()))
+        for doc in updates:
+            add(db, doc)
+        # Retain only the identities of previously exported notes, never their content.
+        db.execute("create table if not exists detached_notes(id text primary key)")
+        db.executemany("insert or ignore into detached_notes select id from files where id=?",
+                       [(k,) for k in removed - layers])
+        tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+        for table in ("files", "sync_context", "versions"):
+            if table in tables:
+                db.executemany(f"delete from {table} where id=?", [(k,) for k in removed])
+        for table in ("chapters", "epub_images", "epub_originals", "pdf_chunks", "pdf_positions"):
+            if table in tables:
+                db.execute(f"delete from {table} where book=?", (key,))
+        db.execute("delete from books where id=?", (key,))
+
+        state = read_state(db)
+        prefix = key + "_"
+
+        def prune(values):
+            for cid in list(values):
+                if cid.startswith(prefix):
+                    del values[cid]
+
+        prune(state["progress"])
+        for day in state["reading_log"].values():
+            prune(day)
+        state["favorites"] = [c for c in state["favorites"] if not c.startswith(prefix)]
+        state["layer_orders"].pop(key, None)
+        last = state["last_read"]
+        last["byBook"].pop(key, None)
+        if last["global"].startswith(prefix):
+            last["global"] = ""
+        for nodes in state["graph_layouts"].values():
+            for node in removed.intersection(nodes):
+                del nodes[node]
+        for name, value in state.items():
+            db.execute(
+                "update app_state set val=?1,updated_at=?2 where key=?3 and val<>?1",
+                (dump(value), int(time.time() * 1000), name),
+            )
+    return {"backup": snapshot}
+
+
 def api(a):
     global EPOCH, _last_sync
     op = a["op"]
+    if (a.get("epoch") and a["epoch"] != EPOCH and
+            op in ("state_set", "save", "sync", "delete_book", "archive", "metadata",
+                   "upgrade", "update", "import", "pdf_import", "pdf_position", "restore", "import_portable")):
+        raise ValueError("书库已变更，请保留未提交的编辑并刷新页面")
+    if op.startswith("pdf_"):
+        with closing(sqlite3.connect(DB)) as db, db:
+            return pdf_store.handle(db, a, add, backup)
     if op == "state_set":
         mode = a.get("mode")
         return state_set(a.get("patch"), "replace" if mode is None else mode)
@@ -1278,6 +1454,10 @@ def api(a):
             except (OSError, ValueError, sqlite3.Error):
                 pass
         return {"schedule": schedule_status()}
+    if op == "delete_book":
+        result = delete_book(a)
+        EPOCH = uuid.uuid4().hex
+        return result
     if op == "repo":
         return imports.stage_repo(a["url"])
     if op in ("import", "preview_epub", "upgrade", "update", "metadata", "archive"):
@@ -1285,7 +1465,7 @@ def api(a):
             return imports.save_book(db, a, add, backup)
     if op == "search":
         with closing(sqlite3.connect(DB)) as db:
-            return library.query(ROOT, a, db, imports.catalog(db))
+            return library.query(ROOT, a, db)
     if op == "epub_image":
         with closing(sqlite3.connect(DB)) as db:
             row = db.execute("SELECT uri FROM epub_images WHERE book=? AND digest=?", (a["book"],a["digest"])).fetchone()
@@ -1304,18 +1484,15 @@ def api(a):
         return result
     if op in ("verify", "restore"):
         p = config() / a["name"]
-        if p.parent != config() or p.suffix != ".db" or not p.is_file():
+        if p.parent != config() or p.suffix.lower() != ".db" or not p.is_file():
             raise ValueError("无效备份")
         verify(p)
         if op == "restore":
-            backup("before-restore-" + str(time.time_ns()))
-            with closing(sqlite3.connect(p)) as src, closing(sqlite3.connect(DB)) as dst:
-                src.backup(dst)
-            with closing(sqlite3.connect(DB)) as dst, dst:
-                imports.init(dst)
-                dst.execute("update files set rev=-1")
-            upgrade_db()
-            write_schedule({"restored": True})
+            with tempfile.TemporaryDirectory(prefix="ism-restore-", dir=DATA) as tmp:
+                staged = Path(tmp) / "restore.db"
+                _copy_database(p, staged)
+                _prepare_restore(staged)
+                _install_restore(staged)
             _schedule_meta["conflicts"] = []
             _schedule_meta["issues"] = []
             _last_sync = None
@@ -1323,60 +1500,74 @@ def api(a):
     if op == "import_portable":
         name = a.get("name") or ""
         p = config() / name
-        if p.parent != config() or p.suffix != ".zip" or not p.is_file():
+        if p.parent != config() or p.suffix.lower() != ".zip" or not p.is_file():
             raise ValueError("无效迁移包")
         return import_portable_zip(p)
     if op == "portable":
         name = "portable-" + str(time.time_ns())
-        snap = config() / backup(name)
-        if not a.get("includeOriginals"):
-            with closing(sqlite3.connect(snap)) as copy:
-                copy.execute("DROP TABLE IF EXISTS epub_originals")
-                copy.commit()
-                copy.execute("VACUUM")
-        dst = snap.with_suffix(".zip")
-        manifest = {
-            "format": "study-portable-2",
-            "source": "web",
-            "schema": schema,
-            "createdAt": int(time.time() * 1000),
-            "dbPath": "data/ismism.db",
-            "vaultPath": "vault",
-        }
-        with zipfile.ZipFile(dst, "x", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("manifest.json", dump(manifest))
-            z.write(snap, "data/ismism.db")
-            for f in [
-                ROOT / "template.html",
-                ROOT / "启动阅读器.bat",
-                ROOT / "使用说明.md",
-                APP / "server.py",
-                APP / "library.py",
-                APP / "imports.py",
-                *(
-                    p
-                    for p in (APP / "python_lib").rglob("*")
-                    if "__pycache__" not in p.parts
-                ),
-                *APP.glob("modules/*.js"),
-                *APP.glob("styles/*.css"),
-                APP / "reader.js",
-                APP / "reader.css",
-                *APP.glob("vendor/*"),
-                *ROOT.glob("ismism-*/*.html"),
-            ]:
-                if f.is_file():
-                    z.write(f, f.relative_to(ROOT))
-            for f in VAULT.rglob("*"):
-                if (
-                    f.is_file()
-                    and under(f)
-                    and not f.resolve().is_relative_to(config().resolve())
-                ):
-                    z.write(f, Path("vault") / f.relative_to(VAULT))
-        with zipfile.ZipFile(dst) as z:
-            if z.testzip():
-                raise ValueError("压缩包校验失败")
+        directory = config()
+        _check_backup_dir(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        dst = directory / (name + ".zip")
+        with tempfile.TemporaryDirectory(prefix="ism-export-", dir=directory) as tmp:
+            snap = Path(tmp) / backup(name, directory=Path(tmp))
+            if not a.get("includeOriginals"):
+                with closing(sqlite3.connect(snap)) as copy:
+                    copy.execute("DROP TABLE IF EXISTS epub_originals")
+                    copy.commit()
+                    copy.execute("VACUUM")
+            part = snap.with_suffix(".part")
+            manifest = {
+                "format": "study-portable-2",
+                "source": "web",
+                "schema": schema,
+                "createdAt": int(time.time() * 1000),
+                "dbPath": "data/ismism.db",
+                "vaultPath": "vault",
+            }
+            with zipfile.ZipFile(part, "x", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("manifest.json", dump(manifest))
+                z.write(snap, "data/ismism.db")
+                # Bundle only the Markdown parser and its license, even for system installs.
+                parser = Path(imports.mistune.__file__).parent
+                for module in parser.rglob("*.py"):
+                    z.write(module, Path("app/python_lib/mistune") / module.relative_to(parser))
+                dist = parser.parent / ("mistune-" + imports.mistune.__version__ + ".dist-info")
+                for license_file in dist.glob("licenses/*"):
+                    if license_file.is_file():
+                        z.write(license_file, Path("app/python_lib") / license_file.relative_to(parser.parent))
+                for f in [
+                    ROOT / "template.html",
+                    ROOT / "启动阅读器.bat",
+                    ROOT / "使用说明.md",
+                    ROOT / "requirements.txt",
+                    APP / "server.py",
+                    APP / "library.py",
+                    APP / "imports.py",
+                    APP / "pdf_store.py",
+                    *(APP / "public/pdfjs").rglob("*"),
+                    *APP.glob("modules/*.js"),
+                    *APP.glob("styles/*.css"),
+                    APP / "reader.js",
+                    APP / "reader.css",
+                    *APP.glob("vendor/*"),
+                    *ROOT.glob("ismism-*/*.html"),
+                ]:
+                    if f.is_file():
+                        z.write(f, f.relative_to(ROOT))
+                for f in VAULT.rglob("*"):
+                    if f.is_file() and under(f):
+                        z.write(f, Path("vault") / f.relative_to(VAULT))
+            with zipfile.ZipFile(part) as z:
+                data = [i for i in z.infolist() if i.filename == "data/ismism.db" or i.filename.startswith("vault/")]
+                if len(data) > PORTABLE_MAX_ENTRIES:
+                    raise ValueError("迁移包数据条目超过上限，请先使用数据库备份")
+                size = sum(i.file_size for i in data)
+                if part.stat().st_size > PORTABLE_MAX_BYTES or size > PORTABLE_MAX_BYTES:
+                    raise ValueError("迁移包或解压数据超过 512 MiB，请先使用数据库备份")
+                if z.testzip():
+                    raise ValueError("压缩包校验失败")
+            part.replace(dst)
         return {"path": str(dst), "name": dst.name, "manifest": manifest}
     if op == "backup":
         backup("manual-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
@@ -1384,11 +1575,11 @@ def api(a):
         p = Path(a["path"])
         if not p.is_absolute():
             raise ValueError("请使用绝对路径")
-        p.mkdir(parents=True, exist_ok=True)
+        _check_backup_dir(p)
+        backup("manual-" + str(time.time_ns()), directory=p)
         write(DATA / "backup-path.txt", str(p))
-        backup("manual-" + str(time.time_ns()))
     if op in ("list", "backup", "path", "verify"):
-        return dict(schedule=schedule_status(), **_backup_listing())
+        return dict(schedule=schedule_status(), **_backup_listing(p if op == "verify" else None))
     with closing(sqlite3.connect(DB)) as db, db:
         extra = {}
         if op == "save":
@@ -1505,7 +1696,7 @@ function art(v){
  }
  return `<svg viewBox="0 0 200 253" fill="none" stroke="currentColor" stroke-width=".65" opacity=".76">${v===0?'<circle cx="144" cy="136" r="23" fill="currentColor"/>':''}${lines}</svg>`;
 }
-function mark(c){return `<button type="button" title="收藏章节" aria-pressed="${fav.includes(c.id)}" class="tool ${fav.includes(c.id)?'active':''}" onclick="toggle(this,'${c.id}')">${icon('star')}</button>`}
+function mark(c){return `<button type="button" title="${bookFor(c.id)?.pdf?'收藏本页':'收藏章节'}" aria-pressed="${fav.includes(c.id)}" class="tool ${fav.includes(c.id)?'active':''}" onclick="toggle(this,'${c.id}')">${icon('star')}</button>`}
 function show(type){
  mode=type;if(input)input.hidden=type!=='search';if(input)input.value='';
  $('#caption').textContent=type==='marks'?'我的收藏':type==='toc'?books[vol].name+' · 目录':'';
@@ -1531,13 +1722,16 @@ write_lock = threading.RLock()
 
 STYLES = [
     APP / "styles" / (name + ".css")
-    for name in ("tokens", "base", "layout", "components")
+    for name in ("tokens", "base", "layout", "components", "pdf")
 ]
 
 SCRIPTS = [APP / "vendor/markdown-it.min.js", APP / "reader.js"] + [
     APP / "modules" / (name + ".js")
     for name in (
         "epub",
+        "pdf-text",
+        "pdf",
+        "pdf-view",
         "navigation",
         "knowledge",
         "experience",
@@ -1612,6 +1806,13 @@ class Handler(BaseHTTPRequestHandler):
                     header, blob = row[0].split(",", 1)
                     return self.send(base64.b64decode(blob), header.split(";")[0][5:])
             return self.send_error(404)
+        if path.startswith("/pdfjs/"):
+            root = (APP / "public/pdfjs").resolve()
+            asset = (root / path[7:]).resolve()
+            if not asset.is_relative_to(root) or not asset.is_file():
+                return self.send_error(404)
+            mime = {".js": "application/javascript", ".wasm": "application/wasm"}
+            return self.send(asset.read_bytes(), mime.get(asset.suffix, "application/octet-stream"))
         if path == "/bundle.js":
             return self.asset(None)
         if path == "/":
@@ -1673,6 +1874,8 @@ class Handler(BaseHTTPRequestHandler):
                         out.write(chunk)
                         remaining -= len(chunk)
                 with write_lock:
+                    if self.headers.get("X-Study-Epoch", EPOCH) != EPOCH:
+                        raise ValueError("书库已变更，请刷新页面后重新导入")
                     data = import_portable_zip(tmp_path)
                 self.send(dump(data).encode())
             except (
@@ -1707,6 +1910,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 with write_lock:
                     data = api(args)
+            if isinstance(data, bytes):
+                return self.send(data, "application/octet-stream")
             self.send(dump(data).encode())
         except (
             ValueError,
@@ -1730,7 +1935,13 @@ if __name__ == "__main__":
         else:
             raise
     else:
+        if PORT == 0:
+            PORT = server.server_port
+            HOST = f"127.0.0.1:{PORT}"
+            BASE = "http://" + HOST
         init()
+        if os.getenv("ISM_HOME") and os.getenv("ISM_PORT") == "0":
+            print(BASE, flush=True)
         server.timeout = 2
         if not os.getenv("ISM_HOME"):
             threading.Thread(target=webbrowser.open, args=(BASE,), daemon=True).start()

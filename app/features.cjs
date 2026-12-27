@@ -1,28 +1,14 @@
-const pw = require("playwright-core"),
-  fs = require("fs"),
-  assert = require("assert"),
-  path = require("path");
-const dir = fs.mkdtempSync(path.join(process.env.TEMP, "ism-check"));
-let proc = require("child_process").spawn(
-  process.env.USERPROFILE +
-    "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
-  ["app/server.py"],
-  { env: { ...process.env, ISM_PORT: 18765, ISM_HOME: dir } },
-);
-proc.stderr.on("data", (d) => {
-  if (!String(d).includes("200")) console.log(String(d));
-});
-(async () => {
-  let b = await pw.chromium.launch({ channel: "chrome" });
-  try {
+const { runWeb } = require("./web-fixture.cjs");
+const assert = require("node:assert");
+
+runWeb(async (b, base, dir) => {
     let p = await b.newPage({
       viewport: { width: 1440, height: 940 },
       deviceScaleFactor: 0.62,
     });
     p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => console.log("ERROR", e.stack));
-    await p.waitForTimeout(1400);
-    await p.goto("http://127.0.0.1:18765");
+    await p.goto(base);
     const ev = (fn) => p.evaluate(fn),
       click = (s) => p.locator(s).first().click(),
       wait = (s) => p.waitForSelector(s),
@@ -142,12 +128,7 @@ proc.stderr.on("data", (d) => {
     console.log(
       "undo reload, concept graph, layer recycle, time restore, statistics passed",
     );
-  } finally {
-    await b.close();
-    proc.kill();
-  }
-})().catch((e) => {
+}).catch((e) => {
   console.error(e);
-  proc.kill();
   process.exitCode = 1;
 });

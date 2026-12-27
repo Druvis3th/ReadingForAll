@@ -1,0 +1,2 @@
+app/public/pdfjs/** -text -diff
+desktop/tests/fixtures/*.pdf -text -diff

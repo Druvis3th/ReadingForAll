@@ -49,28 +49,34 @@ function snapshot(time:number){
 }
 const preview=computed(()=>snapshot(t.value))
 const tally=computed(()=>app.notes.filter(x=>x.kind==='note'&&app.visible(x)))
+const viewingPdf=computed(()=>!!app.by[app.key()]?.book.pdf)
 const prefsFields=[['字号','size',14,36,1],['字重','weight',300,900,100],['行距','line',1.2,2.8,.05],['字距','space',0,5,.25],['段距','gap',0,3,.1],['宽度','width',460,1300,10],['历史层 %','fade',10,100,1],['高亮强度 %','strength',10,100,1]] as const
 const fontFields=[['正文','font'],['标题','heading'],['界面','ui']] as const
 const tintKeys=['paper','ink','tone','rail']
 const schedule=ref({...app.schedule})
-const backup=ref<{files:string[];portables:string[];path:string;vault:string}>({files:[],portables:[],path:'',vault:''})
+type BackupList={files:string[];portables:string[];path:string;vault:string;sizes:Record<string,number>;lastVerified?:{name:string;at:number}}
+const backup=ref<BackupList>({files:[],portables:[],path:'',vault:'',sizes:{}})
+function sizeLabel(file:string){
+ const n=backup.value.sizes[file]
+ return n<1024?n+' B':n<1048576?Math.ceil(n/1024)+' KiB':(n/1048576).toFixed(2)+' MiB'
+}
 const portableBusy=ref(false)
 const currentConflict=computed(()=>app.conflicts[0])
 const merged=ref(''),mergeTitle=ref('')
 watch(currentConflict,conflict=>{if(conflict){merged.value=app.docs[conflict.id]?.text||'';mergeTitle.value=app.docs[conflict.id]?.title||''}},{immediate:true})
 function resolve(use:string){return app.sync({...currentConflict.value,use,text:merged.value,title:mergeTitle.value})}
 async function settings(op='list',file=''){
- if(op==='restore'&&!confirm('恢复数据库会回退到此备份。恢复前将自动备份，自动同步暂停到下次手动检查。'))return
- const result=await call<{files:string[];portables?:string[];path:string;vault:string}>({op,name:file})
+ if(op==='restore'&&!confirm('恢复至 '+file+'？仅替换数据库，保留当前知识库文件。恢复前将自动备份，自动同步暂停到下次手动检查。'))return
+ const result=await call<BackupList>({op,name:file})
  if(op==='restore'){sessionStorage.clear();location.reload();return}
- backup.value={files:result.files||[],portables:result.portables||[],path:result.path||'',vault:result.vault||''}
+ backup.value=result
  hint.value=op==='verify'?'校验通过':op==='backup'?'备份成功':''
 }
 async function changeBackupPath(){
  const next=prompt('输入本地或同步盘的绝对路径作为备份目录',backup.value.path)?.trim()
  if(!next)return
- const result=await call<{files:string[];portables?:string[];path:string;vault:string}>({op:'path',path:next})
- backup.value={files:result.files||[],portables:result.portables||[],path:result.path||'',vault:result.vault||''}
+ const result=await call<BackupList>({op:'path',path:next})
+ backup.value=result
  hint.value='已更换备份目录并生成即时快照'
 }
 const includeOriginals=ref(false)
@@ -198,10 +204,10 @@ async function find(){
  if(version===seq)hits.value=result
 }
 watch([q,type,v,filterBooks,layer,start,end],()=>{if(name!=='search')return;seq++;offset.value=0;clearTimeout(delay);delay=window.setTimeout(find,125)},{deep:true})
-function visit(k:string,n:number){
+function visit(k:string,n:number,annotate=false){
  put('recentQ',[q.value,...recent.value.filter(v=>v!==q.value)].slice(0,12))
  app.go(k,app.ws.active)
- app.jumpTarget={i:app.ws.active,term:q.value.trim(),index:n,time:Date.now()}
+ app.jumpTarget={i:app.ws.active,term:q.value.trim(),index:n,annotate,time:Date.now()}
 }
 function page(step:number){offset.value+=step;find();el.value!.scrollTop=0}
 function total(s:Record<string,number>){return Object.values(s).reduce((n,x)=>n+x,0)}
@@ -238,13 +244,18 @@ const quickCommands=computed(()=>[
 const activeCmd=ref(0)
 watch([q,type,hits,matches,excerpts],()=>{activeCmd.value=0})
 function onSearchKey(e:KeyboardEvent){
- if(name!=='search')return
+ if(name!=='search'||e.isComposing||(e.target as HTMLElement).id!=='find')return
  if(!['ArrowDown','ArrowUp','Enter'].includes(e.key))return
  const items=Array.from(el.value?.querySelectorAll<HTMLElement>('.cmdItem, .match')||[])
  if(!items.length)return
  if(e.key==='ArrowDown'){e.preventDefault();activeCmd.value=(activeCmd.value+1)%items.length;items[activeCmd.value]?.scrollIntoView({block:'nearest'})}
  else if(e.key==='ArrowUp'){e.preventDefault();activeCmd.value=(activeCmd.value-1+items.length)%items.length;items[activeCmd.value]?.scrollIntoView({block:'nearest'})}
- else if(e.key==='Enter'){e.preventDefault();items[Math.min(activeCmd.value,items.length-1)]?.click()}
+ else if(e.key==='Enter'){
+   e.preventDefault()
+   const item=items[Math.min(activeCmd.value,items.length-1)]
+   if(e.shiftKey&&item?.dataset.hit)visit(item.dataset.hit,Number(item.dataset.occurrence),true)
+   else item?.click()
+ }
 }
 function pickTheme(i:number){
  p.mode='manual'
@@ -253,6 +264,8 @@ function pickTheme(i:number){
 }
 const shortcutRows=[
  ['Ctrl + K / /','打开命令与全局检索'],
+ ['Shift + Enter','为选中的原文搜索结果添加注释'],
+ ['Ctrl + Enter','在笔记正文中保存'],
  ['Alt + 1','开关左侧目录栏'],
  ['Alt + 2','开关右侧注释 / 图层栏'],
  ['Alt + F','切换专注模式'],
@@ -267,26 +280,34 @@ const isCommand=computed(()=>name==='search')
 const isWide=computed(()=>['notes','concepts','graph','timeline','sync','stats','settings'].includes(name))
 
 onMounted(()=>{el.value?.showModal();if(name==='settings'){settings();app.refreshProtocol().catch(()=>{})}if(name==='rematch')rematch()
- if(name==='search'){find();document.querySelector<HTMLInputElement>('#find')?.focus()}})
+ if(name==='search'){find();document.querySelector<HTMLInputElement>('#find')?.focus()}
+ if(name==='edit')document.querySelector<HTMLTextAreaElement>('#text')?.focus()
+})
+function saveFromKeyboard(e:KeyboardEvent){
+ if(e.isComposing||!e.ctrlKey||e.key!=='Enter')return
+ e.preventDefault()
+ if(!e.repeat)(e.target as HTMLTextAreaElement).form?.requestSubmit()
+}
 onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 </script>
 <template>
-<dialog id="panel" ref="el" :closedby="['details','search','stats','compare','favorites','notes','concepts','appearance','graph','settings'].includes(name)?'any':'closerequest'" :class="{appearanceDrawer:name==='appearance',sideDrawer:isDrawer,commandPalette:isCommand,wideModal:isWide}" @close="app.close()" @keydown="onSearchKey">
-<div class="heading flex"><h2>{{titles[name]}}</h2><button class="push tool closeBtn" aria-label="关闭" title="关闭 (Esc)" @click="app.close()"><X/></button></div>
+<dialog id="panel" ref="el" aria-labelledby="panelTitle" :closedby="['details','search','stats','compare','favorites','notes','concepts','appearance','graph','settings'].includes(name)?'any':'closerequest'" :class="{appearanceDrawer:name==='appearance',sideDrawer:isDrawer,commandPalette:isCommand,wideModal:isWide}" @close="app.close()" @keydown="onSearchKey">
+<div class="heading flex"><h2 id="panelTitle">{{titles[name]}}</h2><button class="push tool closeBtn" aria-label="关闭" title="关闭 (Esc)" @click="app.close()"><X/></button></div>
 <p class="warn" role="status" v-if="app.message||hint">{{app.message||hint}}</p>
 <form v-if="name==='rename'" @submit.prevent="saveName"><input id="newName" maxlength="32" v-model="title" required><div class="actions"><button class="pill">保存</button><button type="button" @click="title='我的书房'">恢复默认</button></div></form>
 <BookForm v-else-if="name==='import'||name==='manage'"/>
 <template v-else-if="name==='details'">
 <small class="dim">{{[book.series,book.author,book.publisher,book.category,book.tags,book.status].filter(Boolean).join(' · ')}}</small>
 <div class="actions"><button class="pill" @click="app.go(lib.lastFor(book.slug)||book.chapters[0].id)">{{lib.lastFor(book.slug)?'继续阅读':'开始阅读'}}</button><button v-if="book.scope" @click="app.open('manage',id)">管理图书</button></div>
+<p v-if="book.pdf" class="dim">PDF · {{book.chapters.length}} 页 · {{book.pdf.readable}} 页可搜索 · {{(book.pdf.size/1048576).toFixed(2)}} MiB</p>
 <label v-if="book.epub"><input type="checkbox" :checked="originalLayout(book.slug)" @change="toggleLayout(book.slug,($event.target as HTMLInputElement).checked,call)">保留原书排版</label>
 <EpubToc v-if="book.epub?.toc.length" :book="book" @select="(id, anchor) => app.epubGo(id, anchor, 0)"/>
-<template v-else><div class="row" v-for="(c,i) in book.chapters" :key="c.id"><small class="dim">{{i+1}}</small><a @click="app.go(c.id)">{{c.title}}</a><button class="tool" :class="{active:app.favorites.includes(c.id)}" title="收藏章节" @click="app.favorite(c.id)"><Bookmark/></button></div></template>
+<template v-else><div class="row" v-for="(c,i) in book.chapters" :key="c.id"><small class="dim">{{i+1}}</small><a @click="app.go(c.id)">{{c.title}}</a><button class="tool" :class="{active:app.favorites.includes(c.id)}" :title="book.pdf?'收藏本页':'收藏章节'" @click="app.favorite(c.id)"><Bookmark/></button></div></template>
 </template>
-<template v-else-if="name==='compare'"><input id="chooseTitle" placeholder="书名或作者" v-model="q"><div id="compareBooks"><button v-for="n in lib.books.filter(n=>!n.archived&&[n.name,n.author].join(' ').toLowerCase().includes(needle))" :key="n.slug" class="match" @click="app.go(n.chapters.find(c=>c.id===lib.lastFor(n.slug))?.id||n.chapters[0].id,1)">{{n.name}} · {{n.chapters.length}} 章</button></div></template>
+<template v-else-if="name==='compare'"><input id="chooseTitle" placeholder="书名或作者" v-model="q"><div id="compareBooks"><button v-for="n in lib.books.filter(n=>!n.archived&&[n.name,n.author].join(' ').toLowerCase().includes(needle))" :key="n.slug" class="match" @click="app.go(n.chapters.find(c=>c.id===lib.lastFor(n.slug))?.id||n.chapters[0].id,1)">{{n.name}} · {{n.chapters.length}} {{n.pdf?'页':'章'}}</button></div></template>
 <template v-else-if="name==='favorites'"><div class="row" v-for="c in app.chapters.filter(x=>app.favorites.includes(x.id))" :key="c.id"><a @click="app.go(c.id,app.ws.active)">{{c.book.name}} · {{c.title}}</a><button @click="app.favorite(c.id)">取消收藏</button></div><p v-if="!app.favorites.length" class="empty dim">暂无收藏</p></template>
 <template v-else-if="['notes','concepts','search'].includes(name)">
-<input id="find" maxlength="160" :placeholder="name==='search'?'输入关键词搜索全文、摘录、笔记、概念或 #标签（↑↓ 选择，Enter 跳转）':'搜索原文、笔记、概念和标签'" v-model="q">
+<input id="find" aria-label="输入检索词" maxlength="160" :placeholder="name==='search'?'输入关键词搜索全文、摘录、笔记、概念或 #标签（↑↓ 选择，Enter 跳转）':'搜索原文、笔记、概念和标签'" v-model="q">
 <div class="actions findTabs" v-if="name==='search'"><button v-for="n in ['全部','原文','摘录','注释','概念','标签']" :key="n" :class="{chip:type===n}" @click="type=n">{{n}}</button></div>
 <div class="actions findFilters">
 <Picker v-model="v" searchable aria-label="图书" :options="[{value:'',label:'全部图书'},...bookOptions.map(o=>({value:String(o.i),label:o.n.name}))]"/>
@@ -310,7 +331,8 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <template v-else>
 <p class="dim" v-if="name==='search'">{{hits.total}} 处原文 · {{matches.length}} 条笔记与概念</p>
 <div id="cards"><template v-for="d in matches" :key="d.id"><div v-if="d.deleted" class="card">{{d.title}} <button @click="recover(d)">恢复</button></div><Note v-else :item="d"/></template></div>
-<button class="match" v-for="(hit,idx) in hits.hits" :key="hit.id+'-'+hit.n" :class="{active:activeCmd===idx}" @mouseenter="activeCmd=idx" @click="visit(hit.id,hit.n)"><small>{{app.by[hit.id]?.book.name}} · {{app.title(hit.id)}}</small>{{hit.snippet}}</button>
+<p class="dim" v-if="hits.hits.length">选中原文后按 Shift + Enter 添加注释</p>
+<button class="match" v-for="(hit,idx) in hits.hits" :data-hit="hit.id" :data-occurrence="hit.n" aria-keyshortcuts="Shift+Enter" :key="hit.id+'-'+hit.n" :class="{active:activeCmd===idx}" @mouseenter="activeCmd=idx" @click="visit(hit.id,hit.n,$event.shiftKey)"><small>{{app.by[hit.id]?.book.name}} · {{app.title(hit.id)}}</small>{{hit.snippet}}</button>
 <div class="actions"><button v-if="offset" @click="page(-60)">上一页</button><button v-if="offset+60<hits.total" @click="page(60)">下一页</button></div>
 </template>
 </div></template>
@@ -319,7 +341,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <form id="editor" @submit.prevent="saveDoc">
 <blockquote v-if="x.quote">{{x.quote}}</blockquote><input id="title" placeholder="标题" required v-model="x.title">
 <div v-if="x.kind==='note'" class="actions"><small>{{app.docs[x.layer!]?.title}}</small><Picker v-model="x.color!" aria-label="高亮颜色" :options="app.colors.map(([label,col],i)=>({value:i,label,dot:col}))"/></div>
-<textarea id="text" rows="7" placeholder="支持 Markdown、[[概念]] 和 #标签" v-model="x.text"></textarea>
+<textarea id="text" aria-label="笔记正文" aria-keyshortcuts="Control+Enter" @keydown="saveFromKeyboard" rows="7" placeholder="支持 Markdown、[[概念]] 和 #标签" v-model="x.text"></textarea>
 <div class="actions"><button v-for="(e,i) in x.links" :key="i" type="button" class="chip" @click="x.links?.splice(i,1)">{{e.type}} · {{app.docs[e.id]?.title}} ×</button></div>
 <div class="actions"><Picker v-model="relation" aria-label="关系类型" :options="types.map(t=>({value:t,label:t}))"/><Picker v-model="target" searchable aria-label="关联目标" :options="[{value:'',label:'已有笔记或概念…'},...app.notes.filter(n=>n.id!==x.id&&app.visible(n)&&!app.ink(n)).map(n=>({value:n.id,label:(n.book?n.book+' · ':'')+n.title}))]"/>
 <button type="button" id="addRelationBtn" @click="addRelation">添加关联</button></div>
@@ -365,12 +387,14 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
  <p v-if="app.schedule.error" class="warn">{{app.schedule.error}}</p>
  <p class="dim">当前备份目录：{{backup.path}}</p>
  <div class="actions"><button class="pill" @click="config">保存任务设置</button><button class="chip" @click="settings('backup')">立即备份</button><button @click="changeBackupPath"><FolderOpen/> 更改目录</button></div>
- <div class="backupList"><div class="row" v-for="f of backup.files" :key="f"><span>{{f}}</span><button @click="settings('verify',f)">校验</button><button @click="settings('restore',f)">恢复</button></div></div>
+ <p class="dim">数据库快照包含书籍、批注和阅读状态。恢复快照会替换数据库，保留当前知识库文件。</p>
+ <p class="dim lastVerification" role="status">最近手动校验{{backup.lastVerified?'通过 · '+backup.lastVerified.name+' · '+date(backup.lastVerified.at):' · 暂无'}}</p>
+ <div class="backupList"><div class="row" v-for="f of backup.files" :key="f"><span>{{f}}<small class="backupSize">{{sizeLabel(f)}}</small></span><button @click="settings('verify',f)">校验</button><button @click="settings('restore',f)">恢复</button></div></div>
 </section>
 
 <section class="settingCard">
  <h3><Download/> 整库迁移与配置</h3>
- <p class="dim">标准迁移包（study-portable-2）包含 SQLite 数据库（含全部阅读进度/时长/收藏/图谱布局）与 Obsidian 知识库，支持网页版与桌面版双向互迁。</p>
+ <p class="dim">两端书库各自独立。导入整库迁移包会替换目标端数据库和 Obsidian 知识库，导入前会备份二者。PDF 原件始终随包迁移。</p>
  <div class="actions">
   <label><input type="checkbox" v-model="includeOriginals">附带已留存的 EPUB 原件</label><button class="pill" :disabled="portableBusy" @click="exportPortable"><Download/> 生成迁移包</button>
   <button class="chip" :disabled="portableBusy" @click="importPortableFromPicker"><Upload/> 选择迁移包导入</button>
@@ -378,7 +402,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
  </div>
  <div v-if="backup.portables.length" class="backupList">
   <small class="dim">备份目录中的迁移包</small>
-  <div class="row" v-for="z of backup.portables" :key="z"><span>{{z}}</span><button :disabled="portableBusy" @click="importPortableByName(z)">导入迁移包</button></div>
+  <div class="row" v-for="z of backup.portables" :key="z"><span>{{z}}<small class="backupSize">{{sizeLabel(z)}}</small></span><button :disabled="portableBusy" @click="importPortableByName(z)">导入迁移包</button></div>
  </div>
 </section>
 
@@ -416,10 +440,11 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <div class="actions"><Picker v-model="p.mode" aria-label="主题模式" :options="[{value:'manual',label:'手动主题'},{value:'system',label:'跟随系统'},{value:'time',label:'日夜定时'}]"/>
 <template v-if="p.mode==='time'">日间<input type="time" v-model="p.daytime">夜间<input type="time" v-model="p.night"></template>
 <label class="chip">导入字体<input id="fontfile" type="file" hidden @change="font" accept=".ttf,.otf,.woff,.woff2"></label></div>
-<div class="preview">哲学从追问世界开始。<br>在阅读中，重新审视熟悉的概念。</div>
-<div class="fontpick"><label v-for="[label,k] of fontFields" :key="k">{{label}}<Picker v-model="p[k]" searchable :aria-label="label" :options="[...new Set([p[k],...app.fonts])].map(f=>({value:f,label:f}))"/></label></div>
-<div class="ranges"><label v-for="[label,k,lo,hi,step] of prefsFields" :key="k">{{label}}<input type="range" :min="lo" :max="hi" :step="step" v-model.number="p[k]"><output>{{p[k]}}</output></label></div>
-<div class="actions"><label><input type="checkbox" v-model="p.indent">首行缩进</label><label><input type="checkbox" v-model="p.justify">两端对齐</label></div>
+<p v-if="viewingPdf" class="dim">PDF 保留原版排版。请在页面上方调整缩放或旋转。</p>
+<div v-else class="preview">哲学从追问世界开始。<br>在阅读中，重新审视熟悉的概念。</div>
+<div class="fontpick"><label v-for="[label,k] of viewingPdf?fontFields.filter(x=>x[1]==='ui'):fontFields" :key="k">{{label}}<Picker v-model="p[k]" searchable :aria-label="label" :options="[...new Set([p[k],...app.fonts])].map(f=>({value:f,label:f}))"/></label></div>
+<div class="ranges"><label v-for="[label,k,lo,hi,step] of viewingPdf?prefsFields.slice(-2):prefsFields" :key="k">{{label}}<input type="range" :min="lo" :max="hi" :step="step" v-model.number="p[k]"><output>{{p[k]}}</output></label></div>
+<div class="actions" v-if="!viewingPdf"><label><input type="checkbox" v-model="p.indent">首行缩进</label><label><input type="checkbox" v-model="p.justify">两端对齐</label></div>
 <details><summary>自定义当前主题</summary><div class="actions"><label v-for="(k,i) of tintKeys" :key="k">{{['背景','文字','强调','侧栏'][i]}}<input type="color" :value="p.tints[app.theme]?.[k]||themes[app.theme][i+1]" @input="(p.tints[app.theme]??={})[k]=($event.target as HTMLInputElement).value"></label></div>
 <div class="actions">高亮色 <input v-for="([n,col],i) of app.colors" :key="i" type="color" :title="n" :value="col" @input="(p.paints[app.theme]??={})[i]=($event.target as HTMLInputElement).value"></div></details>
 <div class="actions"><input placeholder="阅读配置名称" id="profile" v-model="custom"><button class="pill" @click="custom.trim() && (app.profiles[custom.trim()]=JSON.parse(JSON.stringify(p)))">保存配置</button><button @click="resetAppearance">重置</button></div>

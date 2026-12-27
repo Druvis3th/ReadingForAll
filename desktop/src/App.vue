@@ -175,6 +175,14 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unlisten?.();
 });
+function volumeSize(books: {pdf?: unknown; chapters: unknown[]}[]) {
+  let chapters = 0, pages = 0;
+  for (const book of books) {
+    if (book.pdf) pages += book.chapters.length;
+    else chapters += book.chapters.length;
+  }
+  return [chapters && chapters+" 章", pages && pages+" 页"].filter(Boolean).join(" · ") || "0 章";
+}
 </script>
 
 <template>
@@ -436,8 +444,7 @@ onBeforeUnmount(() => {
             <h2>{{ group.name }}</h2>
             <small>
               {{ group.items.length }} 本 ·
-              {{ group.items.reduce((n, x) => n + x.book.chapters.length, 0) }}
-              章
+              {{ volumeSize(group.items.map(x => x.book)) }}
             </small>
           </div>
 
@@ -446,7 +453,7 @@ onBeforeUnmount(() => {
               <span>书名</span>
               <span>作者</span>
               <span class="libListHideMd">分类 / 标签</span>
-              <span class="libListHideMd">章节</span>
+              <span class="libListHideMd">篇幅</span>
               <span>进度</span>
               <span>操作</span>
             </div>
@@ -470,7 +477,7 @@ onBeforeUnmount(() => {
                 [book.category, book.tags].filter(Boolean).join(" · ") || "—"
               }}</span>
               <span class="libListCell libListHideMd">{{
-                book.chapters.length
+                volumeSize([book])
               }}</span>
               <div class="libListProg">
                 <progress :value="pct" max="100"></progress>
@@ -544,7 +551,7 @@ onBeforeUnmount(() => {
               </div>
               <small
                 >{{ book.author || book.label }} ·
-                {{ book.chapters.length }} 章</small
+                {{ volumeSize([book]) }}</small
               >
               <div class="libMeta">
                 <progress :value="pct" max="100"></progress>

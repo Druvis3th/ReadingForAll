@@ -1,0 +1,30 @@
+// Run from the repository root after desktop/build.ps1.
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const cwd = path.resolve(__dirname, "..");
+const env = { ...process.env };
+for (const name of ["LEGACY_DB", "ISM_FIXTURE", "STUDY_LIBRARY_SAMPLE", "STUDY_TEST_DELETE", "STUDY_TEST_EPUB",
+                    "STUDY_TEST_PDF", "STUDY_PDF_ADVANCED", "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT",
+                    "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT", "STUDY_EPUB_ORIGINALS"])
+  delete env[name];
+function run(command, args, flags = {}) {
+  console.log(">", command, ...args, ...Object.keys(flags));
+  const result = spawnSync(command, args, {
+    cwd, env: { ...env, ...flags }, stdio: "inherit", windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status || 1);
+}
+run(process.execPath, ["app/pdf-assets.cjs"]);
+run(env.ISM_TEST_PYTHON || "python", ["-B", "-m", "unittest", "discover", "-s", "app", "-p", "test_*.py"]);
+run("cargo", ["test", "--locked", "--features", "custom-protocol", "--manifest-path", "desktop/src-tauri/Cargo.toml"]);
+for (const target of ["app/books.cjs", "desktop/tests/native.cjs"]) {
+  run(process.execPath, [target], {STUDY_TEST_DELETE: "1"});
+  run(process.execPath, [target], {STUDY_TEST_EPUB: "1"});
+}
+run(process.execPath, ["desktop/tests/pdf-roundtrip.cjs"]);
+for (const name of ["app/smoke", "app/features", "app/interaction", "app/books",
+                    "app/test_state_web", "app/test_phase2_web", "desktop/tests/export",
+                    "desktop/tests/native", "desktop/tests/state", "desktop/tests/phase2",
+                    "desktop/tests/portable"])
+  run(process.execPath, [name + ".cjs"]);

@@ -17,12 +17,13 @@ const pop=ref<HTMLElement>(),pick=ref<Anchor>(),related=ref<Doc[]>([]),fixed=ref
 const editableNote=computed(()=>fixed.value?related.value.find(x=>!app.ink(x)&&app.editable(x)):undefined)
 const coveredColor=computed(()=>{
  if(!pick.value||!c.value)return -1
- const a=pick.value.start,b=a+pick.value.quote.length
+ const a=pick.value.start,b=a+pick.value.quote.length,id=pick.value.chapter
+ const text=pdfReader.layerFor(article.value||null,id)?.textContent||raw
  const activeId=app.owner(i)?.id
  if(!activeId)return -1
  const hits=app.notes
-  .filter(d=>d.layer===activeId&&d.chapter===c.value.id&&app.ink(d))
-  .map(x=>{const s=locate(raw,x);return {x,a:s,b:s+(x.quote?.length||0)}})
+  .filter(d=>d.layer===activeId&&d.chapter===id&&app.ink(d))
+  .map(x=>{const s=locate(text,x);return {x,a:s,b:s+(x.quote?.length||0)}})
   .filter(r=>r.a>=0&&r.a<b&&r.b>a)
  return app.colors.findIndex((_,col)=>{
   let edge=a
@@ -32,9 +33,9 @@ const coveredColor=computed(()=>{
  })
 })
 function followNote(d:Doc){
- const {chapter,book,chapterTitle,quote,start,prefix,suffix}=d
+ const {chapter,book,chapterTitle,quote,start,prefix,suffix,pdfBoxes,pdfRect}=d
  hide()
- app.edit(undefined,{chapter,book,chapterTitle,quote,start,prefix,suffix},'note',[{id:d.id,type:'补充'}])
+ app.edit(undefined,{chapter,book,chapterTitle,quote,start,prefix,suffix,pdfBoxes,pdfRect},'note',[{id:d.id,type:'补充'}])
 }
 async function removeNoteComment(d:Doc){
  hide()
@@ -75,9 +76,14 @@ function selection(){
  const r=sel.getRangeAt(0)
  if(!article.value.contains(r.startContainer)||!article.value.contains(r.endContainer)||!r.toString().trim())return
  clearTimeout(wait)
- const pre=r.cloneRange();pre.selectNodeContents(article.value);pre.setEnd(r.startContainer,r.startOffset)
- const start=pre.toString().length
- pick.value=anchor(c.value,raw,start,start+r.toString().length)
+ if(c.value.book.pdf){
+   pick.value=pdfReader.selection(article.value,r,c.value.book)
+   if(!pick.value)return
+ }else{
+   const pre=r.cloneRange();pre.selectNodeContents(article.value);pre.setEnd(r.startContainer,r.startOffset)
+   const start=pre.toString().length
+   pick.value=anchor(c.value,raw,start,start+r.toString().length)
+ }
  fixed.value=true;related.value=[]
  if(pen.value&&!app.repair)return color(lastInk.value)
  place(r.getBoundingClientRect())
@@ -89,7 +95,7 @@ function paragraph(e:MouseEvent){
 async function color(n:number){
  if(!pick.value||busy.value)return
  const a=pick.value;busy.value=true;hide();getSelection()?.removeAllRanges()
- try{await stroke(c.value,raw,a,n)}finally{busy.value=false}
+ try{await stroke(c.value,raw,a,n,article.value)}finally{busy.value=false}
 }
 function inspect(e:MouseEvent,clicked=false){
  const el=(e.target as HTMLElement).closest('mark[data-ids]') as HTMLElement|null
@@ -101,7 +107,11 @@ function inspect(e:MouseEvent,clicked=false){
  fixed.value=clicked
  const note=related.value.find(x=>!app.ink(x)),fill=related.value.find(x=>app.ink(x)&&x.layer===app.owner(i)?.id)
  if(clicked&&note){app.selected=note.id;ws.layers=false;ws.right=true;nextTick(()=>document.querySelector('.annotations .chosen')?.scrollIntoView({block:'nearest'}))}
- if(clicked&&fill&&app.editable(fill)){const start=locate(raw,fill);pick.value=anchor(c.value,raw,start,start+fill.quote!.length)}
+ if(clicked&&fill&&app.editable(fill)&&fill.chapter){
+   const page=app.by[fill.chapter],layer=pdfReader.layerFor(article.value||null,fill.chapter)
+   const text=layer?.textContent||raw,start=locate(text,fill),end=start+fill.quote!.length
+   pick.value=page.book.pdf&&layer?pdfReader.anchorFor(page.book,page.i,layer,start,end):anchor(page,text,start,end)
+ }
  place(el.getBoundingClientRect())
  }
  if(clicked)show();else wait=window.setTimeout(show,300)
@@ -124,7 +134,43 @@ async function rebind(){
  app.repair='';hide()
 }
 function repaint(){
- const root=article.value;if(!root||!source.value)return
+ const root=article.value,chapter=c.value
+ if(!root||!chapter)return
+ if(chapter.book.pdf){
+   if(pdfReader.active(root)===chapter.id){pdfReader.repaint(root);return}
+   const book=chapter.book
+   const notes=(index:number)=>app.notes.filter(x=>x.chapter===book.chapters[index].id&&app.visible(x,i))
+   delete root.dataset.epubBook
+   return pdfReader.mount(root,book,chapter.i,call,{
+     readOnly:()=>!!app.at,
+     notes,
+     paint(layer,index){
+       if(book.chapters[index].id===key.value)raw=layer.textContent||''
+       paint(layer,notes(index),i,app)
+     },
+     add(index,rect){
+       const page=book.chapters[index]
+       app.activate(i)
+       app.edit(undefined,{chapter:page.id,book:book.name,chapterTitle:page.title,pdfRect:rect})
+       if(app.draft)app.draft.title=page.title
+     },
+     focus(index,previous){
+       if(!root.isConnected)return
+       const id=book.chapters[index].id,old=book.chapters[previous].id
+       if(i)ws.side=id;else ws.last=id
+       if(!slot.pins.includes(old))slot.tabs=slot.tabs.filter(k=>k!==old)
+       if(!slot.tabs.includes(id))slot.tabs.push(id)
+       if(!app.at)lib.rememberRead(id,book.slug).catch(app.tip)
+     },
+     progress(index,percent,scroll){
+       const id=book.chapters[index].id
+       if(id!==key.value)return
+       pct.value=percent
+       if(scroll&&!app.at&&percent>(lib.progress[id]||0))lib.advanceProgress(id,percent)
+     }
+   })
+ }
+ pdfReader.release(root)
  root.innerHTML=source.value;raw=root.textContent||''
  paint(root,marks.value,i,app)
  if(c.value?.book.epub){
@@ -133,15 +179,17 @@ function repaint(){
  }else delete root.dataset.epubBook
 }
 function flush(){
- if(lastKey&&!app.at)put('scroll-'+i+lastKey,top)
+ if(lastKey&&!app.at&&!app.by[lastKey]?.book.pdf)put('scroll-'+i+lastKey,top)
 }
 function scroll(){
  const p=pane.value;if(!p||!lastKey)return
  hide();top=p.scrollTop
  const ratio=top/Math.max(1,p.scrollHeight-p.clientHeight)
+ if(!c.value?.book.pdf){
  pct.value=Math.min(100,Math.round(100*ratio))
  if(!app.at){if(c.value&&pct.value>(lib.progress[lastKey]||0))lib.advanceProgress(lastKey,pct.value)
  clearTimeout(saveTimer);saveTimer=window.setTimeout(flush,180)}
+ }
  if(ws.side===ws.last&&ws.link){
  const other=document.querySelector<HTMLElement>('.pane[data-side="'+(1-i)+'"]')
  if(other){const target=ratio*(other.scrollHeight-other.clientHeight);if(Math.abs(other.scrollTop-target)>1)other.scrollTop=target}
@@ -160,18 +208,26 @@ function reveal(){
  }
  }else if(t.id){
  const mark=root.querySelector<HTMLElement>('mark[data-ids~="'+CSS.escape(t.id)+'"]')
- if(mark){mark.scrollIntoView({block:'center'});mark.animate([{outline:'3px solid #dc8930'},{outline:'3px solid transparent'}],1600)}
+ if(mark){if(!pdfReader.reveal(mark))mark.scrollIntoView({block:'center'});mark.animate([{outline:'3px solid #dc8930'},{outline:'3px solid transparent'}],1600)}
  else app.open('rematch',t.id)
  }else if(t.term){
- let k=-1;const text=raw.toLowerCase(),q=t.term.toLowerCase()
+ const layer=pdfReader.layerFor(root,key.value)
+ if(!layer)return
+ let k=-1;const text=(layer.textContent||'').toLowerCase(),q=t.term.toLowerCase()
  for(let n=0;n<=(t.index||0);n++){k=text.indexOf(q,k<0?0:k+q.length);if(k<0)return}
- const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),r=new Range();let off=0
+ const w=document.createTreeWalker(layer,NodeFilter.SHOW_TEXT),r=new Range();let off=0
  while(w.nextNode()){const node=w.currentNode as Text
  if(k>=off&&k<off+node.length)r.setStart(node,k-off)
  if(k+q.length>off&&k+q.length<=off+node.length){r.setEnd(node,k+q.length-off);break}
  off+=node.length}
- p.scrollTop+=r.getBoundingClientRect().top-p.getBoundingClientRect().top-p.clientHeight*.35
- CSS.highlights.set('match',new Highlight(r));setTimeout(()=>CSS.highlights.delete('match'),8000)
+ if(!pdfReader.reveal(r))p.scrollTop+=r.getBoundingClientRect().top-p.getBoundingClientRect().top-p.clientHeight*.35
+ const highlight=new Highlight(r)
+ CSS.highlights.set('match',highlight)
+ setTimeout(()=>{if(CSS.highlights.get('match')===highlight)CSS.highlights.delete('match')},8000)
+ if(t.annotate){
+   const page=c.value
+   app.edit(undefined,page.book.pdf?pdfReader.anchorFor(page.book,page.i,layer,k,k+q.length):anchor(page,layer.textContent||'',k,k+q.length))
+ }
  }else p.scrollTop=read('scroll-'+i+key.value,0)
  app.jumpTarget=undefined
 }
@@ -191,13 +247,29 @@ function articleClick(e:MouseEvent){
 }
 let loading=false
 async function load(k:string){
+ if(article.value&&pdfReader.active(article.value)===k){
+   lastKey=k
+   raw=pdfReader.layerFor(article.value,k)?.textContent||''
+   return
+ }
  const seq=++ticket;flush();hide();lastKey='';source.value='';loading=true
- if(!app.by[k]){loading=false;return}
- const html=await app.body(k)
- if(seq!==ticket)return
- source.value=clean(html);await nextTick();if(seq!==ticket||!pane.value)return
- repaint();lastKey=k;top=read('scroll-'+i+k,0);pane.value.scrollTop=top
- pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
+ if(article.value)pdfReader.release(article.value)
+ const page=app.by[k]
+ if(!page){loading=false;return}
+ if(!page.book.pdf){
+   const html=await app.body(k)
+   if(seq!==ticket)return
+   source.value=clean(html)
+ }
+ await nextTick()
+ if(seq!==ticket||!pane.value)return
+ await repaint()
+ if(seq!==ticket||!pane.value)return
+ lastKey=key.value
+ if(!page.book.pdf){
+   top=read('scroll-'+i+k,0);pane.value.scrollTop=top
+   pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
+ }
  loading=false;reveal()
 }
 watch(key,load)
@@ -215,7 +287,7 @@ function keys(e:KeyboardEvent){
  if(e.key==='Delete')color(-1)
 }
 onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys,true);window.addEventListener('pagehide',flush)})
-onBeforeUnmount(()=>{ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
+onBeforeUnmount(()=>{if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
 function closeTab(k:string){slot.tabs=slot.tabs.filter(id=>id!==k);if(k===key.value){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,i);else if(i)closeSide();else app.go('home')}}
 function closeSide(){ws.side='';app.activate(0)}
 function drop(e:DragEvent,target?:string){
@@ -237,7 +309,7 @@ function drop(e:DragEvent,target?:string){
 <small class="bookHint">{{c?.book.name||'笔记'}}</small>
 <Picker :model-value="app.owner(i)?.id||''" :options="layerOptions" :dot="app.owner(i)?app.badge(app.owner(i)!.id):''" trigger-class="layerpick" aria-label="切换图层" @update:model-value="app.switchLayer(String($event),i)"/>
  <span class="push"></span><button v-if="c" class="readStatus" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
-<button v-if="c" class="tool" title="收藏章节" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small class="percent">{{pct}}%</small></div>
+<button v-if="c" class="tool" :title="c.book.pdf?'收藏本页':'收藏章节'" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small class="percent">{{pct}}%</small></div>
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
 <article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="articleClick"></article>
 <Note v-else-if="app.doc(key)&&app.visible(app.doc(key)!,i)" :item="app.doc(key)!" full/>

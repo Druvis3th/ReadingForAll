@@ -1,32 +1,16 @@
-const pw = require("playwright-core"),
-  fs = require("fs"),
-  assert = require("assert"),
-  path = require("path");
-const dir = fs.mkdtempSync(path.join(process.env.TEMP, "ism-check"));
-if (process.env.LEGACY_DB) {
-  fs.mkdirSync(path.join(dir, "data"));
-  fs.copyFileSync(process.env.LEGACY_DB, path.join(dir, "data", "ismism.db"));
-}
-let proc = require("child_process").spawn(
-  process.env.USERPROFILE +
-    "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
-  ["app/server.py"],
-  { env: { ...process.env, ISM_PORT: 18765, ISM_HOME: dir } },
-);
-proc.stderr.on("data", (d) => {
-  if (!String(d).includes("200")) console.log(String(d));
-});
-(async () => {
-  let b = await pw.chromium.launch({ channel: "chrome" });
-  try {
-    let p = await b.newPage({
+const { runWeb } = require("./web-fixture.cjs");
+const fs = require("node:fs");
+const assert = require("node:assert");
+
+runWeb(async (b, base, dir, serverPid) => {
+    const context = await b.newContext({
       viewport: { width: 1440, height: 940 },
-      deviceScaleFactor: 0.62,
+      deviceScaleFactor: process.env.STUDY_PDF_BENCH ? 1 : 0.62,
     });
+    const p = await context.newPage();
     p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => console.log("ERROR", e.stack));
-    await p.waitForTimeout(1400);
-    await p.goto("http://127.0.0.1:18765");
+    await p.goto(base);
     const ev = (fn) => p.evaluate(fn),
       click = (s) => p.locator(s).first().click(),
       wait = (s) => p.waitForSelector(s),
@@ -34,6 +18,36 @@ proc.stderr.on("data", (d) => {
         p.screenshot({ path: process.env.TEMP + "/ismtest/" + n + ".png" });
 
     await wait(".libBook");
+    if (process.env.STUDY_TEST_PDF === "1") {
+      await require("../desktop/tests/pdf-compat.cjs").check(p,serverPid);
+      return;
+    }
+    if (process.env.STUDY_TEST_DELETE === "1") {
+      assert.equal(await ev(() => books.filter(b => b.scope).length), 0);
+      const source = {files: [{path: "sample.txt", data: Buffer.from("Sample body").toString("base64")}]};
+      const imported = await p.evaluate(data => api("import", data), source);
+      await p.reload();
+      await wait(".libBook");
+      const stale = await p.context().newPage();
+      await stale.goto(p.url());
+      await stale.waitForSelector(".libBook");
+      const cid = await stale.evaluate(() => books.find(b => b.scope).chapters[0].id);
+      await p.evaluate(id => manageBook(books.findIndex(b => b.slug === id)), imported.id);
+      await click('button:text-is("删除图书")');
+      await click('dialog[open] button:text-is("取消")');
+      await click('button:text-is("删除图书")');
+      await Promise.all([p.waitForEvent("load"), click("#confirmDeleteBook")]);
+      await wait(".libBook");
+      assert.equal(await ev(() => books.filter(b => b.scope).length), 0);
+      assert.equal(await ev(() => books.length), 5);
+      await p.evaluate(() => api("state_set", {patch:{favorites:["keep"]}}));
+      await assert.rejects(stale.evaluate(id => api("state_set",{patch:{favorites:[id]}}),cid), /书库已变更/);
+      assert.deepEqual(await ev(async () => (await api("load")).state.favorites), ["keep"]);
+      await stale.close();
+      await require("../desktop/tests/library-compat.cjs")(p,require("node:path").join(dir,"data","backups"));
+      console.log("Delete cancellation, confirmation and stale tab protection passed");
+      return;
+    }
     if (process.env.STUDY_TEST_EPUB === "1") {
       const { verifyEpubReader, verifyRestoredEpub } = require("../desktop/tests/epub-compat.cjs");
       if (process.env.STUDY_EPUB_IMPORT) {
@@ -137,12 +151,7 @@ proc.stderr.on("data", (d) => {
     await shot("mobile4");
     assert.equal(await ev(() => document.documentElement.scrollWidth), 375);
     console.log("new book search and mobile layout passed");
-  } finally {
-    await b.close();
-    proc.kill();
-  }
-})().catch((e) => {
+}, process.env.LEGACY_DB).catch((e) => {
   console.error(e);
-  proc.kill();
   process.exitCode = 1;
 });

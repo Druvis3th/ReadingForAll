@@ -1,11 +1,11 @@
 use crate::store::{self, Result};
-use rusqlite::{backup::Backup, Connection};
+use crate::{recovery, schedule::Maintenance};
+use rusqlite::Connection;
 use serde_json::{json, Value as V};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -677,51 +677,15 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
-    fs::create_dir_all(dst)?;
-    if !src.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            continue;
-        }
-        let target = dst.join(entry.file_name());
-        if kind.is_dir() {
-            copy_dir_recursive(&entry.path(), &target)?;
-        } else if kind.is_file() {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-fn replace_vault(src: &Path, vault: &Path) -> Result<()> {
-    fs::create_dir_all(vault)?;
-    for entry in fs::read_dir(vault)? {
-        let entry = entry?;
-        let p = entry.path();
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(p)?;
-        } else {
-            fs::remove_file(p)?;
-        }
-    }
-    copy_dir_recursive(src, vault)
-}
-
 fn pack_vault<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     vault_root: &Path,
     cur: &Path,
-    backups_canon: Option<&Path>,
 ) -> Result<()> {
     if !cur.is_dir() {
         return Ok(());
     }
-    let mut entries: Vec<_> = fs::read_dir(cur)?.filter_map(|e| e.ok()).collect();
+    let mut entries = fs::read_dir(cur)?.collect::<io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let kind = entry.file_type()?;
@@ -729,13 +693,8 @@ fn pack_vault<W: Write + Seek>(
             continue;
         }
         let p = entry.path();
-        if let (Some(b), Ok(c)) = (backups_canon, fs::canonicalize(&p)) {
-            if c.starts_with(b) {
-                continue;
-            }
-        }
         if kind.is_dir() {
-            pack_vault(writer, vault_root, &p, backups_canon)?;
+            pack_vault(writer, vault_root, &p)?;
         } else if kind.is_file() {
             let rel = p
                 .strip_prefix(vault_root)
@@ -760,16 +719,13 @@ pub fn export_portable(
     backups: &Path,
     include_originals: bool,
 ) -> Result<V> {
-    fs::create_dir_all(backups)?;
+    store::check_backup_dir(profile, backups)?;
     let stamp = store::now();
     let snap = backups.join(format!("portable-{}.db.tmp", stamp));
     let part = backups.join(format!("portable-{}.zip.part", stamp));
     let dst = backups.join(format!("portable-{}.zip", stamp));
 
     store::snapshot(db, &snap)?;
-    if !include_originals {
-        rusqlite::Connection::open(&snap)?.execute_batch("DROP TABLE IF EXISTS epub_originals; VACUUM;")?;
-    }
     let manifest = json!({
         "format": "study-portable-2",
         "source": "desktop",
@@ -780,18 +736,19 @@ pub fn export_portable(
     });
 
     let write_res: Result<()> = (|| {
+        if !include_originals {
+            Connection::open(&snap)?.execute_batch("DROP TABLE IF EXISTS epub_originals; VACUUM;")?;
+        }
         let out = File::create(&part)?;
         let mut zw = ZipWriter::new(out);
         zw.write_bytes("manifest.json", manifest.to_string().as_bytes())?;
         zw.write_file("profile/data/ismism.db", &snap)?;
 
-        let backups_canon = fs::canonicalize(backups).ok();
-        pack_vault(
-            &mut zw,
-            &profile.join("vault"),
-            &profile.join("vault"),
-            backups_canon.as_deref(),
-        )?;
+        let vault = profile.join("vault");
+        pack_vault(&mut zw, &vault, &vault)?;
+        if zw.entries.len() - 1 > MAX_ENTRIES {
+            return Err("迁移包数据条目超过上限，请先使用数据库备份".into());
+        }
 
         let exe_candidate = app_root.join("StudyReader.exe");
         let exe_path = if exe_candidate.is_file() {
@@ -809,6 +766,9 @@ pub fn export_portable(
         zw.finish()?;
 
         // Integrity check: parse central directory and verify manifest + DB CRC.
+        if part.metadata()?.len() > MAX_BYTES {
+            return Err("迁移包超过 512 MiB，请先使用数据库备份".into());
+        }
         let mut verify_zip = ZipArchive::open(&part)?;
         let mf_entry = verify_zip
             .entries
@@ -856,6 +816,7 @@ pub fn import_portable(
     profile: &Path,
     db: &Path,
     backups: &Path,
+    jobs: &mut Maintenance,
 ) -> Result<V> {
     if !zip_path.is_file() {
         return Err("找不到指定的迁移包文件".into());
@@ -936,30 +897,7 @@ pub fn import_portable(
     if !got_db || !tmp_db.is_file() {
         return Err("迁移包缺少有效的数据库文件".into());
     }
-    let src_conn = store::readonly(&tmp_db)?;
-    store::verify(&src_conn)?;
-
-    fs::create_dir_all(backups)?;
-    let stamp = store::now();
-    store::snapshot(db, &backups.join(format!("before-import-{}.db", stamp)))?;
-    copy_dir_recursive(
-        &profile.join("vault"),
-        &backups.join(format!("vault-before-import-{}", stamp)),
-    )?;
-
-    {
-        let mut dst_conn = Connection::open(db)?;
-        Backup::new(&src_conn, &mut dst_conn)?.run_to_completion(
-            256,
-            Duration::from_millis(10),
-            None,
-        )?;
-        dst_conn.execute("update files set rev=-1", [])?;
-    }
-    drop(src_conn);
-    store::upgrade(db, backups)?;
-    replace_vault(&tmp_vault, &profile.join("vault"))?;
-
+    recovery::install(profile, db, backups, &tmp_db, Some(&tmp_vault), jobs)?;
     Ok(json!({ "source": source }))
 }
 
@@ -1108,7 +1046,8 @@ mod tests {
     fn export_and_import_roundtrip() -> Result<()> {
         let (root_a, prof_a, db_a) = make_profile("source-a")?;
         let (root_b, prof_b, db_b) = make_profile("target-b")?;
-        let backups_a = prof_a.join("data/backups");
+        // A parent directory of the vault is a valid backup destination.
+        let backups_a = prof_a.clone();
         let backups_b = prof_b.join("data/backups");
 
         let exported = export_portable(&root_a, &prof_a, &db_a, &backups_a,false)?;
@@ -1116,7 +1055,9 @@ mod tests {
         assert!(zip_path.is_file());
         assert_eq!(exported["manifest"]["format"], "study-portable-2");
 
-        let imported = import_portable(&zip_path, &prof_b, &db_b, &backups_b)?;
+        let mut jobs = Maintenance::open(&prof_b)?;
+        let imported = import_portable(&zip_path, &prof_b, &db_b, &backups_b, &mut jobs)?;
+        assert_eq!(jobs.status()["schedule"]["restored"], true);
         assert_eq!(imported["source"], "desktop");
 
         let conn_b = store::readonly(&db_b)?;

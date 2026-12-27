@@ -2,6 +2,11 @@
 const baseScope = "ismism",
   scopeOf = (l) => l?.scope || baseScope;
 const bookFor = (k) => books[by(k)?.v];
+function volumeSize(list) {
+  const pages = sum(list.map(b=>b.pdf ? b.chapters.length : 0));
+  const chapters = sum(list.map(b=>b.pdf ? 0 : b.chapters.length));
+  return [chapters && chapters+" 章", pages && pages+" 页"].filter(Boolean).join(" · ") || "0 章";
+}
 function layerOptionLabel(layer) {
   const scope = scopeOf(layer),
     owner =
@@ -111,7 +116,7 @@ function filterCompare() {
     )
     .map((b) =>
       btn(
-        b.name + " · " + b.chapters.length + " 章",
+        b.name + " · " + volumeSize([b]),
         `panel.close();go('${bookStart(b)}',true)`,
         "match",
       ),
@@ -197,7 +202,7 @@ function bookListRow(b) {
   <button type="button" class="libListTitle" onclick="detailsOf(${i})"><i class="libListDot" style="background:${palette[v]}"></i><span>${esc(b.name)}</span></button>
   <span class="libListCell">${esc(b.author || b.label)}</span>
   <span class="libListCell libListHideMd">${esc([b.category, b.tags].filter(Boolean).join(" · ") || "—")}</span>
-  <span class="libListCell libListHideMd">${b.chapters.length}</span>
+  <span class="libListCell libListHideMd">${volumeSize([b])}</span>
   <div class="libListProg"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div>
   <div class="libListActions">${b.archived ? btn("恢复", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${lastReadForBook(b) ? "续读" : "阅读"}</a>`}${b.scope ? tool("SlidersHorizontal", "管理图书", `manageBook(${i})`) : ""}</div></div>`;
 }
@@ -224,10 +229,10 @@ function listBooks() {
     [...groups.entries()]
       .map(([name, list]) => {
         const sorted = list.sort((a, b) => (+a.order || 0) - (+b.order || 0));
-        return `<section class="libGroup"><div class="libTitle"><h2>${esc(name)}</h2><small>${sorted.length} 本 · ${sum(sorted.map((b) => b.chapters.length))} 章</small></div>
+        return `<section class="libGroup"><div class="libTitle"><h2>${esc(name)}</h2><small>${sorted.length} 本 · ${volumeSize(sorted)}</small></div>
  ${
    asList
-     ? `<div class="libList"><div class="libListHead"><span>书名</span><span>作者</span><span class="libListHideMd">分类 / 标签</span><span class="libListHideMd">章节</span><span>进度</span><span>操作</span></div>${sorted.map(bookListRow).join("")}</div>`
+     ? `<div class="libList"><div class="libListHead"><span>书名</span><span>作者</span><span class="libListHideMd">分类 / 标签</span><span class="libListHideMd">篇幅</span><span>进度</span><span>操作</span></div>${sorted.map(bookListRow).join("")}</div>`
      : `<div class="libGrid">${sorted.map(bookCard).join("")}</div>`
  }</section>`;
       })
@@ -244,7 +249,7 @@ function bookCard(b) {
     : `${art(v)}<i>${esc(b.scope ? b.format : b.label)}</i><b>${esc(b.name)}</b><em>${esc(b.scope ? b.author || b.category || "个人藏书" : b.slug)}</em>`;
   return `<div class="libBook"><button class="book" title="${esc(b.name)}" onclick="detailsOf(${i})"><span class="cover" style="--c:${["#1e594d", "#a24e34", "#304c74", "#805b34", "#5a4666"][v]}">${cover}</span></button>
  <div class="libMeta"><button onclick="detailsOf(${i})">${esc(b.name)}</button>${b.scope ? tool("SlidersHorizontal", "管理图书", `manageBook(${i})`) : ""}</div>
- <small>${esc(b.author || b.label)} · ${b.chapters.length} 章</small>
+ <small>${esc(b.author || b.label)} · ${volumeSize([b])}</small>
  <div class="libMeta"><progress value="${pct}" max="100"></progress><small>${pct}%</small></div>
  ${b.archived ? btn("恢复上架", `archiveBook(${i},false)`, "chip") : `<a class="primary" href="#${bookStart(b)}">${lastReadForBook(b) ? "继续阅读" : "开始阅读"} →</a>`}</div>`;
 }
@@ -279,6 +284,7 @@ function detailsOf(i) {
     `<small>${esc([b.series, b.author, b.publisher, b.category, b.tags, b.status].filter(Boolean).join(" · "))}</small>
  <div class="actions">${b.archived ? btn("恢复上架", `archiveBook(${i},false)`) : btn(lastReadForBook(b) ? "继续阅读" : "开始阅读", `panel.close();go('${bookStart(b)}')`, "pill")}
  ${b.scope ? btn("管理图书", `manageBook(${i})`) : `<a href="${encodeURI(b.file)}" target="_blank" rel="noopener">原版 HTML ↗</a>`}</div>
+ ${b.pdf ? '<p class="dim">PDF · '+volumeSize([b])+' · '+Number(b.pdf.readable)+' 页可搜索 · '+(b.pdf.size/1048576).toFixed(2)+' MiB</p>' : ""}
  ${b.epub ? `<label><input type="checkbox" ${localStorage.getItem("epub-layout-"+b.slug)==="1"?"checked":""} onchange="epubToggle(books[${i}].slug,this.checked,webEpubImage)">保留原书排版</label>` : ""}
  ${b.epub?.toc?.length ? epubToc(b, "", true) : b.chapters.map((c, n) => `<div class="row"><small>${n + 1}</small><a href="#${c.id}" onclick="panel.close()">${esc(c.title)}</a>${mark(c)}</div>`).join("")}`,
     false,
@@ -343,9 +349,9 @@ function addBook(kind = "file") {
         btn(title, `addBook('${k}')`, kind === k ? "chip" : ""),
       )
       .join("")}</div>
- ${kind === "github" ? `<div class="actions"><input id="repo" placeholder="https://github.com/作者/仓库">${btn("读取仓库", "readRepo()", "chip")}</div><div id="sources"></div>` : `<input type="file" multiple id="files" ${kind === "folder" ? "webkitdirectory" : ""} accept=".html,.htm,.xhtml,.txt,.epub,.md,.markdown">`}
- <p class="dim">支持 HTML、EPUB、Markdown 和 TXT。选中的多个文件按文件名自然排序合成一本，单次上限 64 MB。</p>
- ${fieldsFor()}<div class="actions"><button class="pill" id="doImport" onclick="importBook()">导入图书</button><small id="feedback"></small></div>`,
+ ${kind === "github" ? `<div class="actions"><input id="repo" placeholder="https://github.com/作者/仓库">${btn("读取仓库", "readRepo()", "chip")}</div><div id="sources"></div>` : `<input type="file" multiple id="files" ${kind === "folder" ? "webkitdirectory" : ""} accept=".html,.htm,.xhtml,.txt,.epub,.pdf,.md,.markdown">`}
+ <p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF。选中的多个文件按文件名自然排序合成一本，单次上限 64 MB。</p>
+ ${fieldsFor()}<div id="pdfPreview"></div><div class="actions"><button class="pill" id="doImport" onclick="importBook()">导入图书</button><small id="feedback"></small></div>`,
   );
 }
 async function readRepo() {
@@ -376,6 +382,68 @@ async function readRepo() {
     el.textContent = e.message;
   }
 }
+async function pdfApi({op,...data}) {
+  if (op === "pdf_chunk") {
+    // A transient loopback failure is safe to retry for this immutable read.
+    for (let attempt=0; attempt<2; attempt++) {
+      try {
+        return await requestApi(op,data,{signal:AbortSignal.timeout(9000)});
+      } catch (error) {
+        if (error.name!=="TypeError" && error.name!=="TimeoutError") throw error;
+        if (attempt) throw Error("无法读取本地 PDF，请检查阅读器服务后重试");
+      }
+    }
+  }
+  if (op === "pdf_position") return requestApi(op,data,{keepalive:true});
+  return api(op,data);
+}
+function mountPdfPane(p, key) {
+  const book = bookFor(key), side = Number(p.dataset.side);
+  const frame = p.closest(".frame");
+  return pdfReader.mount(p.querySelector("article"),book,by(key).i,pdfApi,{
+    readOnly: () => !!cut,
+    paint: (root,index) => paint(p,book.chapters[index].id,root),
+    notes: index => (noteIndex.byChapter.get(book.chapters[index].id)||[]).filter(n=>visible(n,side)),
+    inspect: (note,box,layer) => inspect(box,[note],side,layer,true),
+    add(index,rect) {
+      const page = book.chapters[index];
+      activate(side);
+      edit("",{chapter:page.id,book:book.name,chapterTitle:page.title,title:page.title,pdfRect:rect});
+    },
+    focus(index,old) {
+      if (!p.isConnected) return;
+      const id = book.chapters[index].id, previous = book.chapters[old].id;
+      p.dataset.key = id;
+      if (side) ws.side = id;
+      else {
+        current = {...by(id), id};
+        ws.last = id;
+        history.replaceState(null,"","#"+id);
+        document.title = [current.title,book.name,libraryName()].join(" · ");
+      }
+      const s = slot(side);
+      if (!s.pins.includes(previous)) s.tabs = s.tabs.filter(k=>k!==previous);
+      if (!s.tabs.includes(id)) s.tabs.push(id);
+      const bar = ws.side ? frame.querySelector(".tabs") : $(".inlineTabs");
+      if (bar) bar.outerHTML = tabs(side,id,!ws.side);
+      remember();
+      if (!cut) setLastRead(book,id);
+      const fav = frame.querySelector(".panehead .readStatus + button");
+      if (fav) fav.outerHTML = mark(by(id));
+      if (side === sideIndex) {
+        focusTree();
+        if ($(".annotations")) $(".annotations").innerHTML = sidebar();
+      }
+    },
+    progress(index,percent,scroll) {
+      if (!p.isConnected || p.dataset.key !== book.chapters[index].id) return;
+      if (scroll && !cut) recordProgress(p,percent);
+      frame.querySelector(".readStatus").textContent = progress[p.dataset.key] === 100 ? "已读" : "标为已读";
+      frame.querySelector(".percent").textContent = percent+"%";
+      frame.querySelector(".positionBar").style.transform = "scaleX("+percent/100+")";
+    },
+  });
+}
 async function importBook() {
   if (importing) return;
   importing = true;
@@ -391,10 +459,25 @@ async function importBook() {
       );
     } else {
       const files = [...$("#files").files].filter((f) =>
-        /\.(html?|xhtml|md|markdown|txt|epub)$/i.test(f.name),
+        /\.(html?|xhtml|md|markdown|txt|epub|pdf)$/i.test(f.name),
       );
       if (!files.length || sum(files.map((f) => f.size)) > 64 * 1024 * 1024)
         throw Error("请选择支持的文件，合计不超过 64 MB");
+      if (files.some(f => /\.pdf$/i.test(f.name))) {
+        if ($("#files").files.length !== 1) throw Error("PDF 请单独导入");
+        const host = $("#pdfPreview");
+        const hidden = [...panel.querySelectorAll(".metadata,.coverFile,#files,#doImport")];
+        for (const item of hidden) item.style.display = "none";
+        el.textContent = "";
+        try {
+          const result = await pdfReader.preview(host, files[0], data, books, pdfApi);
+          if (result?.open) { panel.close(); go(result.open); }
+          else if (result?.id) reloadLibrary(result.id, "PDF 已导入");
+        } finally {
+          for (const item of hidden) item.style.removeProperty("display");
+        }
+        return;
+      }
       data.files = [];
       for (const f of files)
         data.files.push({
@@ -473,9 +556,38 @@ function manageBook(i) {
   modal(
     "管理图书",
     `${b.format?.toUpperCase()==="EPUB"?`<label>原位升级 EPUB<input type="file" accept=".epub" onchange="upgradeBook(${i},this.files[0])"></label>`:""}${fieldsFor(b)}
- <div class="actions">${btn("保存修改", `saveMeta(${i})`, "pill")}${b.repo ? btn("检查更新", `updateRepo(${i})`, "chip") : ""}${btn(b.archived ? "恢复上架" : "归档并保留笔记", `archiveBook(${i},${!b.archived})`)}</div>
- <small>${esc(b.repo || "本地导入")}　${b.chapters.length} 章</small><p id="updateInfo"></p>`,
+ <div class="actions">${btn("保存修改", `saveMeta(${i})`, "pill")}${b.repo ? btn("检查更新", `updateRepo(${i})`, "chip") : ""}${btn(b.archived ? "恢复上架" : "归档并保留笔记", `archiveBook(${i},${!b.archived})`)}${btn("删除图书", `deleteBook(${i})`)}</div>
+ <small>${esc(b.repo || "本地导入")}　${volumeSize([b])}</small><p id="updateInfo"></p>`,
   );
+}
+async function deleteBook(i) {
+  const book = books[i];
+  if (!book?.scope || importing) return;
+  const docs = Object.values(live);
+  const removed = new Set(docs.filter(d => d.kind === "note" && live[d.layer]?.scope === book.slug).map(d => d.id));
+  const incoming = docs.reduce((n, d) => n + (removed.has(d.id) ? 0 :
+    (d.links || []).filter(link => removed.has(link.id)).length), 0);
+  modal("删除图书", `<p>确定删除《${esc(book.name)}》吗？正文、留存原件、图层、笔记和阅读记录将从书库删除。磁盘源文件和 Obsidian 文件会保留。</p>
+    <p>本书共 ${removed.size} 条笔记（含历史删除记录），将移除其他笔记中的 ${incoming} 条关联。已导出的 Markdown 文件会保留并停止同步。</p>
+    <p>删除前自动备份。恢复备份会回滚整个书库。只想隐藏此书，请使用归档。</p>
+    <div class="actions">${btn("取消", `manageBook(${i})`, "chip")}<button id="confirmDeleteBook">确认删除</button></div>
+    <p role="status" id="deleteStatus"></p>`);
+  const button = $("#confirmDeleteBook"), status = $("#deleteStatus");
+  button.onclick = async () => {
+    if (importing) return;
+    importing = button.disabled = true;
+    status.textContent = "正在备份并删除…";
+    try {
+      await flushAssets();
+      await api("delete_book", { id: book.slug, previous: book.stamp });
+      localStorage.removeItem("epub-layout-" + book.slug);
+      sessionStorage.removeItem("strokeHistory");
+      reloadLibrary("", "已备份并删除图书");
+    } catch (e) {
+      status.textContent = e.message;
+      importing = button.disabled = false;
+    }
+  };
 }
 async function saveMeta(i) {
   const r = await api("metadata", { id: books[i].slug, ...(await readMeta()) });

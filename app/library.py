@@ -1,7 +1,7 @@
 """In-memory chapter catalog. Rebuild when source file metadata changes."""
 
 from functools import lru_cache
-import re, html
+import re, html, json, sqlite3
 
 SLUGS = ["realism", "metaphysics", "idealism", "praxis", "modernity"]
 
@@ -46,7 +46,7 @@ def parse(root, files):
     return books, bodies, texts
 
 
-def query(root, request, db, extra):
+def query(root, request, db):
     books, _, texts = library(root)
     q = request["q"].strip()[:160]
     if not q:
@@ -59,6 +59,16 @@ def query(root, request, db, extra):
     hits = []
     total = 0
     counts = {}
+    # Search needs book identity and ordering, not every chapter title or cover.
+    # Old SQLite builds may not have the JSON extension.
+    try:
+        rows = db.execute("select id, json_extract(meta, '$.archived') from books order by rowid")
+        extra = [dict(slug=key, archived=archived) for key, archived in rows]
+    except sqlite3.OperationalError as e:
+        if "no such function: json_extract" not in str(e):
+            raise
+        extra = [dict(slug=key, archived=json.loads(meta).get("archived"))
+                 for key, meta in db.execute("select id,meta from books order by rowid")]
     for i, b in enumerate(books + extra):
         if b.get("archived"):
             continue

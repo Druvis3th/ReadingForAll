@@ -22,7 +22,7 @@ function warmAdjacent() {
     const keys = [];
     for (const id of [current?.id, ws.side]) {
       const c = by(id);
-      if (!c) continue;
+      if (!c || books[c.v].pdf) continue;
       const group = books[c.v].chapters;
       for (const j of [c.i - 1, c.i + 1]) if (group[j]) keys.push(group[j].id);
     }
@@ -33,6 +33,25 @@ const progress = assetState.progress,
   expansion = get("treeOpen") || {};
 function treeHTML() {
   const key = sideIndex ? ws.side : current?.id;
+  const active = by(key)?.v ?? vol;
+  return books.map((b,i) => {
+    if (b.archived) return "";
+    const read = b.chapters.filter(c => progress[c.id] === 100).length;
+    return `<details data-volume="${i}" ontoggle="toggleVolume(this)" ${i === active ? "open" : ""}><summary>${esc(b.label)}　${esc(b.name)} <small>${read}/${b.chapters.length}</small></summary>${i === active ? chapterTree(b, key) : ""}</details>`;
+  }).join("");
+}
+function toggleVolume(group) {
+  if (!group.isConnected) return;
+  const summary = group.firstElementChild;
+  if (!group.open) {
+    if (summary.nextElementSibling) group.replaceChildren(summary);
+  } else if (!summary.nextElementSibling) {
+    const key = sideIndex ? ws.side : current?.id;
+    summary.insertAdjacentHTML("afterend",chapterTree(books[+group.dataset.volume],key));
+  }
+}
+function chapterTree(b,key) {
+  if (b.epub?.toc?.length) return epubToc(b,key);
   const stats = {};
   for (const n of notes)
     if (n.chapter && visible(n)) {
@@ -59,35 +78,27 @@ function treeHTML() {
       .join(" · ");
     return `<div class="branch"><div class="treeRow ${key === c.id ? "here" : ""}">${kids.length ? `<button class="twist" aria-label="展开或收起" aria-expanded="${!!expanded}" onclick="fold(this,'${c.id}')">${svg("ChevronDown")}</button>` : '<span class="leaf"></span>'}<a href="#${c.id}" onclick="event.preventDefault();navigate('${c.id}')" title="${esc(c.title)}"><span>${esc(c.title)}</span><small data-progress="${c.id}">${esc(info)}</small></a></div>${kids.length ? `<div class="children" ${expanded ? "" : "hidden"}>${kids.map(node).join("")}</div>` : ""}</div>`;
   }
-  return books
-    .map((b, i) => {
-      if (b.archived) return "";
-      if (b.epub?.toc?.length)
-        return `<details ${i === (by(key)?.v ?? vol) ? "open" : ""}><summary>${esc(b.label)}　${esc(b.name)}</summary>${epubToc(b, key)}</details>`;
-      const roots = [],
-        stack = [];
-      for (const c of b.chapters) {
-        const code = c.title.match(/^[\d＄$]+(?:-\d+)*/)?.[0] || "";
-        while (
-          stack.length &&
-          code !== stack.at(-1).code &&
-          !code.startsWith(stack.at(-1).code + "-")
-        )
-          stack.pop();
-        const same = stack.at(-1)?.code === code;
-        const x = { c, code, kids: [], on: key === c.id };
-        if (x.on)
-          stack.forEach((parent) => {
-            parent.on = true;
-            if (key !== lastTree) delete expansion[parent.c.id];
-          });
-        (stack.at(-1)?.kids || roots).push(x);
-        if (code && !same) stack.push(x);
-      }
-      const read = b.chapters.filter((c) => progress[c.id] === 100).length;
-      return `<details ${i === (by(key)?.v ?? vol) ? "open" : ""}><summary>${esc(b.label)}　${esc(b.name)} <small>${read}/${b.chapters.length}</small></summary>${roots.map(node).join("")}</details>`;
-    })
-    .join("");
+  const roots = [],
+    stack = [];
+  for (const c of b.chapters) {
+    const code = c.title.match(/^[\d＄$]+(?:-\d+)*/)?.[0] || "";
+    while (
+      stack.length &&
+      code !== stack.at(-1).code &&
+      !code.startsWith(stack.at(-1).code + "-")
+    )
+      stack.pop();
+    const same = stack.at(-1)?.code === code;
+    const x = { c, code, kids: [], on: key === c.id };
+    if (x.on)
+      stack.forEach((parent) => {
+        parent.on = true;
+        if (key !== lastTree) delete expansion[parent.c.id];
+      });
+    (stack.at(-1)?.kids || roots).push(x);
+    if (code && !same) stack.push(x);
+  }
+  return roots.map(node).join("");
 }
 let lastTree;
 function fold(b, id) {
@@ -311,6 +322,7 @@ function quickCommandsList() {
   ];
 }
 function handleCommandKey(e) {
+  if (e.isComposing) return;
   if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
   const items = [...panel.querySelectorAll(".cmdItem, .match")];
   if (!items.length) return;
@@ -322,7 +334,9 @@ function handleCommandKey(e) {
     cmdActiveIndex = (cmdActiveIndex - 1 + items.length) % items.length;
   } else if (e.key === "Enter") {
     e.preventDefault();
-    items[Math.min(cmdActiveIndex, items.length - 1)]?.click();
+    const item = items[Math.min(cmdActiveIndex, items.length - 1)];
+    if (e.shiftKey && item?.dataset.hit) visitHit(item.dataset.hit, Number(item.dataset.occurrence), true);
+    else item?.click();
     return;
   }
   items.forEach((el, idx) => el.classList.toggle("active", idx === cmdActiveIndex));
@@ -333,7 +347,7 @@ function searchBook(term = "", type = "all") {
   cmdActiveIndex = 0;
   modal(
     "命令与全局检索",
-    `<input maxlength="160" id="find" placeholder="搜索 ${chapters.length} 章正文、摘录、笔记、概念或 #标签（↑↓ 选择，Enter 跳转）" value="${esc(term)}" oninput="deferSearch()" onkeydown="handleCommandKey(event)">
+    `<input maxlength="160" id="find" aria-label="输入检索词" placeholder="搜索 ${chapters.length} 章正文、摘录、笔记、概念或 #标签（↑↓ 选择，Enter 跳转）" value="${esc(term)}" oninput="deferSearch()" onkeydown="handleCommandKey(event)">
  <div class="actions findTabs">${SEARCH_TABS.map(([, name], i) => btn(name, `searchTab(${i})`)).join("")}</div>
  <div class="actions findFilters"><select id="findBook" onchange="lookup()">${opts([["", "全部图书"], ...bookOptions()], "")}</select>
  ${bookFilters("find", "lookup()")}<select id="findLayer" onchange="lookup()">${opts([["", "可见图层"], ...layers.slice(0, indexOfLayer(activeLayer) + 1).map((l) => [l.id, layerOptionLabel(l)])], "")}</select>
@@ -475,6 +489,7 @@ async function lookup(offset = 0) {
     .map(([k, n]) => esc(books[k].name) + " " + n)
     .join("　");
   const excerpt = searchType === "excerpt";
+  cmdActiveIndex = 0;
   box.innerHTML = `<p class="dim">${
     excerpt
       ? `${items.length} 条摘录`
@@ -482,19 +497,21 @@ async function lookup(offset = 0) {
   }</p>
  ${textSearch && (l || start || end) ? "<small>已按图层/日期限定在有匹配标记的章节内检索全文</small>" : ""}
   ${items.map((x) => `<button class="match${excerpt ? " excerptHit" : ""}"${excerpt ? ` data-kind="${inkOnly(x) ? "highlight" : "note"}"` : ""} onclick="rememberQuery();jump('${x.id}')"><small>${esc(all[x.layer]?.title || "概念")}${excerpt ? " · " + (inkOnly(x) ? "高亮摘录" : "注释摘录") : ""}</small><b>${emphasize(x.title, q)}</b>${emphasize((excerpt ? x.quote : x.text).slice(0, excerpt ? 180 : 150), q)}</button>`).join("")}
- ${r.hits.map((x) => `<button class="match" onclick="visitHit('${x.id}',${x.n})"><small>${esc(bookFor(x.id).name)} · ${esc(by(x.id).title)}</small>${emphasize(x.snippet, q)}</button>`).join("")}
+ ${r.hits.length ? '<p class="dim">选中原文后按 Shift + Enter 添加注释</p>' : ""}
+ ${r.hits.map((x) => `<button class="match" data-hit="${x.id}" data-occurrence="${x.n}" aria-keyshortcuts="Shift+Enter" onclick="visitHit('${x.id}',${x.n},event.shiftKey)"><small>${esc(bookFor(x.id).name)} · ${esc(by(x.id).title)}</small>${emphasize(x.snippet, q)}</button>`).join("")}
  <div class="actions">${offset ? btn("上一页", `lookup(${offset - 60})`) : ""}${offset + 60 < r.total ? btn("下一页", `lookup(${offset + 60})`) : ""}</div>`;
+  box.querySelector(".match")?.classList.add("active");
   panel.scrollTop = 0;
 }
-function visitHit(key, n) {
+function visitHit(key, n, annotate = false) {
   rememberQuery();
-  searchSpot = { key, n, q: $("#find").value.trim() };
+  searchSpot = { key, n, q: $("#find").value.trim(), annotate };
   panel.close();
   ws.focus = false;
   navigate(key);
 }
-function reveal({ key, n, q }) {
-  const el = $('.pane[data-side="' + sideIndex + '"] article');
+function reveal({ key, n, q, annotate }) {
+  const el = pdfReader.layerFor($('.pane[data-side="' + sideIndex + '"] article'),key);
   if (!el || !q) return;
   let match;
   const pattern = lit("", q),
@@ -520,7 +537,7 @@ function reveal({ key, n, q }) {
     offset += node.length;
   }
   const paneEl = el.closest(".pane");
-  paneEl.scrollTop +=
+  if (!pdfReader.reveal(range)) paneEl.scrollTop +=
     range.getBoundingClientRect().top -
     paneEl.getBoundingClientRect().top -
     paneEl.clientHeight * 0.35;
@@ -531,4 +548,8 @@ function reveal({ key, n, q }) {
       if (CSS.highlights.get("match") === h) CSS.highlights.delete("match");
     }, 8000);
   } else getSelection().selectAllChildren(range.startContainer);
+  if (annotate) {
+    const chapter = by(key), book = bookFor(key);
+    edit("", book.pdf ? pdfReader.anchorFor(book,chapter.i,el,a,b) : anchor(source,a,b,chapter));
+  }
 }

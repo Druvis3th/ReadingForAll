@@ -75,23 +75,39 @@ export async function undo(reverse=false){
  for(const t of stacks.flat())t.after.forEach((d,j)=>{if(items.some(x=>x.id===d.id))t.expected[j]=app.docs[d.id].rev})
  remember()
 }
-export async function stroke(c:Chapter,text:string,selection:Anchor,color:number){
+export async function stroke(c:Chapter,text:string,selection:Anchor,color:number,article?:HTMLElement){
  const app=useStudy(),layer=app.active
  if(!layer||layer.locked||layer.visible===false||app.at)return app.tip('当前图层不可写')
  if(color>=0){lastInk.value=color;localStorage.setItem('lastInk',String(color))}
- const a=selection.start,b=a+selection.quote.length
- const hits=ranges(text,app.notes.filter(d=>d.layer===layer.id&&d.chapter===c.id&&app.ink(d))).filter(r=>r.a<b&&r.b>a).sort((x,y)=>x.a-y.a)
- let edge=a
- for(const r of hits)if(r.x.color===color&&r.a<=edge)edge=Math.max(edge,r.b)
- const pieces:Doc[]=[]
- function piece(start:number,end:number,col:number){
- if(start>=end)return
- const mark=anchor(c,text,start,end)
- pieces.push({...mark,id:uid(),title:mark.quote.trim().slice(0,22).replace(/\s+/g,' '),text:'',kind:'note',layer:layer.id,color:col,markType:'highlight'})
+ const spans=[selection,...(selection.pdfParts||[])].map(part=>{
+   const page=app.by[part.chapter]
+   const root=c.book.pdf?pdfReader.layerFor(article||null,part.chapter):null
+   const content=root?.textContent||text
+   const a=part.start,b=a+part.quote.length
+   const hits=ranges(content,app.notes.filter(d=>d.layer===layer.id&&d.chapter===part.chapter&&app.ink(d)))
+     .filter(r=>r.a<b&&r.b>a).sort((x,y)=>x.a-y.a)
+   let edge=a
+   for(const r of hits)if(r.x.color===color&&r.a<=edge)edge=Math.max(edge,r.b)
+   return {page,root,content,a,b,hits,covered:edge>=b}
+ })
+ if(c.book.pdf&&spans.some(s=>!s.page||!s.root))return app.tip('页面已离开阅读区，请重新选择')
+ const erase=color<0||spans.every(s=>s.covered)
+ const prev:Doc[]=[],pieces:Doc[]=[]
+ for(const {page,root,content,a,b,hits} of spans){
+   function piece(start:number,end:number,col:number,group?:string){
+     if(start>=end)return
+     const mark=root?pdfReader.anchorFor(page.book,page.i,root,start,end):anchor(c,content,start,end)
+     if(group)mark.pdfGroup=group
+     pieces.push({...mark,id:uid(),title:mark.quote.trim().slice(0,22).replace(/\s+/g,' '),text:'',kind:'note',layer:layer.id,color:col,markType:'highlight'})
+   }
+   for(const r of hits){
+     prev.push(r.x)
+     piece(r.a,a,r.x.color||0,r.x.pdfGroup)
+     piece(b,r.b,r.x.color||0,r.x.pdfGroup)
+   }
+   if(!erase)piece(a,b,color,selection.pdfGroup)
  }
- for(const r of hits){piece(r.a,a,r.x.color||0);piece(b,r.b,r.x.color||0)}
- if(edge<b&&color>=0)piece(a,b,color)
- const prev=hits.map(r=>r.x),del=(x:Doc)=>({...x,deleted:true})
+ const del=(x:Doc)=>({...x,deleted:true})
  const after=[...prev.map(del),...pieces]
  if(!after.length)return
  await app.save(...after)

@@ -11,7 +11,14 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 
 sys.path.insert(0, str(Path(__file__).parent / "python_lib"))
-import mistune
+try:
+    import mistune
+except ModuleNotFoundError as error:
+    if error.name != "mistune":
+        raise
+    raise ModuleNotFoundError(
+        "缺少 Markdown 解析依赖。请在项目根目录运行 python -m pip install -r requirements.txt --target app/python_lib"
+    ) from error
 
 LIMIT = 64 * 1024 * 1024
 EXT = {".html", ".htm", ".xhtml", ".md", ".markdown", ".txt", ".epub"}
@@ -929,6 +936,8 @@ def save_book(db, a, add, backup):
                 raise ValueError("封面请使用 3 MB 以内的 PNG、JPEG、GIF 或 WebP 文件")
             db.execute("update books set cover=? where id=?", (image, key))
         return dict(id=key)
+    if row and json.loads(row[0]).get("pdf"):
+        raise ValueError("PDF 不支持替换原件，请另行导入")
     url = etag = ""
     paths = []
     upgrade = op == "upgrade" or (op=="preview_epub" and row and a.get("files"))

@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value as V};
 use std::{fs, path::Path};
 
+#[derive(Clone)]
 pub struct Maintenance {
     enabled: bool,
     backup: bool,
@@ -59,10 +60,7 @@ impl Maintenance {
         data.insert("interval".into(), json!(self.interval));
         data.insert("restored".into(), json!(self.restored));
         data.insert("protocolEnabled".into(), json!(self.protocol_enabled));
-        let tmp = root.join(format!("data/{}.tmp", store::key()));
-        fs::write(&tmp, V::Object(data).to_string())?;
-        fs::rename(tmp, root.join("data/schedule.json"))?;
-        Ok(())
+        store::write_atomic(&root.join("data/schedule.json"), &V::Object(data).to_string())
     }
     pub fn configure(&mut self, root: &Path, req: &V) -> Result<V> {
         self.enabled = req["enabled"] == true;
@@ -80,6 +78,15 @@ impl Maintenance {
         self.restored = true;
         self.report = json!({"issues":[],"conflicts":[]});
         self.write(root)
+    }
+    pub fn during_restore(&mut self, root: &Path, operation: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut paused = self.clone();
+        paused.pause_for_restore(root)?;
+        let result = operation();
+        if result.is_ok() || root.join("data/vault-restore.pending").exists() || self.write(root).is_err() {
+            *self = paused;
+        }
+        result
     }
     pub fn status(&self) -> V {
         let mut data = self.report.clone();

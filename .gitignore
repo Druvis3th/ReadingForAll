@@ -2,6 +2,7 @@
 /vault/
 /index.html
 /app/python_lib/
+/node_modules/
 __pycache__/
 *.pyc
 .ruff_cache/

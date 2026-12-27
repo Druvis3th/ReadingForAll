@@ -14,8 +14,8 @@ const chain=computed(()=>{
  return app.notes.filter(x=>x.id!==item.id&&app.visible(x)&&(ids.has(x.id)||x.chapter&&x.chapter===item.chapter&&x.quote&&item.quote&&!app.ink(x)&&x.start!<item.start!+item.quote.length&&item.start!<x.start!+x.quote.length)).reverse()
 })
 function follow(){
- const {chapter,book,chapterTitle,quote,start,prefix,suffix}=item
- app.edit(undefined,{chapter,book,chapterTitle,quote,start,prefix,suffix},'note',[{id:item.id,type:'补充'}])
+ const {chapter,book,chapterTitle,quote,start,prefix,suffix,pdfBoxes,pdfRect}=item
+ app.edit(undefined,{chapter,book,chapterTitle,quote,start,prefix,suffix,pdfBoxes,pdfRect},'note',[{id:item.id,type:'补充'}])
 }
 </script>
 <template>

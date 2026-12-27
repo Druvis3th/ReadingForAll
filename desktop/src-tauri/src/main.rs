@@ -2,12 +2,14 @@
 mod catalog;
 mod portable;
 mod protocol;
+mod recovery;
 mod store;
 use rusqlite::Connection;
 use serde_json::{json, Value as V};
 use std::net::TcpListener;
 use store::Result;
 mod import;
+mod pdf;
 mod schedule;
 mod sync;
 use schedule::Maintenance;
@@ -22,6 +24,7 @@ struct App {
     profile: PathBuf,
     db: PathBuf,
     epoch: String,
+    pdf: pdf::Upload,
     jobs: Maintenance,
     protocol: Arc<Mutex<protocol::ProtocolState>>,
 }
@@ -50,31 +53,44 @@ impl App {
             profile,
             db,
             epoch: store::key(),
+            pdf: pdf::Upload::default(),
             jobs,
             protocol,
         })
     }
     fn list_backups(&self, backups: &std::path::Path) -> Result<V> {
         fs::create_dir_all(backups)?;
+        let mut entries = Vec::new();
+        let mut sizes = json!({});
+        let mut last = V::Null;
+        let proof = fs::read(self.profile.join("data/last-verified.json")).ok()
+            .and_then(|bytes| serde_json::from_slice::<V>(&bytes).ok()).unwrap_or_default();
+        for entry in fs::read_dir(backups)?.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".db") && !lower.ends_with(".zip") { continue }
+            let Ok(stat) = entry.metadata() else { continue };
+            if !stat.is_file() { continue }
+            let modified = recovery::modified(&stat);
+            if proof["path"] == json!(entry.path()) && proof["modified"] == modified.to_string()
+                && proof["size"] == stat.len() && proof["at"].is_u64() {
+                last = json!({"name":name,"at":proof["at"]});
+            }
+            sizes[&name] = json!(stat.len());
+            entries.push((modified, name, lower.ends_with(".db")));
+        }
+        entries.sort_unstable_by(|a,b| b.cmp(a));
         let mut files = Vec::new();
         let mut portables = Vec::new();
-        for e in fs::read_dir(backups)?.flatten() {
-            if let Ok(n) = e.file_name().into_string() {
-                if n.ends_with(".db") {
-                    files.push(n);
-                } else if n.ends_with(".zip") {
-                    portables.push(n);
-                }
-            }
+        for (_, name, db) in entries {
+            if db { files.push(name) } else { portables.push(name) }
         }
-        files.sort();
-        files.reverse();
-        portables.sort();
-        portables.reverse();
         Ok(json!({
             "path": backups,
             "files": files,
             "portables": portables,
+            "sizes": sizes,
+            "lastVerified": last,
             "vault": self.profile.join("vault")
         }))
     }
@@ -103,7 +119,8 @@ impl App {
         if req["epoch"]
             .as_str()
             .is_some_and(|v| !v.is_empty() && v != self.epoch)
-            && matches!(op, "save" | "sync")
+            && matches!(op, "save" | "sync" | "state_set" | "delete_book" | "archive" |
+                         "metadata" | "upgrade" | "update" | "import" | "pdf_import" | "pdf_position" | "restore" | "import_portable")
         {
             return Err("数据版本已变化，请重新载入".into());
         }
@@ -149,15 +166,11 @@ impl App {
             }
             "list" | "backup" | "verify" | "restore" | "path" => {
                 let active_backups = if op == "path" {
-                    let target = store::set_backup_dir(
+                    store::set_backup_dir(
                         &self.profile,
-                        req["path"].as_str().ok_or("请提供备份目录")?,
-                    )?;
-                    store::snapshot(
                         &self.db,
-                        &target.join(format!("manual-{}.db", store::now())),
-                    )?;
-                    target
+                        req["path"].as_str().ok_or("请提供备份目录")?,
+                    )?
                 } else {
                     backups.clone()
                 };
@@ -170,28 +183,19 @@ impl App {
                 }
                 if op == "restore" || op == "verify" {
                     let name = req["name"].as_str().ok_or("未指定备份")?;
-                    if !name.ends_with(".db") || name.contains(['/', '\\', ':']) {
+                    if !name.to_ascii_lowercase().ends_with(".db") || name.contains(['/', '\\', ':']) {
                         return Err("无效备份".into());
                     }
-                    let src = store::readonly(&active_backups.join(name))?;
-                    store::verify(&src)?;
+                    let source = active_backups.join(name);
                     if op == "restore" {
-                        self.jobs.pause_for_restore(&self.profile)?;
-                        store::snapshot(
-                            &self.db,
-                            &active_backups.join(format!("before-restore-{}.db", store::now())),
-                        )?;
-                        let mut dst = Connection::open(&self.db)?;
-                        rusqlite::backup::Backup::new(&src, &mut dst)?.run_to_completion(
-                            256,
-                            std::time::Duration::from_millis(10),
-                            None,
-                        )?;
-                        dst.execute("update files set rev=-1", [])?;
-                    }
-                    if op == "restore" {
-                        store::upgrade(&self.db, &active_backups)?;
+                        recovery::restore(&source, &self.profile, &self.db, &active_backups, &mut self.jobs)?;
                         self.epoch = store::key();
+                    } else {
+                        store::verify(&store::readonly(&source)?)?;
+                        let stat = source.metadata()?;
+                        let proof = json!({"path":source,"size":stat.len(),
+                            "modified":recovery::modified(&stat).to_string(),"at":store::now()});
+                        store::write_atomic(&self.profile.join("data/last-verified.json"), &proof.to_string())?;
                     }
                 }
                 let mut out = self.list_backups(&active_backups)?;
@@ -217,13 +221,12 @@ impl App {
                     p
                 } else {
                     let name = req["name"].as_str().ok_or("未指定迁移包")?;
-                    if !name.ends_with(".zip") || name.contains(['/', '\\', ':']) {
+                    if !name.to_ascii_lowercase().ends_with(".zip") || name.contains(['/', '\\', ':']) {
                         return Err("无效迁移包".into());
                     }
                     backups.join(name)
                 };
-                let info = portable::import_portable(&target, &self.profile, &self.db, &backups)?;
-                self.jobs.pause_for_restore(&self.profile)?;
+                let info = portable::import_portable(&target, &self.profile, &self.db, &backups, &mut self.jobs)?;
                 self.epoch = store::key();
                 let mut out = self.list_backups(&backups)?;
                 let db = store::readonly(&self.db)?;
@@ -262,6 +265,14 @@ impl App {
                 }
                 return Ok(out);
             }
+            "pdf_begin" | "pdf_append" | "pdf_cancel" | "pdf_import" | "pdf_position" | "pdf_resume" => {
+                return self.pdf.request(&req, &self.db, &backups);
+            }
+            "delete_book" => {
+                let result = import::delete_book(&mut Connection::open(&self.db)?, &req, &self.db, &backups)?;
+                self.epoch = store::key();
+                return Ok(result);
+            }
             "import" | "metadata" | "archive" | "update" | "upgrade" => {
                 if op == "update" || op == "upgrade" {
                     fs::create_dir_all(&backups)?;
@@ -289,6 +300,25 @@ impl App {
 }
 type Shared = Arc<Mutex<Option<App>>>;
 type ProtoShared = Arc<Mutex<protocol::ProtocolState>>;
+// Return raw bytes so large pages avoid a base64 JSON round trip.
+#[tauri::command]
+async fn pdf_chunk(
+    id: String,
+    seq: u32,
+    state: tauri::State<'_, Shared>,
+) -> std::result::Result<tauri::ipc::Response, String> {
+    let access = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = access.lock().map_err(|_| "数据访问异常".to_string())?;
+        let app = lock.as_ref().ok_or("请先打开书库")?;
+        pdf::chunk(&app.db, &id, seq)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn study(
     request: V,
@@ -368,7 +398,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![study])
+        .invoke_handler(tauri::generate_handler![study, pdf_chunk])
         .build(tauri::generate_context!())
         .expect("桌面版无法启动");
     app.run(move |_app, event| {

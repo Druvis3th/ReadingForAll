@@ -1,4 +1,4 @@
-import os, tempfile, unittest
+import os, tempfile, unittest, subprocess, sys
 from unittest.mock import patch
 import io, zipfile, base64, sqlite3
 from pathlib import Path
@@ -93,6 +93,309 @@ class Library(unittest.TestCase):
             self.assertEqual(old["chapters"], self.catalog()[0]["chapters"][1:])
             self.assertTrue(list(r.config().glob("before-update*.db")))
 
+    def test_delete_sync_and_stale_writes(self):
+        key = r.api({"op": "import", "files": [{"path": "test.txt", "data": "YWJj"}]})["id"]
+        book = self.catalog()[0]
+        cid = book["chapters"][0]["id"]
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            layer = next(d["id"] for d in r.latest(db).values() if d.get("scope") == key)
+            note = r.add(db, dict(kind="note", title="mark", layer=layer, chapter=cid,
+                                  book="test", chapterTitle="chapter", text="test"))
+            keep = r.add(db, dict(kind="concept", title="keep", text="keep"))
+            peer = r.add(db, dict(kind="note", title="other", layer="first", text="peer",
+                                  links=[{"id": note["id"]}, {"id": keep["id"]}]))
+        before = r.api(dict(op="sync"))
+        self.assertFalse(before["issues"])
+        external = next(r.VAULT.rglob("mark*.md"))
+        content = external.read_bytes()
+        req = dict(op="delete_book", id=key, previous=book["stamp"])
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            r.add(db, dict(r.latest(db)["first"], locked=True))
+        with self.assertRaisesRegex(ValueError, "解锁"):
+            r.api(req)
+        self.assertEqual(self.catalog(), [book])
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            r.add(db, dict(r.latest(db)["first"], locked=False))
+        snapshot = r.api(req)["backup"]
+        r.api(dict(op="state_set", patch={"favorites": ["keep"]}))
+        for op in ("state_set", "save", "sync"):
+            with self.assertRaisesRegex(ValueError, "刷新"):
+                r.api(dict(op=op, epoch=before["epoch"], patch={"favorites": [cid]}, items=[]))
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
+        for _ in range(2):
+            result = r.api(dict(op="sync"))
+            self.assertFalse(result["issues"] or result["conflicts"], result)
+            self.assertEqual(external.read_bytes(), content)
+        with closing(sqlite3.connect(r.DB)) as db:
+            doc = r.latest(db)[peer["id"]]
+            self.assertEqual(doc["links"], [{"id": keep["id"]}])
+            self.assertEqual(doc["rev"], peer["rev"] + 1)
+            self.assertEqual(doc["text"], "peer")
+            self.assertNotIn(note["id"], r.latest(db))
+        rogue = external.with_name("unknown.md")
+        rogue.write_bytes(content.replace(note["id"].encode(), b"unknown"))
+        self.assertTrue(r.api(dict(op="sync"))["issues"])
+        r.api(dict(op="restore", name=snapshot))
+        with closing(sqlite3.connect(r.DB)) as db:
+            self.assertEqual(r.latest(db)[peer["id"]]["links"], peer["links"])
+
+    def test_delete_imported_book(self):
+        source = dict(op="import", files=[{"path": "sample.epub", "data": base64.b64encode(epub()).decode()}])
+        key = r.api(source)["id"]
+        book = self.catalog()[0]
+        cid = book["chapters"][0]["id"]
+        layer = r.api(dict(op="load"))["history"][-1]["id"]
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            note = r.add(db, dict(kind="note", layer=layer, chapter=cid, title="mark"))
+            db.execute("insert into epub_images values(?,?,?)", (key, "hash", "image"))
+        r.api(dict(op="state_set", patch=dict(progress={cid: 12, "keep": 1},
+            favorites=[cid, "keep"], reading_log={"today": {cid: 5, "keep": 2}},
+            last_read={"global": cid, "byBook": {key: cid}}, layer_orders={key: [layer]})))
+        req = dict(op="delete_book", id=key, previous=book["stamp"])
+        for bad in [dict(req, id="ismism"), dict(req, previous="old")]:
+            with self.assertRaises(ValueError):
+                r.api(bad)
+        with patch.object(r, "backup", side_effect=OSError):
+            with self.assertRaises(OSError):
+                r.api(req)
+        self.assertEqual(self.catalog(), [book])
+        r.api(dict(op="archive", id=key, archive=True))
+        snap = r.api(req)["backup"]
+        self.assertFalse(self.catalog())
+        with closing(sqlite3.connect(r.DB)) as db:
+            self.assertFalse({layer, note["id"]}.intersection(r.latest(db)))
+            self.assertIsNone(db.execute("select * from epub_images").fetchone())
+            state = r.read_state(db)
+            self.assertEqual(state["progress"], {"keep": 1})
+            self.assertEqual(state["favorites"], ["keep"])
+            self.assertEqual(state["reading_log"], {"today": {"keep": 2}})
+            self.assertEqual(state["last_read"], {"global": "", "byBook": {}})
+            self.assertFalse(state["layer_orders"])
+        r.api(source)
+        r.api(dict(op="restore", name=snap))
+        self.assertEqual(self.catalog()[0]["slug"], key)
+        self.assertIn(note["id"], {x["id"] for x in r.api(dict(op="load"))["history"]})
+
+
+    def stage_pdf(self, padding=0):
+        import hashlib
+        from pdf_store import CHUNK
+
+        payload = b"%PDF-1.7\n" + b" " * padding + b"%%EOF\n"
+        token = r.api(dict(op="pdf_begin"))["token"]
+        for offset in range(0, len(payload), CHUNK):
+            r.api(dict(op="pdf_append", token=token, seq=offset//CHUNK,
+                       data=base64.b64encode(payload[offset:offset+CHUNK]).decode()))
+        info = dict(version=1, textVersion=2, size=len(payload), readable=1, toc=[],
+                    digest=hashlib.sha256(payload).hexdigest(),
+                    pages=[dict(title="第 i 页", label="i", width=480, height=640, text=True, rotation=0)])
+        return dict(op="pdf_import", token=token, pdf=info, texts=["临时样本 <script>"],
+                    meta=dict(name="页索引测试"), cover="data:image/jpeg;base64,/9j/")
+
+    def test_pdf_notes_link_directly_to_the_saved_marks(self):
+        key = r.api(self.stage_pdf())["id"]
+        cid = self.catalog()[0]["chapters"][0]["id"]
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            layer = next(d["id"] for d in r.latest(db).values() if d.get("scope") == key)
+            note = r.add(db, dict(kind="note", title="区域批注", layer=layer, chapter=cid,
+                                  book="页索引测试", chapterTitle="第 i 页", text="测试",
+                                  pdfRect=[.1, .2, .3, .4]))
+        self.assertFalse(r.api(dict(op="sync"))["issues"])
+        body = next(r.VAULT.rglob("区域批注*.md")).read_text(encoding="utf-8")
+        self.assertIn(f"/#{cid}?mark={note['id']}", body)
+        self.assertFalse(r.api(dict(op="sync"))["conflicts"])
+
+    def test_pdf_staging_and_rollback(self):
+        initial = r.api(dict(op="load"))["history"]
+        req = self.stage_pdf()
+        r.api(dict(op="pdf_cancel", token=req["token"]))
+        with self.assertRaisesRegex(ValueError, "已失效"):
+            r.api(req)
+        token = r.api(dict(op="pdf_begin"))["token"]
+        with self.assertRaisesRegex(ValueError, "分块"):
+            r.api(dict(op="pdf_append", token=token, seq=2, data="eA=="))
+        for change in [dict(digest="0"*64), dict(size=0), dict(pages=[]),
+                       dict(toc=[dict(index=1000, depth=0, title="错误书签")])]:
+            req = self.stage_pdf()
+            req["pdf"].update(change)
+            with self.assertRaises(ValueError):
+                r.api(req)
+        req = self.stage_pdf()
+        req["pdf"]["pages"][0]["rotation"] = 45
+        with self.assertRaisesRegex(ValueError, "方向"):
+            r.api(req)
+        req = self.stage_pdf()
+        with patch.object(r, "backup", side_effect=OSError("模拟备份失败")):
+            with self.assertRaises(OSError):
+                r.api(req)
+        self.assertFalse(self.catalog())
+        self.assertEqual(r.api(dict(op="load"))["history"], initial)
+        with closing(sqlite3.connect(r.DB)) as db:
+            self.assertIsNone(db.execute("select 1 from sqlite_master where name='pdf_chunks'").fetchone())
+
+    def test_pdf_verify_restore_and_delete(self):
+        req = self.stage_pdf(1048576)
+        key = r.api(req)["id"]
+        book = self.catalog()[0]
+        cid = book["chapters"][0]["id"]
+        self.assertIn("&lt;script&gt;", r.api(dict(op="chapters", ids=[cid]))[cid])
+        self.assertTrue(next(r.config().glob("before-pdf-*.db")).is_file())
+        with self.assertRaisesRegex(ValueError, "已导入"):
+            r.api(self.stage_pdf(1048576))
+        with self.assertRaisesRegex(ValueError, "替换"):
+            r.api(dict(op="upgrade", id=key))
+        pos = dict(op="pdf_position", id=key, chapter=cid, fraction=.34, view=dict(flow=True))
+        for value in [True, 1.2, -.1, None]:
+            with self.assertRaisesRegex(ValueError, "页内位置"):
+                r.api(dict(pos, fraction=value))
+        with self.assertRaisesRegex(ValueError, "已不存在"):
+            r.api(dict(pos, chapter=key+"_missing"))
+        for value in [[], {"turn": 45}, {"left": 2}, {"scale": 0}, {"mode": "other"}, {"flow": 1}]:
+            with self.assertRaisesRegex(ValueError, "视图参数"):
+                r.api(dict(pos, view=value))
+        r.api(pos)
+        expected = dict(chapter=cid, fraction=.34, view=dict(flow=True))
+        self.assertEqual(r.api(dict(op="pdf_resume", id=key)), expected)
+        for i, sql in enumerate(["delete from pdf_chunks where seq=0",
+                                 "update pdf_chunks set data=zeroblob(length(data)) where seq=0",
+                                 "update chapters set ord=7",
+                                 "update chapters set plain='changed'",
+                                 "update pdf_positions set chapter='missing'",
+                                 "update pdf_positions set view='[]'",
+                                 "update pdf_positions set fraction=-1",
+                                 "drop table pdf_chunks"]):
+            name = r.backup("broken-"+str(i))
+            with closing(sqlite3.connect(r.config()/name)) as db, db:
+                db.execute(sql)
+            with self.assertRaisesRegex(ValueError, "PDF"):
+                r.api(dict(op="restore", name=name))
+            archive = r.config()/("bad-"+str(i)+".zip")
+            with zipfile.ZipFile(archive, "w") as z:
+                z.write(r.config()/name, "data/ismism.db")
+            with self.assertRaisesRegex(ValueError, "PDF"):
+                r.import_portable_zip(archive)
+            self.assertEqual(self.catalog(), [book])
+            r.verify(r.DB)
+        epoch = r.EPOCH
+        removed = r.api(dict(op="delete_book", id=key, previous=book["stamp"]))
+        self.assertFalse(r.api(dict(op="pdf_resume", id=key)))
+        with self.assertRaisesRegex(ValueError, "书库已变更"):
+            r.api(dict(pos, epoch=epoch))
+        with self.assertRaisesRegex(ValueError, "已不存在"):
+            r.api(pos)
+        self.assertNotEqual(r.api(self.stage_pdf(1048576))["id"], key)
+        r.api(dict(op="restore", name=removed["backup"]))
+        self.assertEqual(self.catalog(), [book])
+        self.assertEqual(r.api(dict(op="pdf_resume", id=key)), expected)
+
+    def test_search_preserves_offsets_and_filtered_volume_numbers(self):
+        with closing(sqlite3.connect(r.DB)) as db, db:
+            for key in ("a", "hidden", "c"):
+                db.execute("insert into books(id,meta) values(?,?)",
+                           (key, r.dump({"archived":key=="hidden"})))
+            text = "序🙂标+记" + "中文"*40
+            db.executemany("insert into chapters(id,book,ord,plain) values(?,?,?,?)", [
+                ("a2","a",1,"标+记 市集 标+记"), ("hidden1","hidden",0,"标+记"),
+                ("c1","c",0,"标+记"), ("c2","c",1,"全文匹配应忽略大小写。MIXED-case 结尾"),
+                ("a1","a",0,text)])
+        request = dict(op="search", q="标+记")
+        out = r.api(dict(request, books=["a", "hidden", "c"]))
+        self.assertEqual(out["total"], 4)
+        self.assertEqual(out["counts"], {5:3, 7:1})
+        self.assertEqual(out["hits"][0], dict(id="a1", n=0, snippet=text[:57]))
+        second = r.api(dict(request, offset=2, bookId="a"))
+        self.assertEqual(second["total"], 3)
+        self.assertEqual(second["hits"], [dict(id="a2", n=1, snippet="标+记 市集 标+记")])
+        mixed = r.api(dict(op="search", q="mixed-CASE", volume="7", ids=["c2"]))
+        self.assertEqual(mixed["total"], 1)
+        self.assertEqual(mixed["hits"][0]["id"], "c2")
+
+    def test_backup_root_can_contain_vault_without_omitting_notes(self):
+        (r.VAULT / "private.md").write_text("note")
+        r.api(dict(op="path",path=str(r.DATA)))
+        with zipfile.ZipFile(r.api(dict(op="portable"))["path"]) as package:
+            self.assertEqual(package.read("vault/private.md"), b"note")
+
+    def test_backup_failures_keep_existing_files_and_path(self):
+        original = r.config()
+        name = r.backup("working")
+        before = (original / name).read_bytes()
+        with patch.object(r, "verify", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                r.backup("working")
+            new_folder = r.DATA / "proposed"
+            with self.assertRaises(OSError):
+                r.api(dict(op="path", path=str(new_folder)))
+        self.assertEqual(r.config(), original)
+        self.assertEqual((original / name).read_bytes(), before)
+        self.assertFalse(list(r.DATA.rglob("*.tmp")))
+        with self.assertRaisesRegex(ValueError, "知识库"):
+            r.api(dict(op="path", path=str(r.VAULT / "backups")))
+
+    def test_interrupted_package_is_not_listed(self):
+        before = r.api(dict(op="list"))
+        with patch.object(zipfile.ZipFile, "write", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                r.api(dict(op="portable"))
+        after = r.api(dict(op="list"))
+        self.assertEqual(after["portables"], before["portables"])
+        self.assertEqual(after["files"], before["files"])
+        self.assertFalse(list(r.config().glob("*.part")))
+
+    def test_failed_import_keeps_database_and_vault_together(self):
+        name = r.backup("incoming")
+        zpath = r.DATA / "import.zip"
+        with zipfile.ZipFile(zpath, "w") as z:
+            z.write(r.config() / name, "data/ismism.db")
+            z.writestr("vault/new.md", "replacement")
+        r.api(dict(op="state_set", patch={"favorites":["keep"]}))
+        (r.VAULT / "keep.md").write_text("original")
+        before = r.EPOCH
+        with patch.object(r, "write_schedule", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                r.import_portable_zip(zpath)
+        self.assertEqual(r.EPOCH, before)
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
+        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+        self.assertFalse((r.VAULT / "new.md").exists())
+
+        # Simulate failure after both renames, before the SQLite commit.
+        copy = r._copy_database
+        def fail_install(src, target):
+            if target == r.DB:
+                raise sqlite3.OperationalError("database or disk is full")
+            return copy(src, target)
+        with patch.object(r, "_copy_database", side_effect=fail_install):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "disk is full"):
+                r.import_portable_zip(zpath)
+        self.assertEqual(r.EPOCH, before)
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
+        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+        self.assertFalse((r.VAULT / "new.md").exists())
+        self.assertFalse((r.DATA / "vault-restore.pending").exists())
+        self.assertFalse(r.read_schedule()["restored"])
+        r.import_portable_zip(zpath)
+        self.assertNotEqual(r.EPOCH, before)
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], [])
+        self.assertEqual((r.VAULT / "new.md").read_text(), "replacement")
+
+    def test_restart_resolves_both_sides_of_vault_commit(self):
+        for committed in (False, True):
+            token = r.uid()
+            (r.VAULT / "note.md").write_text("original")
+            pending = r.DATA / "vault-restore.pending"
+            pending.write_text(token)
+            r.VAULT.rename(r.VAULT.with_name("vault-previous-" + token))
+            r.VAULT.mkdir()
+            (r.VAULT / "note.md").write_text("replacement")
+            if committed:
+                with closing(sqlite3.connect(r.DB)) as db, db:
+                    db.execute("create table vault_restore(token text not null)")
+                    db.execute("insert into vault_restore values(?)", (token,))
+            r.init()
+            self.assertEqual((r.VAULT / "note.md").read_text(), "replacement" if committed else "original")
+            self.assertFalse(pending.exists())
+
     def test_backup(self):
         b = r.api(
             dict(
@@ -125,7 +428,22 @@ class Library(unittest.TestCase):
         self.assertTrue(r.api(dict(op="search", q="起点", volume="5"))["hits"])
         with zipfile.ZipFile(r.api(dict(op="portable"))["path"]) as z:
             self.assertIn("app/imports.py", z.namelist())
+            for key in ("app/pdf_store.py", "app/modules/pdf-view.js", "app/public/pdfjs/pdf.js",
+                        "app/public/pdfjs/pdf.worker.js", "app/public/pdfjs/cmaps/Adobe-GB1-UCS2.bcmap"):
+                self.assertIn(key, z.namelist())
             self.assertIn("app/python_lib/mistune/__init__.py", z.namelist())
+            self.assertNotIn("app/python_lib/bin/mistune.exe", z.namelist())
+            with tempfile.TemporaryDirectory() as offline:
+                z.extractall(offline, [p for p in z.namelist()
+                                       if p.startswith(("app/", "data/", "ismism-"))])
+                subprocess.run(
+                    [sys.executable, "-I", "-S", "-B", "-c",
+                     "import sys; sys.path.insert(0, 'app'); import server as r; r.init(); "
+                     "assert r.api(dict(op='search', q='起点'))['hits']; "
+                     "r.api({'op':'import','files':[{'path':'demo.md','data':'IyBTYW1wbGUKCkJvZHk='}]}); "
+                     "assert r.api(dict(op='search', q='Body', volume='6'))['hits']"],
+                    cwd=offline, env={**os.environ, "ISM_HOME": offline}, check=True,
+                )
 
     def test_epub_remote_preview_requires_the_same_source_at_commit(self):
         def bundle(content, etag):

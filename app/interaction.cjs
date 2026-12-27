@@ -1,28 +1,15 @@
-const pw = require("playwright-core"),
-  fs = require("fs"),
-  assert = require("assert"),
-  path = require("path");
-const dir = fs.mkdtempSync(path.join(process.env.TEMP, "ism-check"));
-let proc = require("child_process").spawn(
-  process.env.USERPROFILE +
-    "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
-  ["app/server.py"],
-  { env: { ...process.env, ISM_PORT: 18765, ISM_HOME: dir } },
-);
-proc.stderr.on("data", (d) => {
-  if (!String(d).includes("200")) console.log(String(d));
-});
-(async () => {
-  let b = await pw.chromium.launch({ channel: "chrome" });
-  try {
+const { runWeb, python } = require("./web-fixture.cjs");
+const fs = require("node:fs");
+const assert = require("node:assert");
+
+runWeb(async (b, base, dir) => {
     let p = await b.newPage({
       viewport: { width: 1440, height: 940 },
       deviceScaleFactor: 0.62,
     });
     p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => console.log("ERROR", e.stack));
-    await p.waitForTimeout(1400);
-    await p.goto("http://127.0.0.1:18765");
+    await p.goto(base);
     const ev = (fn) => p.evaluate(fn),
       click = (s) => p.locator(s).first().click(),
       wait = (s) => p.waitForSelector(s),
@@ -58,11 +45,15 @@ proc.stderr.on("data", (d) => {
       );
       await wait(".dot");
     }
-    let hl = async (a, b, c) => {
+    async function afterPaint(action) {
+      const previous = await ev(() => cursor);
+      await action();
+      await p.waitForFunction(before => !painting && cursor > before, previous);
+    }
+    async function hl(a, b, c) {
       await sel(a, b);
-      await click(".dot >> nth=" + c);
-      await p.waitForTimeout(150);
-    };
+      await afterPaint(() => click("#pop .dot >> nth=" + c));
+    }
     const count = () =>
       ev(() =>
         notes
@@ -74,11 +65,9 @@ proc.stderr.on("data", (d) => {
     await hl(4, 7, 0);
     console.log("erase", await count());
     assert.equal((await count()).length, 2);
-    await p.keyboard.press("Control+z");
-    await p.waitForTimeout(150);
+    await afterPaint(() => p.keyboard.press("Control+z"));
     assert.deepEqual(await count(), [[12, 0]]);
-    await p.keyboard.press("Control+y");
-    await p.waitForTimeout(150);
+    await afterPaint(() => p.keyboard.press("Control+y"));
     assert.equal((await count()).length, 2);
     await hl(0, 12, 0);
     await hl(0, 12, 2);
@@ -96,7 +85,7 @@ proc.stderr.on("data", (d) => {
     await click('.fly button:has-text("新建图层")');
     await p.fill("#entry", "第二遍");
     await click("#textform button");
-    await p.waitForTimeout(150);
+    await p.waitForFunction(() => all[activeLayer]?.title === "第二遍");
     await hl(0, 15, 0);
     await click(".combo button");
     await wait('.pane[data-side="1"]');
@@ -193,8 +182,7 @@ proc.stderr.on("data", (d) => {
       const cp = require("child_process");
       const history = JSON.parse(
         cp.execFileSync(
-          process.env.USERPROFILE +
-            "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
+          python,
           [
             "-c",
             "import sqlite3,pathlib,sys,json;db=sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro',uri=True);print(json.dumps([json.loads(s) for s, in db.execute('select doc from versions order by seq')]))",
@@ -219,12 +207,7 @@ proc.stderr.on("data", (d) => {
       assert(check[1]);
     }
     console.log("done");
-  } finally {
-    await b.close();
-    proc.kill();
-  }
-})().catch((e) => {
+}).catch((e) => {
   console.error(e);
-  proc.kill();
   process.exitCode = 1;
 });

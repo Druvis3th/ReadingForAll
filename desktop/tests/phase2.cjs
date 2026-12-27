@@ -72,8 +72,10 @@ async function main() {
     }
     assert.ok(target, "WebView2 CDP target");
     browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
-    const page = browser.contexts()[0].pages().find(page => page.url() === target.url);
-    assert.ok(page, "Connect Playwright to the isolated WebView2 page");
+    // Cold-start navigation can change the fragment between discovery and attach.
+    const page = await waitFor(() => browser.contexts().flatMap(c => c.pages())
+      .find(p => p.url().split("#")[0] === target.url.split("#")[0]),
+      "Connect Playwright to the isolated WebView2 page");
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve, { once: true });

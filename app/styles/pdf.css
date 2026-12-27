@@ -1,0 +1,39 @@
+.pdfPreview {display:flow-root;margin:12px 0;line-height:1.6}
+.pdfPreview img {float:left;width:min(30%,150px);max-height:220px;object-fit:contain;margin:0 20px 12px 0;box-shadow:0 3px 16px #0002}
+.pdfPreview label {display:flex;align-items:center;gap:10px;margin:6px 0}
+.pdfPreview input {min-width:0;flex:1}
+.pdfPreview details {clear:both;max-height:210px;overflow:auto;margin:12px 0}
+.pdfPreview summary {cursor:pointer}
+.pane:has(.pdfRead) {padding:0!important;background:#82898e22;overflow:auto}
+.pane .read.pdfRead {margin:0!important;width:100%!important;max-width:none!important;padding:0 0 12px!important}
+.pdfRead footer {display:none!important}
+.pdfBar {position:sticky;top:0;left:0;z-index:5;display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:6px 9px;background:var(--paper,#faf9f6);font:13px/1.4 system-ui;box-shadow:0 1px 4px #0002;margin-bottom:12px}
+.pdfBar button,.pdfBar select,.pdfBar input {font:inherit;min-height:28px;padding:4px 7px;color:inherit;border:1px solid #8884;border-radius:6px;background:transparent;cursor:pointer}
+.pdfBar button:hover,.pdfBar [aria-pressed=true]{background:#879c9338}
+.pdfBar button:disabled {opacity:.38}
+.pdfBar input {width:62px;cursor:text}
+.pdfBar select {max-width:135px}
+.pdfBar small {font:12px system-ui}
+.pdfRead article.pdfRoot {position:relative;box-sizing:content-box;overflow:clip;max-width:none!important;min-height:0!important;margin:0 auto!important;padding:0!important;background:transparent;overflow-anchor:none;text-indent:0;letter-spacing:normal;word-spacing:normal;text-align:left}
+.pdfRoot .pdfSurface {position:absolute;inset:0 auto auto 0;transform-origin:0 0}
+.pdfRoot canvas {display:block;width:100%;height:100%;max-width:none;pointer-events:none}
+.pdfRoot .pdfText {position:absolute;inset:0;overflow:clip;line-height:1;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;color-scheme:only light;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size));--min-font-size-inv:calc(1 / var(--min-font-size))}
+.pdfRoot .pdfText :is(span,br) {position:absolute;white-space:pre;cursor:text;transform-origin:0 0;color:transparent!important;line-height:1;--font-height:0;--scale-x:1;--rotate:0deg;font-size:calc(var(--text-scale-factor)*var(--font-height));transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}
+.pdfRoot .pdfText mark {color:transparent!important;font:inherit!important;padding:0!important}
+.pdfRoot .pdfText ::selection {color:transparent;background:#528adb55}
+.pdfRoot mark.pdfRegion {position:absolute;background:#ebaa293d;outline:2px solid #bf8119;cursor:pointer;box-sizing:border-box}
+.pdfRoot .pdfPage {position:absolute;left:50%;transform:translateX(-50%);overflow:clip;box-shadow:0 2px 10px #0002;background:white}
+.pdfRoot.pdfBoxing .pdfSurface {cursor:crosshair;touch-action:none;user-select:none}
+.pdfRoot.pdfBoxing .pdfSurface > * {pointer-events:none}
+.pdfRoot button.pdfLink {position:absolute;border:0;border-radius:0;padding:0;margin:0;background:transparent;cursor:pointer;min-width:0;min-height:0}
+.pdfRoot button.pdfLink:is(:hover,:focus-visible) {outline:1px solid #4578b8;background:#528adb25}
+.pdfRoot .pdfFailure {color:#963b2f;font:15px/1.6 system-ui;padding:20px;overflow-wrap:anywhere}
+.pdfBar .pdfLabel {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:9em}
+.pdfBar .pdfLabel:not(:empty) {border-left:1px solid #8886;padding:0 4px 0 8px}
+.pdfBar .pdfLabel:not(:empty)::before {content:"原书 ";opacity:.75}
+.pdfBar .pdfStatus {flex:1 0 130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
+.pdfBar .pdfStatus[role=alert] {flex-basis:100%;white-space:normal;overflow-wrap:anywhere}
+.pdfBar button[title="恢复原始大小"] {min-width:63px;font-variant-numeric:tabular-nums}
+.pdfRoot ::highlight(match) {background:#fdc54b80;color:transparent}
+.pdfBookmarks {position:fixed;inset:auto;margin:0;padding:6px;width:min(280px,90vw);max-height:44vh;overflow:auto;background:var(--paper);color:var(--ink);border:1px solid #8884;border-radius:10px;box-shadow:0 10px 30px #0002}
+.pdfBar .pdfBookmarks button {display:block;width:100%;text-align:left;padding:8px;border:none;white-space:normal}

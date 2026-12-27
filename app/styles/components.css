@@ -713,6 +713,19 @@
     padding-top: 6px;
   }
 
+  .backupList .row > span, .lastVerification {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .backupList .row > button { flex-shrink: 0 }
+
+  .backupSize {
+    display: block;
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
   .shortcutGrid {
     display: grid;
     grid-template-columns: 1fr;

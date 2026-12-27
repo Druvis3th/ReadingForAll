@@ -1,0 +1,16 @@
+{
+  "name": "reading-for-all-tests",
+  "private": true,
+  "scripts": {
+    "test": "node app/regression.cjs",
+    "benchmark:library": "node desktop/tests/library-benchmark.cjs",
+    "test:pdf": "node app/pdf-assets.cjs && node desktop/tests/pdf-roundtrip.cjs",
+    "pdf:assets": "node app/pdf-assets.cjs --write"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.4.624"
+  }
+}

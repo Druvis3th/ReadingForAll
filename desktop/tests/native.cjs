@@ -23,6 +23,15 @@ async function run() {
   fs.mkdirSync(dir);
   fs.copyFileSync(sourceExe, exe);
   fs.copyFileSync(path.join(desktop, 'study-root'), path.join(dir, 'study-root'));
+  const benchmarkFile = process.env.STUDY_LIBRARY_SAMPLE;
+  if (benchmarkFile) {
+    const data = path.join(dir,"profile","data");
+    fs.mkdirSync(data,{recursive:true});
+    fs.mkdirSync(path.join(dir,"profile","vault"));
+    fs.copyFileSync(benchmarkFile,path.join(data,"ismism.db"));
+    fs.writeFileSync(path.join(data,"schedule.json"),JSON.stringify({enabled:false,backup:false}));
+  }
+  const started = performance.now();
   const proc = cp.spawn(exe, [], {
     cwd: dir,
     windowsHide: true,
@@ -55,9 +64,34 @@ async function run() {
     });
     p.setDefaultTimeout(20000);
     await p.waitForURL("**://tauri.localhost/**", { timeout: 45000 });
+    if (benchmarkFile) return await require("./library-benchmark.cjs").measure(p,proc.pid,started,benchmarkFile,true);
     await delay(1800);
     await p.waitForSelector('.libBook')
     assert.equal(await p.evaluate(()=>typeof window.readerActions),'undefined')
+    if (process.env.STUDY_TEST_PDF === "1") {
+      await require("./pdf-compat.cjs").check(p,proc.pid);
+      return;
+    }
+    if (process.env.STUDY_TEST_DELETE === "1") {
+      const call = request => p.evaluate(request => window.__TAURI_INTERNALS__.invoke("study", {request}), request);
+      const { epoch } = await call({op:"load"});
+      const sample = {op:"import", meta:{name:"Delete sample"}, stamp:"sample",
+        parts:[{title:"One",body:"Body",text:"Body"}]};
+      const {id} = await call(sample);
+      await p.reload();
+      await p.locator('[title="管理图书"]').first().click();
+      await p.getByRole("button", {name:"删除图书", exact:true}).click();
+      await p.getByRole("button", {name:"取消", exact:true}).click();
+      await p.getByRole("button", {name:"删除图书", exact:true}).click();
+      await Promise.all([p.waitForEvent("load"), p.click("#confirmDeleteBook")]);
+      await p.waitForSelector(".libBook");
+      assert.equal((await call({op:"catalog"})).books.some(book => book.slug === id), false);
+      await assert.rejects(call({op:"state_set",epoch,patch:{favorites:["old"]}}), /版本已变化/);
+      assert.notEqual((await call(sample)).id,id);
+      await require("./library-compat.cjs")(p,path.join(dir,"profile","data","backups"),true);
+      console.log("Desktop delete, cancel, stale generation and reimport passed");
+      return;
+    }
     if (process.env.STUDY_TEST_EPUB === "1") {
       const { verifyEpubReader, verifyRestoredEpub } = require("./epub-compat.cjs");
       const call = (request) => p.evaluate((request) => window.__TAURI_INTERNALS__.invoke("study", { request }), request);
@@ -141,13 +175,15 @@ async function run() {
     console.log('automatic import and scheduled backups passed')
   } finally {
     if (b) await b.close().catch(() => {});
-    if (proc.pid && proc.exitCode === null) cp.spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-    try {
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
-    } catch (error) {
-      if (error.code !== "EBUSY") throw error;
-      console.warn("WebView2 still holds the disposable test directory:", root);
+    if (proc.pid && proc.exitCode === null && !proc.signalCode) {
+      const closed = new Promise(resolve => proc.once("close", resolve));
+      cp.spawnSync("taskkill.exe", ["/PID", String(proc.pid), "/T", "/F"], {stdio:"ignore",windowsHide:true});
+      await Promise.race([closed, delay(5000)]);
     }
+    // Allow Chromium's out-of-process helpers to release their profile handles.
+    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith("rfa-native-test-"))
+      throw Error("Unexpected test path");
+    await fs.promises.rm(root, { recursive:true, force:true, maxRetries:10, retryDelay:250 });
   }
 }
 run().catch((e) => {

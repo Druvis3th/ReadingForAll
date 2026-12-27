@@ -5,40 +5,9 @@
  * Run: node app/test_phase2_web.cjs
  */
 const assert = require('assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
-
-function loadPlaywright() {
-  for (const candidate of [
-    'playwright-core',
-    path.join(__dirname, '..', 'desktop', 'node_modules', 'playwright-core'),
-    path.join(os.tmpdir(), 'rfa-audit-tools', 'node_modules', 'playwright-core'),
-  ]) {
-    try { return require(candidate); } catch {}
-  }
-  throw Error('playwright-core is required for test_phase2_web.cjs');
-}
-const { chromium } = loadPlaywright();
-const ROOT = path.resolve(__dirname, '..');
-const PORT = 19000 + Math.floor(Math.random() * 500);
-const BASE = `http://127.0.0.1:${PORT}`;
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'rfa-phase2-web-'));
-const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].filter(Boolean).find(p => fs.existsSync(p));
-if (!CHROME) throw Error('Chrome/Edge executable not found; set CHROME_PATH');
-const PYTHON = process.env.ISM_TEST_PYTHON || (fs.existsSync('D:/Python/python.exe') ? 'D:/Python/python.exe' : 'python');
+const { runWeb } = require('./web-fixture.cjs');
 const delay = ms => new Promise(r => setTimeout(r, ms));
-const proc = spawn(PYTHON, ['app/server.py'], { cwd: ROOT, windowsHide: true, env: { ...process.env, ISM_HOME: HOME, ISM_PORT: String(PORT) }, stdio: ['ignore', 'ignore', 'pipe'] });
-proc.stderr.on('data', () => {});
-
-async function waitHealth() {
-  for (let i = 0; i < 80; i++) {
-    try { const r = await fetch(BASE + '/health'); if ((await r.text()) === 'ismism-reader') return; } catch {}
-    await delay(200);
-  }
-  throw Error('isolated server did not start');
-}
+let BASE;
 async function rawApi(op, extra = {}) {
   const r = await fetch(BASE + '/api', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: BASE }, body: JSON.stringify({ op, ...extra }) });
   const j = await r.json();
@@ -51,14 +20,11 @@ async function until(fn, timeout = 6000, label = 'condition') {
   throw Error('timeout waiting for ' + label + ': ' + String(last?.message || last));
 }
 
-(async () => {
-  let browser;
-  try {
-    await waitHealth();
+runWeb(async (browser, base, HOME) => {
+    BASE = base;
     const imported = await rawApi('import', { name: '阶段二测试书', files: [{ path: 'phase2-book.md', data: Buffer.from('# 阶段二首章\n\n导入书内容 主体性').toString('base64') }] });
     assert.equal(imported.added, 1);
     const importedId = imported.id;
-    browser = await chromium.launch({ executablePath: CHROME, headless: true });
 
     // Seed one chapter with tagged annotations, an annotation quote and a pure highlight.
     const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
@@ -369,10 +335,4 @@ async function until(fn, timeout = 6000, label = 'condition') {
     assert.deepEqual(errors, []);
     await ctx.close();
     console.log('ALL PHASE 2 WEB TESTS PASSED (isolated home: ' + HOME + ')');
-  } finally {
-    if (browser) await browser.close().catch(() => {});
-    proc.kill();
-    await delay(250);
-    try { fs.rmSync(HOME, { recursive: true, force: true }); } catch {}
-  }
-})().catch(e => { console.error(e && e.stack || e); process.exitCode = 1; });
+}).catch(e => { console.error(e && e.stack || e); process.exitCode = 1; });

@@ -115,12 +115,10 @@ function inspect(m, group, i, root, clicked) {
       btn("删除注释", `removeComment('${note.id}')`) +
       "</div>";
   if (clicked && fill && editable(fill)) {
-    picking = anchor(
-      root.textContent,
-      locate(root.textContent, fill),
-      locate(root.textContent, fill) + fill.quote.length,
-      by(fill.chapter),
-    );
+    const start = locate(root.textContent, fill), end = start + fill.quote.length;
+    const page = by(fill.chapter), book = bookFor(fill.chapter);
+    picking = book.pdf ? pdfReader.anchorFor(book,page.i,root,start,end)
+                       : anchor(root.textContent,start,end,page);
     pop.innerHTML += paintButtons(fill.color);
   }
   place(m.getBoundingClientRect(), clicked ? "edit" : "hover");
@@ -139,11 +137,11 @@ function paintButtons(chosen = -1) {
 const undoStack = [],
   redoStack = [];
 let painting = false;
-function strokes(text) {
-  return (noteIndex.byChapter.get(picking.chapter) || [])
+function strokes(text, choice = picking) {
+  return (noteIndex.byChapter.get(choice.chapter) || [])
     .filter(
       (x) =>
-        x.chapter === picking.chapter && x.layer === activeLayer && inkOnly(x),
+        x.chapter === choice.chapter && x.layer === activeLayer && inkOnly(x),
     )
     .map((x) => {
       const a = locate(text, x);
@@ -152,17 +150,17 @@ function strokes(text) {
     .filter(
       (r) =>
         r.a >= 0 &&
-        r.a < picking.start + picking.quote.length &&
-        r.b > picking.start,
+        r.a < choice.start + choice.quote.length &&
+        r.b > choice.start,
     );
 }
-function covered(ranges, color) {
-  let edge = picking.start;
+function covered(ranges, color, choice = picking) {
+  let edge = choice.start;
   for (const r of ranges
     .filter((r) => r.x.color === color)
     .sort((x, y) => x.a - y.a))
     if (r.a <= edge) edge = Math.max(edge, r.b);
-  return edge >= picking.start + picking.quote.length;
+  return edge >= choice.start + choice.quote.length;
 }
 async function highlight(color) {
   if (painting) return;
@@ -171,35 +169,38 @@ async function highlight(color) {
     save("lastInk", color);
   }
   const root = $('.pane[data-side="' + sideIndex + '"] article');
-  if (!root || root.closest(".pane").dataset.key !== picking.chapter) return;
+  const pdf = root?.classList.contains("pdfRoot");
+  if (!root || (!pdf && root.closest(".pane").dataset.key !== picking.chapter)) return;
   if (!editable({ layer: activeLayer }) || all[activeLayer].visible === false)
     return tip("请选择可见、未锁定的图层");
-  const s = root.textContent,
-    a = picking.start,
-    b = a + picking.quote.length;
-  const hits = strokes(s),
-    erase = color === -1 || covered(hits, color);
-  const pieces = [];
-  function fragment(start, end, col) {
-    if (end <= start) return;
-    const x = draft(anchor(s, start, end, by(picking.chapter)));
-    pieces.push({
-      ...x,
-      id: crypto.randomUUID(),
-      markType: "highlight",
-      color: col,
-    });
+  const spans = [picking,...(picking.pdfParts || [])].map(choice => {
+    const layer = pdfReader.layerFor(root,choice.chapter);
+    return {choice, layer, hits: layer ? strokes(layer.textContent,choice) : []};
+  });
+  if (spans.some(s=>!s.layer)) return tip("页面已离开阅读区，请重新选择");
+  const erase = color === -1 || spans.every(s=>covered(s.hits,color,s.choice));
+  const pieces = [], old = [];
+  for (const {choice,layer,hits} of spans) {
+    const s = layer.textContent, a = choice.start, b = a + choice.quote.length;
+    const page = by(choice.chapter);
+    function fragment(start,end,col,group) {
+      if (end <= start) return;
+      const mark = pdf ? pdfReader.anchorFor(bookFor(choice.chapter),page.i,layer,start,end)
+                       : anchor(s,start,end,page);
+      if (group) mark.pdfGroup = group;
+      pieces.push({...draft(mark),id:crypto.randomUUID(),markType:"highlight",color:col});
+    }
+    for (const r of hits) {
+      old.push(r.x);
+      fragment(r.a,a,r.x.color,r.x.pdfGroup);
+      fragment(b,r.b,r.x.color,r.x.pdfGroup);
+    }
+    if (!erase) fragment(a,b,color,picking.pdfGroup);
   }
-  for (const r of hits) {
-    fragment(r.a, a, r.x.color);
-    fragment(b, r.b, r.x.color);
-  }
-  if (!erase) fragment(a, b, color);
   pop.hidden = true;
   getSelection().removeAllRanges();
-  if (!hits.length && !pieces.length) return;
-  const old = hits.map((r) => r.x),
-    del = (x) => ({ ...x, deleted: true });
+  if (!old.length && !pieces.length) return;
+  const del = (x) => ({ ...x, deleted: true });
   const step = {
     layer: activeLayer,
     before: [...old, ...pieces.map(del)],

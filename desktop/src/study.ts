@@ -3,7 +3,7 @@ import {defineStore} from 'pinia'
 import {read,call,useLibrary} from './bridge'
 import {fontDb} from './preferences'
 export interface Link {id:string;type:string}
-export interface Anchor {chapter:string;book:string;chapterTitle:string;quote:string;start:number;prefix:string;suffix:string}
+export interface Anchor {pdfRect?:number[];pdfBoxes?:number[][];pdfGroup?:string;pdfParts?:Anchor[];chapter:string;book:string;chapterTitle:string;quote:string;start:number;prefix:string;suffix:string}
 export interface Doc extends Partial<Anchor>{
  kind:'layer'|'concept'|'note'|'preference'|'colors';id:string;rev?:number;created?:number;at?:number;title:string;
  text?:string;layer?:string;scope?:string;visible?:boolean;opacity?:number;locked?:boolean;order?:number;
@@ -37,6 +37,10 @@ export const uid=()=>crypto.randomUUID()
 export const scope=(d?:Doc)=>d?.scope||'ismism'
 export const locate=(s:string,x:Partial<Anchor>)=>{
  const q=x.quote;if(!q)return -1
+ if(Array.isArray(x.pdfBoxes)){
+   const offset=pdfReader.exactOffset(s,x)
+   if(offset>=0)return offset
+ }
  const first=s.indexOf(q);if(first<0||s.indexOf(q,first+1)<0)return first
  let result=-1
  for(let i=first;i>=0;i=s.indexOf(q,i+1))if(s.slice(0,i).endsWith(x.prefix||'')&&s.startsWith(x.suffix||'',i+q.length)){if(result!==-1)return -1;result=i}
@@ -138,6 +142,7 @@ export const useStudy=defineStore('study',()=>{
  }
  async function save(...items:Doc[]){
  if(at.value)throw Error('历史回放为只读')
+ items=items.flatMap(x=>x.pdfParts ? pdfReader.expand(x).reverse() : [x])
  const r=await request('save',{items});return r.saved!
  }
  const syncing=ref(false)
@@ -148,7 +153,7 @@ export const useStudy=defineStore('study',()=>{
  try{const r=await request('sync',{decision});open('sync');tip('已检查知识库，更新 '+r.changed+' 个文件')}finally{syncing.value=false}
  }
  const trail=ref(read<{key:string;top:number}[][]>('trail',[])),trailAt=ref(read('trailAt',-1))
- const jumpTarget=ref<{id?:string;term?:string;index?:number;time:number;i:number;epub?:{chapter:string;anchor:string}}>()
+ const jumpTarget=ref<{id?:string;term?:string;index?:number;annotate?:boolean;time:number;i:number;epub?:{chapter:string;anchor:string}}>()
  function open(name:string,id=''){dialog.value=name;dialogId.value=id}
  function close(){dialog.value='';dialogId.value=''}
  function bookDialog(name:string,i:number){open(name,String(i))}

@@ -100,6 +100,7 @@ async function flushAssets({ keepalive = false } = {}) {
       await assetInflight;
     } catch {}
   }
+  if (staleLibrary) throw Error("书库已变更，请保留未提交的编辑并刷新页面");
   if (!assetDirty.size) return;
   for (const key of ASSET_KEYS) {
     clearTimeout(assetTimers[key]);
@@ -153,7 +154,7 @@ async function flushAssets({ keepalive = false } = {}) {
   try {
     await run;
   } catch (error) {
-    if (!assetRetryTimer)
+    if (!staleLibrary && !assetRetryTimer)
       assetRetryTimer = setTimeout(() => {
         assetRetryTimer = null;
         flushAssets().catch(() => {});
@@ -398,8 +399,10 @@ function modal(title, html, wide = false, dismissOutside = false, kind = "") {
   ]
     .filter(Boolean)
     .join(" ");
-  panel.innerHTML = `<div class="flex heading"><h2>${esc(title)}</h2><button type="button" class="push tool closeBtn" aria-label="关闭" title="关闭 (Esc)" onclick="panel.close()">${svg("X")}</button></div>${html}`;
+  panel.setAttribute("aria-labelledby","panelTitle");
+  panel.innerHTML = `<div class="flex heading"><h2 id="panelTitle">${esc(title)}</h2><button type="button" class="push tool closeBtn" aria-label="关闭" title="关闭 (Esc)" onclick="panel.close()">${svg("X")}</button></div>${html}`;
   if (!panel.open) panel.showModal();
+  else panel.querySelector(".closeBtn")?.focus({ preventScroll: true });
 }
 // Older browsers dispatch backdrop clicks on the dialog itself.
 if (!("closedBy" in panel)) {
@@ -510,11 +513,12 @@ function refresh(delta) {
     .sort((a, b) => b.at - a.at);
   indexNotes();
 }
+let staleLibrary = false;
 let epoch = "",
   cursor = 0,
   requestQueue = Promise.resolve();
 function api(op, data = {}) {
-  if (op === "chapters" || op === "search") return requestApi(op, data);
+  if (op === "chapters" || op === "search" || op === "pdf_chunk") return requestApi(op, data);
   const promise = requestQueue.then(() => requestApi(op, data));
   requestQueue = promise.catch(() => {});
   return promise;
@@ -525,8 +529,18 @@ async function requestApi(op, data, options = {}) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ op, epoch, since: cursor, ...data }),
     keepalive: !!options.keepalive,
+    signal: options.signal,
   });
+  if (op === "pdf_chunk" && res.ok) return res.arrayBuffer();
   let r = await res.json();
+  if (r.error?.startsWith("书库已变更，请保留") ||
+      (epoch && r.epoch && r.epoch !== epoch && !["restore", "import_portable"].includes(op))) {
+    staleLibrary = true;
+    clearInterval(autoSyncTimer);
+    const message = "书库已变更，请保留未提交的编辑并刷新页面";
+    tip(message, "error");
+    throw Error(message);
+  }
   if (r.error) throw Error(r.error);
   if (r.schedule) {
     Object.assign(scheduleConfig, r.schedule);
@@ -566,6 +580,7 @@ window.addEventListener("unhandledrejection", (e) => {
 });
 async function persist(...items) {
   if (cut) throw Error("历史回放为只读，请返回现在");
+  items = items.flatMap(x => x.pdfParts ? pdfReader.expand(x).reverse() : [x]);
   const r = await api("save", { items });
   if (!refreshMarks(r, items)) render(true);
   return r.saved;
@@ -586,10 +601,15 @@ function refreshMarks(result, items) {
   const keys = new Set(items.map((x) => x.chapter));
   for (const pane of document.querySelectorAll(".pane")) {
     const k = pane.dataset.key;
-    if (!keys.has(k)) continue;
     const root = pane.querySelector("article");
+    if (root?.classList.contains("pdfRoot")) {
+      pdfReader.repaint(root);
+      for (const key of keys) updateTreeStats(key);
+      continue;
+    }
+    if (!keys.has(k)) continue;
     if (!root) return false;
-    for (const mark of root.querySelectorAll("mark[data-ids]"))
+    for (const mark of root.querySelectorAll("mark[data-ids]:not(.pdfRegion)"))
       mark.replaceWith(document.createTextNode(mark.textContent));
     root.normalize();
     paint(pane, k);
@@ -742,7 +762,7 @@ function pane(id, second = false) {
       : [],
     n = seq.indexOf(c);
   const target = (k) => `go('${k}',${second})`;
-  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${book ? `<article>${c.body}</article><footer>${n > 0 ? btn("← 上一章", target(seq[n - 1].id)) : ""}${n >= 0 && seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
+  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${book ? `<article>${book.pdf ? "" : c.body}</article><footer>${n > 0 ? btn("← 上一章", target(seq[n - 1].id)) : ""}${n >= 0 && seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
 }
 let drawTicket = 0,
   navStamp;
@@ -765,6 +785,11 @@ function navigationStamp(left, right) {
 }
 function focusTree() {
   const key = sideIndex ? ws.side : current.id;
+  const group = $('.toc details[data-volume="' + by(key)?.v + '"]');
+  if (group) {
+    group.open = true;
+    toggleVolume(group);
+  }
   for (const link of document.querySelectorAll(".toc [data-epub-chapter]")) {
     const active = link.dataset.epubChapter === key;
     link.classList.toggle("here", active);
@@ -792,11 +817,21 @@ function focusTree() {
 
 function render(keep = false) {
   const ticket = ++drawTicket;
+  const linked = /^#([\w-]+)\?mark=([\w-]+)$/.exec(location.hash);
+  if (linked) {
+    const [,page,id] = linked, note = all[id];
+    history.replaceState(null,"","#"+page);
+    if (bookFor(page)?.pdf && !bookFor(page).archived && note && !note.deleted && note.chapter===page
+        && !note.pending && all[note.layer]?.visible!==false) {
+      return jump(id,false,true);
+    }
+    tip("批注已移动、隐藏或删除，请检查图层与书库");
+  }
   const initial = location.hash.slice(1) || ws.last;
-  const missing = [initial, ws.side].filter((k) => by(k) && !by(k).body);
+  const missing = [initial, ws.side].filter((k) => by(k) && !bookFor(k).pdf && !by(k).body);
   if (missing.length)
     return loadChapters(missing).then(() => {
-      if (ticket === drawTicket) render(keep);
+      if (ticket === drawTicket) return render(keep);
     });
   flushPositions();
   captureLocation();
@@ -887,10 +922,15 @@ function render(keep = false) {
  ${right ? `<div class="grip" onpointerdown="dragWidth(event,true)"></div><aside class="annotations">${sidebar()}</aside>` : ""}</div>`;
   }
   navStamp = navigationStamp(left, right);
+  const pdfJobs = [];
   document.querySelectorAll(".pane").forEach((p) => {
     if (reuse && p.onscroll) return;
     const k = p.dataset.key;
-    if (by(k)) paint(p, k);
+    if (by(k) && bookFor(k).pdf) {
+      pdfJobs.push(mountPdfPane(p,k));
+      p.onscroll = () => syncScroll(p);
+      return;
+    } else if (by(k)) paint(p, k);
     if (by(k) && bookFor(k).epub) {
       const root=p.querySelector("article");
       root.dataset.epubBook=bookFor(k).slug;
@@ -909,6 +949,12 @@ function render(keep = false) {
       if (pos) p.scrollTo(pos[1], pos[0]);
     }
   else $(".toc .here")?.scrollIntoView({ block: "center" });
+  if (pdfJobs.length) return Promise.all(pdfJobs).then(()=>{
+    if (ticket === drawTicket) completeReadingView();
+  });
+  completeReadingView();
+}
+function completeReadingView() {
   finishLocation(revealEpub());
   warmAdjacent();
   $(".tabs .here")?.scrollIntoView({ inline: "nearest", block: "nearest" });
@@ -919,7 +965,7 @@ function render(keep = false) {
       '.pane[data-side="' + sideIndex + '"] mark[data-ids~="' + k + '"]',
     );
     if (markEl) {
-      markEl.scrollIntoView({ block: "center" });
+      if (!pdfReader.reveal(markEl)) markEl.scrollIntoView({ block: "center" });
       flash(k);
     } else rematch(k);
   }
@@ -997,6 +1043,10 @@ function anchor(text, start, end, c) {
 }
 function locate(s, x) {
   if (!x.quote) return -1;
+  if (Array.isArray(x.pdfBoxes)) {
+    const offset = pdfReader.exactOffset(s, x);
+    if (offset >= 0) return offset;
+  }
   let hits = [],
     i = -1;
   while ((i = s.indexOf(x.quote, i + 1)) >= 0) hits.push(i);
@@ -1008,9 +1058,8 @@ function locate(s, x) {
   );
   return match.length === 1 ? match[0] : -1;
 }
-function paint(p, k) {
-  let root = p.querySelector("article"),
-    s = root.textContent;
+function paint(p, k, root = p.querySelector("article")) {
+  const s = root.textContent;
   root.original = s;
   by(k).plain = s;
   const i = +p.dataset.side;
@@ -1080,19 +1129,20 @@ function selection() {
   const r = sel.getRangeAt(0),
     root = r.startContainer.parentElement.closest("article");
   if (!root || !root.contains(r.endContainer) || !r.toString().trim()) return;
-  const pre = r.cloneRange();
-  pre.selectNodeContents(root);
-  pre.setEnd(r.startContainer, r.startOffset);
-  const start = pre.toString().length;
-  picking = anchor(
-    root.textContent,
-    start,
-    start + r.toString().length,
-    by(root.closest(".pane").dataset.key),
-  );
+  const key = root.closest(".pane").dataset.key;
+  if (root.classList.contains("pdfRoot")) {
+    picking = pdfReader.selection(root, r, bookFor(key));
+    if (!picking) return;
+  } else {
+    const pre = r.cloneRange();
+    pre.selectNodeContents(root);
+    pre.setEnd(r.startContainer, r.startOffset);
+    const start = pre.toString().length;
+    picking = anchor(root.textContent, start, start + r.toString().length, by(key));
+  }
   const rect = r.getBoundingClientRect();
   if (continuous && !repair) return highlight(lastInk);
-  const ranges = strokes(root.textContent);
+  const ranges = strokes(pdfReader.layerFor(root, picking.chapter).textContent);
   pop.innerHTML = repair
     ? btn("确认重新关联", "rebind()")
     : paintButtons(colors.findIndex((_, i) => covered(ranges, i)));
@@ -1160,7 +1210,7 @@ function linkedNoteDialog(id, sourceId) {
   );
 }
 function follow(id) {
-  let { chapter, book, chapterTitle, start, quote, prefix, suffix } = all[id];
+  const { chapter, book, chapterTitle, start, quote, prefix, suffix, pdfBoxes, pdfRect } = all[id];
   edit("", {
     chapter,
     book,
@@ -1169,6 +1219,8 @@ function follow(id) {
     quote,
     prefix,
     suffix,
+    pdfBoxes,
+    pdfRect,
     links: [{ id, type: "补充" }],
   });
 }
@@ -1200,7 +1252,7 @@ function edit(id = "", a = {}, kind = "note") {
        )}</select></div>`
      : ""
  }
- <textarea id="text" rows="7" placeholder="支持 Markdown、[[概念词条]] 和 #标签">${esc(x.text)}</textarea>
+ <textarea id="text" aria-label="笔记正文" aria-keyshortcuts="Control+Enter" rows="7" placeholder="支持 Markdown、[[概念词条]] 和 #标签">${esc(x.text)}</textarea>
  <div id="links"></div><div class="actions"><select id="rel">${opts(types.map((t) => [t, t]))}</select><select id="dest"><option value="">关联已有笔记或概念…</option>${opts(notes.filter((n) => n.id !== id && visible(n) && !inkOnly(n)).map((n) => [n.id, [displayName(n), n.title].filter(Boolean).join(" · ")]))}</select><button type="button" onclick="addLink()">添加关联</button></div>
  <div class="actions"><button class="pill">保存</button></div></form>
  <div class="actions">${id ? btn("移入回收站", `trash('${id}')`) + btn("作为关联起点", `startLink('${id}')`) : ""}${x.chapter && id ? btn("重新定位", `manual('${id}')`) : ""}</div>`,
@@ -1230,6 +1282,12 @@ function edit(id = "", a = {}, kind = "note") {
     panel.close();
     flash(selected);
     tip("已保存");
+  };
+  $("#text").onkeydown = e => {
+    if (!e.isComposing && e.ctrlKey && e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat) e.target.form.requestSubmit();
+    }
   };
   $("#text").focus();
 }
@@ -1287,7 +1345,7 @@ async function checkAnchors(background = false) {
   const cache = {},
     items = [];
   for (const x of notes.filter((x) => x.quote)) {
-    if (background && by(x.chapter) && !by(x.chapter).body) continue;
+    if (background && by(x.chapter) && !by(x.chapter).body && !by(x.chapter).plain) continue;
     if (!cache[x.chapter] && by(x.chapter)?.plain)
       cache[x.chapter] = by(x.chapter).plain;
     if (!cache[x.chapter]) {
@@ -1554,7 +1612,7 @@ async function importPortableUpload(input) {
   tip("正在上传并校验迁移包…");
   const res = await fetch("/api/import-portable", {
     method: "POST",
-    headers: { "Content-Type": "application/zip" },
+    headers: { "Content-Type": "application/zip", "X-Study-Epoch": epoch },
     body: file,
   });
   const r = await res.json();
@@ -1787,6 +1845,8 @@ async function settings(op = "list", data = {}) {
   }
   const shortcuts = [
     ["Ctrl + K / /", "打开命令与全局检索"],
+    ["Shift + Enter", "为选中的原文搜索结果添加注释"],
+    ["Ctrl + Enter", "在笔记正文中保存"],
     ["Alt + 1", "开关左侧目录栏"],
     ["Alt + 2", "开关右侧注释 / 图层栏"],
     ["Alt + F", "切换专注模式"],
@@ -1797,6 +1857,10 @@ async function settings(op = "list", data = {}) {
     ["Esc", "逐层退出气泡 / 连续高亮 / 专注模式"],
   ];
   const portables = r.portables || [];
+  const sizeLabel = name => {
+    const n = r.sizes[name];
+    return n < 1024 ? n+" B" : n < 1048576 ? Math.ceil(n/1024)+" KiB" : (n/1048576).toFixed(2)+" MiB";
+  };
   modal(
     "设置与备份",
     `<div class="settingsGrid">
@@ -1819,14 +1883,15 @@ async function settings(op = "list", data = {}) {
   ${scheduleConfig.error ? `<p class="warn">${esc(scheduleConfig.error)}</p>` : ""}
   <p class="dim">当前备份目录：${esc(r.path)}</p>
   <div class="actions">${btn("保存任务设置", "saveSchedule()", "pill")}${btn("立即备份", "settings('backup')", "chip")}${btn("更改目录", "changePath()")}</div>
-  ${op === "verify" ? '<p class="dim">完整性校验通过</p>' : ""}
-  <div class="backupList">${r.files.map((f) => `<div class="row"><span>${esc(f)}</span>${btn("校验", `settings('verify',{name:${JSON.stringify(f)}})`)}${btn("恢复", `restore(${JSON.stringify(f)})`)}</div>`).join("")}</div>
+  <p class="dim">数据库快照包含书籍、批注和阅读状态。恢复快照会替换数据库，保留当前知识库文件。</p>
+  <p class="dim lastVerification" role="status">最近手动校验${r.lastVerified ? "通过 · "+esc(r.lastVerified.name)+" · "+date(r.lastVerified.at) : " · 暂无"}</p>
+  <div class="backupList">${r.files.map((f) => `<div class="row"><span>${esc(f)}<small class="backupSize">${sizeLabel(f)}</small></span>${btn("校验", `settings('verify',{name:${JSON.stringify(f)}})`)}${btn("恢复", `restore(${JSON.stringify(f)})`)}</div>`).join("")}</div>
  </section>
  <section class="settingCard">
   <h3>整库迁移与配置</h3>
-  <p class="dim">标准迁移包（study-portable-2）包含 SQLite 数据库（含全部阅读资产）与 Obsidian 知识库，支持网页版与桌面版双向互迁。</p>
+  <p class="dim">两端书库各自独立。导入整库迁移包会替换目标端数据库和 Obsidian 知识库，导入前会备份二者。PDF 原件始终随包迁移。</p>
   <label><input type="checkbox" id="includeOriginals">附带已留存的 EPUB 原件</label><div class="actions">${btn("生成迁移包", "portable()", "pill")}<label class="chip" role="button" tabindex="0">导入迁移包（上传 ZIP）<input type="file" accept=".zip,application/zip" hidden onchange="importPortableUpload(this)"></label>${btn("导出界面配置 JSON", "exportPrefsJson()")}<label class="buttonLike" role="button" tabindex="0">导入界面配置 JSON<input type="file" accept=".json,application/json" hidden onchange="importPrefsJson(this)"></label></div>
-  ${portables.length ? `<div class="backupList"><small class="dim">备份目录中的迁移包</small>${portables.map((z) => `<div class="row"><span>${esc(z)}</span>${btn("导入迁移包", `importPortableFile(${JSON.stringify(z)})`)}</div>`).join("")}</div>` : ""}
+  ${portables.length ? `<div class="backupList"><small class="dim">备份目录中的迁移包</small>${portables.map((z) => `<div class="row"><span>${esc(z)}<small class="backupSize">${sizeLabel(z)}</small></span>${btn("导入迁移包", `importPortableFile(${JSON.stringify(z)})`)}</div>`).join("")}</div>` : ""}
  </section>
  <section class="settingCard">
   <h3>快捷键速查</h3>
@@ -1842,7 +1907,7 @@ async function changePath() {
   if (path) settings("path", { path });
 }
 async function restore(name) {
-  if (await askConfirm("恢复数据库至 " + name + "？恢复前将自动备份当前版本，自动同步将暂停至下次手动检查。"))
+  if (await askConfirm("恢复数据库至 " + name + "？仅替换数据库，保留当前知识库文件。恢复前会备份当前版本，自动同步暂停至下次手动检查。"))
     settings("restore", { name });
 }
 function initRail() {
@@ -2237,7 +2302,7 @@ function sidebar() {
   const list = (noteIndex.byChapter.get(k) || []).filter(
     (x) => visible(x) && !inkOnly(x),
   );
-  return `<div class="actions modes">${btn("本章", "ws.layers=false;render(true)", ws.layers ? "" : "chip")}${btn("图层", "ws.layers=true;render(true)", ws.layers ? "chip" : "")}${btn("时间轴", "timeline()")}</div>
+  return `<div class="actions modes">${btn(bookFor(k)?.pdf ? "本页" : "本章", "ws.layers=false;render(true)", ws.layers ? "" : "chip")}${btn("图层", "ws.layers=true;render(true)", ws.layers ? "chip" : "")}${btn("时间轴", "timeline()")}</div>
  ${ws.layers ? layerHtml() : `<div class="railTitle">${esc(tabName(k).slice(0, 28))}</div><small>${esc(all[activeLayer]?.title)} · ${list.length} 条注释</small>${list.map((x) => card(x, true)).join("") || '<p class="dim empty">选中文字写注释。高亮独立保留在原文中。</p>'}`}`;
 }
 function chooseLayer(el, i) {
@@ -2695,7 +2760,7 @@ function pickTheme(i) {
   appearance();
 }
 function appearance() {
-  const k = themeId();
+  const k = themeId(), pdf = !!bookFor(sideIndex ? ws.side : current?.id)?.pdf;
   modal(
     "外观与排版",
     `<div class="looks">
@@ -2717,10 +2782,10 @@ function appearance() {
  )}</select>
  ${prefs.mode === "time" ? `日间<input type="time" value="${prefs.daytime}" onchange="changePref('daytime',this.value,true)">夜间<input type="time" value="${prefs.night}" onchange="changePref('night',this.value,true)">` : ""}
  ${btn("导入字体", "$('#fontfile').click()", "chip")}</div>
- <div class="preview">哲学从追问世界开始。<br>在阅读中，重新审视熟悉的概念。</div>
- <div class="fontpick">${fontPicker("正文", "font")}${fontPicker("标题", "heading")}${fontPicker("界面", "ui")}</div>
- <div class="ranges">${range("字号", "size", 14, 36)}${range("字重", "weight", 300, 900, 100)}${range("行距", "line", 1.2, 2.8, 0.05)}${range("字距", "space", 0, 5, 0.25)}${range("段距", "gap", 0, 3, 0.1)}${range("宽度", "width", 460, 1300, 10)}${range("历史保留 %", "fade", 10, 100)}${range("高亮强度 %", "strength", 10, 100)}</div>
- <div class="actions">${["indent", "justify"].map((key, i) => `<label><input type="checkbox" onchange="changePref('${key}',this.checked)" ${prefs[key] ? "checked" : ""}>${["首行缩进", "两端对齐"][i]}</label>`).join("")}</div>
+ ${pdf ? '<p class="dim">PDF 保留原版排版。请在页面上方调整缩放或旋转。</p>' : '<div class="preview">哲学从追问世界开始。<br>在阅读中，重新审视熟悉的概念。</div>'}
+ <div class="fontpick">${pdf ? "" : fontPicker("正文", "font")+fontPicker("标题", "heading")}${fontPicker("界面", "ui")}</div>
+ <div class="ranges">${pdf ? "" : `${range("字号", "size", 14, 36)}${range("字重", "weight", 300, 900, 100)}${range("行距", "line", 1.2, 2.8, 0.05)}${range("字距", "space", 0, 5, 0.25)}${range("段距", "gap", 0, 3, 0.1)}${range("宽度", "width", 460, 1300, 10)}`}${range("历史保留 %", "fade", 10, 100)}${range("高亮强度 %", "strength", 10, 100)}</div>
+ ${pdf ? "" : `<div class="actions">${["indent", "justify"].map((key, i) => `<label><input type="checkbox" onchange="changePref('${key}',this.checked)" ${prefs[key] ? "checked" : ""}>${["首行缩进", "两端对齐"][i]}</label>`).join("")}</div>`}
  <details><summary>自定义当前主题</summary><div class="actions">${["paper", "ink", "tone", "rail"].map((key, i) => `<label>${["背景", "文字", "强调", "侧栏"][i]}<input type="color" value="${prefs.tints[k]?.[key] || themes[k][1 + i]}" oninput="tint('${key}',this.value)"></label>`).join("")}</div>
  高亮色 <div class="actions">${colors.map(([n, c], i) => `<input title="${esc(n)}" type="color" value="${c}" oninput="(prefs.paints[${k}]??={})[${i}]=this.value;redrawStyle()">`).join("")}</div></details>
  <div class="actions"><input id="profile" placeholder="阅读配置名称">${btn("保存配置", "saveProfile()", "pill")}${btn("重置", "prefs=structuredClone(defaults);redrawStyle();appearance()")}</div>

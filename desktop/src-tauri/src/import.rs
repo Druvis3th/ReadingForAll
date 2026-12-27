@@ -135,6 +135,104 @@ fn apply_upgrade(db: &Connection, r: &V, parts: &[V]) -> Result<()> {
     Ok(())
 }
 
+pub fn delete_book(db: &mut Connection, r: &V, source: &std::path::Path, backups: &std::path::Path) -> Result<V> {
+    let id = field(r, "id");
+    if id.len() != 33 || !id.starts_with('b') || !id[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("仅可删除导入的图书".into());
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let stamp: String = tx.query_row("select stamp from books where id=?", [id], |row| row.get(0))?;
+    if stamp.is_empty() || stamp != field(r, "previous") {
+        return Err("图书已变更，请刷新后重试".into());
+    }
+    let mut docs = store::latest(&tx)?;
+    let layers: std::collections::HashSet<_> = docs.iter()
+        .filter(|(_, d)| d["kind"] == "layer" && d["scope"] == id)
+        .map(|(k, _)| k.as_str()).collect();
+    if layers.iter().any(|k| docs[*k]["locked"] == true) {
+        return Err("请先解锁本书图层再删除".into());
+    }
+    let mut removed = layers.clone();
+    for (k, d) in &docs {
+        if d["kind"] == "note" && layers.contains(field(d, "layer")) {
+            removed.insert(k.as_str());
+        }
+    }
+    let mut updates = Vec::new();
+    for (k, doc) in &docs {
+        if removed.contains(k.as_str()) || !matches!(field(doc, "kind"), "note" | "concept") {
+            continue;
+        }
+        let Some(links) = doc["links"].as_array() else { continue };
+        if links.iter().any(|l| removed.contains(field(l, "id"))) {
+            if docs.get(field(doc, "layer")).is_some_and(|layer| layer["locked"] == true) {
+                return Err("其他书籍的锁定图层关联了本书，请先解锁关联图层".into());
+            }
+            let mut next = doc.clone();
+            next["links"].as_array_mut().unwrap().retain(|l| !removed.contains(field(l, "id")));
+            updates.push(next);
+        }
+    }
+    std::fs::create_dir_all(backups)?;
+    let name = format!("before-delete-{}.db", store::now());
+    store::snapshot(source, &backups.join(&name))?;
+    tx.execute_batch("create table if not exists detached_notes(id text primary key)")?;
+    for k in removed.difference(&layers) {
+        tx.execute("insert or ignore into detached_notes select id from files where id=?", [k])?;
+    }
+    let has_table = |table: &str| tx.query_row(
+        "select exists(select 1 from sqlite_master where type='table' and name=?)",
+        [table], |row| row.get::<_, bool>(0));
+    for table in ["files", "sync_context", "versions"] {
+        if has_table(table)? {
+            let mut stmt = tx.prepare(&format!("delete from {table} where id=?"))?;
+            for k in &removed {
+                stmt.execute([k])?;
+            }
+        }
+    }
+    for table in ["chapters", "epub_images", "epub_originals", "pdf_chunks", "pdf_positions"] {
+        if has_table(table)? {
+            tx.execute(&format!("delete from {table} where book=?"), [id])?;
+        }
+    }
+    tx.execute("delete from books where id=?", [id])?;
+    let mut state = store::read_state(&tx)?;
+    let prefix = format!("{id}_");
+    let prune = |v: &mut V| {
+        if let Some(map) = v.as_object_mut() {
+            map.retain(|k, _| !k.starts_with(&prefix));
+        }
+    };
+    prune(&mut state["progress"]);
+    if let Some(log) = state["reading_log"].as_object_mut() {
+        for day in log.values_mut() {
+            prune(day);
+        }
+    }
+    if let Some(fav) = state["favorites"].as_array_mut() {
+        fav.retain(|c| !c.as_str().unwrap_or("").starts_with(&prefix));
+    }
+    if let Some(map) = state["layer_orders"].as_object_mut() { map.remove(id); }
+    let last = &mut state["last_read"];
+    if let Some(map) = last["byBook"].as_object_mut() { map.remove(id); }
+    if field(last, "global").starts_with(&prefix) { last["global"] = json!(""); }
+    if let Some(layouts) = state["graph_layouts"].as_object_mut() {
+        for nodes in layouts.values_mut().filter_map(V::as_object_mut) {
+            nodes.retain(|k, _| !removed.contains(k.as_str()));
+        }
+    }
+    for (key, val) in state.as_object().ok_or("阅读状态无效")? {
+        tx.execute("update app_state set val=?1,updated_at=?2 where key=?3 and val<>?1",
+                   params![val.to_string(), store::now(), key])?;
+    }
+    for doc in updates {
+        store::add(&tx, &mut docs, doc)?;
+    }
+    tx.commit()?;
+    Ok(json!({"backup":name}))
+}
+
 pub fn change(db: &mut Connection, r: &V) -> Result<V> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let op = field(r, "op");
@@ -153,6 +251,9 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
             })?,
         )?
     };
+    if meta.get("pdf").is_some() && !matches!(op, "archive" | "metadata") {
+        return Err("PDF 不支持替换原件，请另行导入".into());
+    }
     if op == "archive" {
         meta["archived"] = json!(r["archive"] == true)
     }

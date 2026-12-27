@@ -2,59 +2,14 @@
 /*
  * Isolated web E2E for SQLite app_state reading assets.
  * Run: node app/test_state_web.cjs
- * Requires playwright-core (desktop/node_modules or %TEMP%/rfa-audit-tools/node_modules)
+ * Requires npm ci in the repository root
  * and a Chromium/Chrome executable. Never points at the real data directory.
  */
 const assert = require('assert/strict');
 const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
-
-function loadPlaywright() {
-  const candidates = [
-    'playwright-core',
-    path.join(__dirname, '..', 'desktop', 'node_modules', 'playwright-core'),
-    path.join(os.tmpdir(), 'rfa-audit-tools', 'node_modules', 'playwright-core'),
-  ];
-  for (const candidate of candidates) {
-    try { return require(candidate); } catch {}
-  }
-  throw Error('playwright-core is required for test_state_web.cjs');
-}
-const { chromium } = loadPlaywright();
-const ROOT = path.resolve(__dirname, '..');
-const PORT = 18900 + Math.floor(Math.random() * 700);
-const BASE = `http://127.0.0.1:${PORT}`;
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'rfa-state-web-'));
-const CHROME = [
-  process.env.CHROME_PATH,
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].filter(Boolean).find(p => fs.existsSync(p));
-if (!CHROME) throw Error('Chrome/Edge executable not found; set CHROME_PATH');
-const PYTHON = process.env.ISM_TEST_PYTHON || (fs.existsSync('D:/Python/python.exe') ? 'D:/Python/python.exe' : 'python');
+const { runWeb } = require('./web-fixture.cjs');
 const delay = ms => new Promise(r => setTimeout(r, ms));
-
-function startServer() {
-  const proc = spawn(PYTHON, ['app/server.py'], {
-    cwd: ROOT, windowsHide: true,
-    env: { ...process.env, ISM_HOME: HOME, ISM_PORT: String(PORT) },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  proc.stderr.on('data', () => {});
-  return proc;
-}
-async function waitHealth() {
-  for (let i = 0; i < 80; i++) {
-    try {
-      const r = await fetch(BASE + '/health');
-      if ((await r.text()) === 'ismism-reader') return;
-    } catch {}
-    await delay(200);
-  }
-  throw Error('isolated server did not start');
-}
+let BASE;
 async function rawApi(op, extra = {}) {
   const r = await fetch(BASE + '/api', {
     method: 'POST',
@@ -103,13 +58,9 @@ function legacySeed() {
   localStorage.setItem('__legacy_seeded', '1');
 }
 
-(async () => {
-  const proc = startServer();
-  let browser;
-  try {
-    await waitHealth();
+runWeb(async (browser, base, HOME) => {
+    BASE = base;
     assert.deepEqual(await getState(), empty, 'fresh v2 database has empty state');
-    browser = await chromium.launch({ executablePath: CHROME, headless: true });
 
     // 1) first load migrates legacy data. The first state_set is aborted: old keys,
     // marker and server state must stay untouched, then the scheduled retry succeeds.
@@ -381,10 +332,4 @@ function legacySeed() {
     }
     console.log('PASS study-preferences-2 export boundary, v1 idempotent merge, UI preference import');
     console.log('ALL STATE WEB TESTS PASSED (isolated home: ' + HOME + ')');
-  } finally {
-    if (browser) await browser.close().catch(() => {});
-    proc.kill();
-    await delay(300);
-    try { fs.rmSync(HOME, { recursive: true, force: true }); } catch {}
-  }
-})().catch(e => { console.error(e && e.stack || e); process.exitCode = 1; });
+}).catch(e => { console.error(e && e.stack || e); process.exitCode = 1; });

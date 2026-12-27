@@ -42,18 +42,33 @@ pub fn backup_dir(profile: &Path) -> PathBuf {
     }
     profile.join("data/backups")
 }
-pub fn set_backup_dir(profile: &Path, raw: &str) -> Result<PathBuf> {
+pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", key()));
+    let result = fs::write(&tmp, contents).and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    Ok(result?)
+}
+
+pub fn check_backup_dir(profile: &Path, backups: &Path) -> Result<()> {
+    fs::create_dir_all(backups)?;
+    let vault = profile.join("vault");
+    if vault.is_dir() && backups.canonicalize()?.starts_with(vault.canonicalize()?) {
+        return Err("请将备份目录放在知识库目录之外，避免恢复时丢失备份".into());
+    }
+    Ok(())
+}
+
+pub fn set_backup_dir(profile: &Path, db: &Path, raw: &str) -> Result<PathBuf> {
     let trimmed = raw.trim();
     let p = PathBuf::from(trimmed);
     if trimmed.is_empty() || !p.is_absolute() {
         return Err("请使用绝对路径".into());
     }
-    fs::create_dir_all(&p)?;
-    let data = profile.join("data");
-    fs::create_dir_all(&data)?;
-    let tmp = data.join(format!("backup-path-{}.tmp", key()));
-    fs::write(&tmp, trimmed)?;
-    fs::rename(tmp, data.join("backup-path.txt"))?;
+    check_backup_dir(profile, &p)?;
+    snapshot(db, &p.join(format!("manual-{}.db", now())))?;
+    write_atomic(&profile.join("data/backup-path.txt"), trimmed)?;
     Ok(p)
 }
 pub const STATE_KEYS: [&str; 6] = [
@@ -403,6 +418,7 @@ pub fn verify(c: &Connection) -> Result<()> {
     for s in st.query_map([], |r| r.get::<_, String>(0))? {
         let _: V = serde_json::from_str(&s?)?;
     }
+    crate::pdf::verify(c)?;
     c.prepare("select id,meta from books")?;
     c.prepare("select id,body from chapters")?;
     if version == 2 {
@@ -419,13 +435,18 @@ pub fn snapshot(source: &Path, dest: &Path) -> Result<()> {
     }
     let src = readonly(source)?;
     let temp = dest.with_extension(format!("{}.part", key()));
-    {
+    let result = (|| -> Result<()> {
         let mut dst = Connection::open(&temp)?;
         Backup::new(&src, &mut dst)?.run_to_completion(256, Duration::from_millis(10), None)?;
         verify(&dst)?;
+        drop(dst);
+        fs::rename(&temp, dest)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
     }
-    fs::rename(temp, dest)?;
-    Ok(())
+    result
 }
 /// Upgrade an opened/restored v1 database after keeping a verified snapshot.
 pub fn upgrade(db: &Path, backups: &Path) -> Result<()> {
@@ -459,7 +480,7 @@ pub fn upgrade(db: &Path, backups: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn copy_vault(from: &Path, to: &Path) -> Result<()> {
+pub fn copy_vault(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     if !from.is_dir() {
         return Ok(());
@@ -508,6 +529,7 @@ fn profile_is_instance_stub(profile: &Path) -> bool {
 }
 pub fn initialize(root: &Path, profile: &Path) -> Result<PathBuf> {
     let target = profile.join("data/ismism.db");
+    crate::recovery::recover(profile, &target)?;
     if !target.exists() {
         let source = root.join("data/ismism.db");
         let tmp = profile.with_extension(format!("{}.staging", key()));
@@ -752,6 +774,50 @@ mod tests {
         let profile = root.join("profile");
         let db = initialize(&root, &profile)?;
         Ok((root, db))
+    }
+    #[test]
+    fn delete_imported_book() -> Result<()> {
+        let (root, path) = blank_profile()?;
+        let mut db = Connection::open(&path)?;
+        let book = json!({"op":"import","meta":{"name":"sample"},"stamp":"v1",
+            "parts":[{"title":"One","body":"hello","text":"hello"}]});
+        let id = crate::import::change(&mut db, &book)?["id"].clone();
+        let cid: String = db.query_row("select id from chapters", [], |row| row.get(0))?;
+        state_set(&mut db, &json!({"favorites":[cid,"keep"]}), "replace")?;
+        let layer = latest(&db)?.into_values().find(|d| d["scope"] == id).unwrap();
+        let note = json!({"id":"mark","kind":"note","layer":layer["id"],"title":"mark","text":"test"});
+        let peer = json!({"id":"peer","kind":"note","layer":"first","title":"peer","text":"keep",
+                          "links":[{"id":"mark"},{"id":"other"}]});
+        save(&mut db, &[note, peer])?;
+        let vault = root.join("profile/vault");
+        crate::sync::run(&mut db, &vault, &json!({}), false)?;
+        let dir = root.join("before");
+        let mut req = json!({"id":id,"previous":"stale"});
+        assert!(crate::import::delete_book(&mut db, &req, &path, &dir).is_err());
+        req["previous"] = json!("v1");
+        let mut first = latest(&db)?["first"].clone();
+        first["locked"] = json!(true);
+        save(&mut db, &[first])?;
+        assert!(crate::import::delete_book(&mut db, &req, &path, &dir).is_err());
+        let mut first = latest(&db)?["first"].clone();
+        first["locked"] = json!(false);
+        save(&mut db, &[first])?;
+        let out = crate::import::delete_book(&mut db, &req, &path, &dir)?;
+        assert_eq!(read_state(&db)?["favorites"], json!(["keep"]));
+        for _ in 0..2 {
+            let out = crate::sync::run(&mut db, &vault, &json!({}), false)?;
+            assert_eq!(out["issues"], json!([]));
+            assert_eq!(out["conflicts"], json!([]));
+        }
+        let docs = latest(&db)?;
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs["peer"]["links"], json!([{"id":"other"}]));
+        assert_eq!(docs["peer"]["rev"], 2);
+        assert_eq!(db.query_row("select count(*) from chapters", [], |r| r.get::<_,i64>(0))?, 0);
+        let saved = readonly(&dir.join(out["backup"].as_str().unwrap()))?;
+        assert_eq!(read_state(&saved)?["favorites"], json!([cid,"keep"]));
+        crate::import::change(&mut db, &book)?;
+        Ok(())
     }
     #[test]
     fn v1_initialization_backs_up_then_upgrades() -> Result<()> {

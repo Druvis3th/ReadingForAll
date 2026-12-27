@@ -399,7 +399,10 @@ impl Env<'_> {
         }
         if let Some(ch) = x["chapter"].as_str().filter(|c| !c.is_empty()) {
             let title = Self::chapter_title(x, true);
-            if self.protocol {
+            if self.protocol && (x["pdfBoxes"].is_array() || x["pdfRect"].is_array()) {
+                let label = title.replace('[', "［").replace(']', "］").replace('\n', " ");
+                s += &format!("[{label}](studyreader://note/{})\n\n", field(x, "id"));
+            } else if self.protocol {
                 s += &format!("[{title}](studyreader://open/{ch})\n\n");
             } else {
                 s += &format!("原文出处：{} · {title}（{ch}）\n\n", self.book_name(x));
@@ -743,6 +746,7 @@ fn set_context(db: &Connection, id: &str, body: &str) -> Result<()> {
 pub fn run(db: &mut Connection, root: &Path, decision: &V, protocol_enabled: bool) -> Result<V> {
     fs::create_dir_all(root)?;
     db.execute_batch(CONTEXT_TABLE)?;
+    db.execute_batch("create table if not exists detached_notes(id text primary key)")?;
     let mut paths = HashMap::<String, PathBuf>::new();
     let mut files = vec![];
     collect(root, &mut files)?;
@@ -795,6 +799,10 @@ pub fn run(db: &mut Connection, root: &Path, decision: &V, protocol_enabled: boo
         let s = read(&p)?;
         if let Some(d) = decode(&s) {
             if !docs.contains_key(&d.id) {
+                if tx.query_row("select exists(select 1 from detached_notes where id=?)",
+                                [&d.id], |row| row.get::<_, bool>(0))? {
+                    continue;
+                }
                 issues.push(format!("未知笔记，保留 {}", rel.display()));
                 continue;
             }
@@ -1203,6 +1211,24 @@ mod tests {
                 c.execute("delete from sync_context where id=?1", [id])?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn pdf_backlinks_name_the_note_even_for_scan_pages() -> Result<()> {
+        let (root, mut c) = fixture()?;
+        seed(&mut c, &[
+            json!({"id":"first","kind":"layer","title":"初读","visible":true}),
+            json!({"id":"region","kind":"note","layer":"first","title":"区域","text":"备注",
+                   "book":"扫描册","chapter":"ch-9","chapterTitle":"第 i 页","pdfRect":[0.1,0.2,0.4,0.5]}),
+        ])?;
+        run_sync(&mut c, &root, true)?;
+        let path: String = c.query_row("select path from files where id='region'", [], |r| r.get(0))?;
+        assert!(get(&root, &path)?.contains("[第 i 页](studyreader://note/region)"));
+        let again = run_sync(&mut c, &root, true)?;
+        assert!(arr(&again, "conflicts").is_empty());
+        drop(c);
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 

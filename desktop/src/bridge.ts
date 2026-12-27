@@ -1,5 +1,26 @@
 import '../../app/modules/epub.js'
+import type {Doc,Anchor} from './study'
 declare global {
+  var pdfReader: {
+    preview(host:HTMLElement,file:File,meta:Record<string,string>,books:Book[],api:typeof call):Promise<{open?:string;id?:string}|null>
+    mount(root:HTMLElement,book:Book,index:number,api:typeof call,hooks:{
+      focus(index:number,previous:number):void
+      paint(layer:HTMLElement,index:number):void
+      notes(index:number):Doc[]
+      add(index:number,rect:number[]):void
+      readOnly():boolean
+      progress(index:number,percent:number,scroll:boolean):void
+    }):Promise<void>
+    selection(root:HTMLElement,range:Range,book:Book):Anchor|undefined
+    layerFor(root:HTMLElement|null,id:string):HTMLElement|null
+    anchorFor(book:Book,index:number,layer:HTMLElement,start:number,end:number):Anchor
+    exactOffset(text:string,note:Partial<Anchor>):number
+    reveal(target:Range|HTMLElement):boolean
+    active(root:HTMLElement):string|undefined
+    repaint(root:HTMLElement):void
+    expand(doc:Doc):Doc[]
+    release(root:HTMLElement):void
+  }
   var epubPlan: (old:unknown, parts:unknown, notes:unknown)=>{summary:string}
   var epubLayout: (root:HTMLElement, book:string, fetchImage:typeof call)=>void
   var epubToggle: (book:string, enabled:boolean, fetchImage:typeof call)=>void
@@ -22,11 +43,22 @@ export interface Book {
   cover?: string;
   format?: string;
   epub?: EpubInfo;
+  pdf?: {readable:number;size:number;pages:{title:string}[];toc:{index:number;title:string;depth:number}[]};
   label: string;
   chapters: { id: string; title: string }[];
 }
-export const call = <T = unknown>(request: unknown) =>
-  invoke<T>("study", { request });
+// Keep the generation of this view until reload, including pagehide writes.
+let viewEpoch = "";
+export async function call<T = unknown>(request: unknown): Promise<T> {
+  const data = request as { op: string; epoch?: string; id?: string; seq?: number };
+  if (data.op === "pdf_chunk") return invoke<T>("pdf_chunk", {id:data.id, seq:data.seq});
+  const result = await invoke<T>("study", { request: { epoch: viewEpoch, ...data } });
+  const generation = (result as { epoch?: string } | null)?.epoch;
+  if (generation && data.op === "load" && !viewEpoch) viewEpoch = generation;
+  if (generation && viewEpoch && generation !== viewEpoch && data.op === "poll")
+    throw Error("书库已变更，请保留未提交的编辑并重新载入");
+  return result;
+}
 export function read<T>(k: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem(k) || "null") ?? fallback;
