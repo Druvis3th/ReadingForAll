@@ -40,6 +40,12 @@ runWeb(async (b, base, dir) => {
     assert.equal(await ev(() => $(".pane").scrollTop), 870);
     await wait(".toc .branch");
     console.log("search, tree and return passed");
+    await ev(() => {
+      for (const d of document.querySelectorAll(".toc > details:not([open])")) {
+        d.open = true;
+        toggleVolume(d);
+      }
+    });
     assert.equal(
       await ev(() => document.querySelectorAll(".toc .treeRow").length),
       386,
