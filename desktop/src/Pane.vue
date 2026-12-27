@@ -59,7 +59,7 @@ const layerOptions=computed<PickerOption[]>(()=>[
  {value:'__manage__',label:'管理图层',action:()=>{ws.right=true;ws.layers=true;ws.focus=false}},
 ])
 let wait=0,saveTimer=0,lastKey='',ticket=0,raw='',top=0
-function later(){wait=window.setTimeout(selection,18)}
+function later(){clearTimeout(wait);wait=window.setTimeout(selection,18)}
 function cancel(){clearTimeout(wait)}
 function copy(){if(pick.value)navigator.clipboard.writeText(pick.value.quote);hide()}
 function hide(){clearTimeout(wait);pick.value=undefined;related.value=[]}
