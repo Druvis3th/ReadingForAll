@@ -135,10 +135,12 @@ pub fn recover(profile: &Path, db: &Path) -> Result<()> {
     if !marker.try_exists()? {
         return Ok(());
     }
-    let token = fs::read_to_string(&marker)?;
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let raw = fs::read(&marker)?;
+    let trimmed = std::str::from_utf8(&raw).ok().map(str::trim);
+    let Some(token) = trimmed.filter(|t| t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit())) else {
         return Err(format!("知识库恢复标记异常，请检查备份与 {}", marker.display()).into());
-    }
+    };
+    let token = token.to_string();
     let previous = profile.join(format!("vault-previous-{token}"));
     if previous.try_exists()? {
         let current = store::readonly(db)?;
@@ -434,11 +436,13 @@ mod tests {
         let f = fixture()?;
         let p = &f.0;
         let db = p.join("data/ismism.db");
-        fs::write(p.join(PENDING), "corrupted-marker")?;
-        let err = recover(p, &db).unwrap_err().to_string();
-        assert!(err.contains("备份"), "unexpected err: {err}");
-        assert!(err.contains("vault-restore.pending"), "unexpected err: {err}");
-        assert_eq!(fs::read_to_string(p.join("vault/keep.md"))?, "original");
+        for payload in [b"corrupted-marker".as_slice(), b"\xff\xfe\x80\x81".as_slice()] {
+            fs::write(p.join(PENDING), payload)?;
+            let err = recover(p, &db).unwrap_err().to_string();
+            assert!(err.contains("备份"), "unexpected err: {err}");
+            assert!(err.contains("vault-restore.pending"), "unexpected err: {err}");
+            assert_eq!(fs::read_to_string(p.join("vault/keep.md"))?, "original");
+        }
         Ok(())
     }
 

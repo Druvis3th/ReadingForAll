@@ -363,7 +363,7 @@ class Library(unittest.TestCase):
             self.assertEqual(meta_hit["total"], 2)
             self.assertEqual([h["id"] for h in meta_hit["hits"]], ["b1_2", "b2_1"])
 
-            # Unicode case-folding aliases (long s U+017F, Kelvin sign U+212A, dotted I U+0130).
+            # Unicode case-folding aliases (long s U+017F, Kelvin sign U+212A, dotted I U+0130, dotless i U+0131).
             self.assertEqual(r.library.query(r.ROOT, {"q": "simple", "bookId": "b2"}, db)["total"], 1)
             self.assertEqual(r.library.query(r.ROOT, {"q": "kelvin", "bookId": "b2"}, db)["total"], 1)
             db.execute("insert into chapters(id,book,ord,title,plain) values(?,?,?,?,?)",
@@ -371,6 +371,10 @@ class Library(unittest.TestCase):
             dotted = r.library.query(r.ROOT, {"q": "sample+7", "bookId": "b2", "ids": ["b2_2"]}, db)
             self.assertEqual(dotted["total"], 1)
             self.assertEqual(dotted["hits"][0]["snippet"], "İstanbul sample+7 tail")
+            db.execute("insert into chapters(id,book,ord,title,plain) values(?,?,?,?,?)",
+                       ("b2_3", "b2", 2, "丙", "kıtap ıstanbul"))
+            self.assertEqual(r.library.query(r.ROOT, {"q": "kitap", "bookId": "b2", "ids": ["b2_3"]}, db)["total"], 1)
+            self.assertEqual(r.library.query(r.ROOT, {"q": "istanbul", "bookId": "b2", "ids": ["b2_3"]}, db)["total"], 1)
 
             # Fallback when SQLite lacks json_extract.
             class NoJsonDb:
@@ -513,6 +517,16 @@ class Library(unittest.TestCase):
         with zipfile.ZipFile(bad_inner, "w") as z:
             z.writestr("data/ismism.db", b"corrupted sqlite bytes")
             z.writestr("vault/evil.md", "should never be installed")
+        bad_deflate = backups / "bad-deflate.zip"
+        with zipfile.ZipFile(bad_deflate, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("data/ismism.db", b"compressible payload " * 200)
+        raw_zip = bytearray(bad_deflate.read_bytes())
+        # Flip bytes inside the deflated stream (after local header) to trigger zlib.error.
+        info = zipfile.ZipFile(bad_deflate).getinfo("data/ismism.db")
+        stream_start = info.header_offset + 30 + len(info.filename)
+        for idx in range(stream_start + 2, min(stream_start + 12, len(raw_zip))):
+            raw_zip[idx] ^= 0xFF
+        bad_deflate.write_bytes(bytes(raw_zip))
 
         for req in (
             dict(op="verify", name="bad.db"),
@@ -521,6 +535,7 @@ class Library(unittest.TestCase):
             dict(op="restore", name="future.db"),
             dict(op="import_portable", name="bad.zip"),
             dict(op="import_portable", name="bad-db.zip"),
+            dict(op="import_portable", name="bad-deflate.zip"),
         ):
             with self.assertRaises((ValueError, sqlite3.Error, zipfile.BadZipFile, OSError)) as ctx:
                 r.api(req)
@@ -536,13 +551,14 @@ class Library(unittest.TestCase):
     def test_corrupted_pending_marker_keeps_vault_and_explains_recovery(self):
         (r.VAULT / "keep.md").write_text("original")
         pending = r.DATA / "vault-restore.pending"
-        pending.write_text("corrupted-marker")
-        with self.assertRaises(ValueError) as ctx:
-            r.init()
-        msg = str(ctx.exception)
-        self.assertIn("备份", msg)
-        self.assertIn("vault-restore.pending", msg)
-        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+        for payload in (b"corrupted-marker", b"\xff\xfe\x80\x81"):
+            pending.write_bytes(payload)
+            with self.assertRaises(ValueError) as ctx:
+                r.init()
+            msg = str(ctx.exception)
+            self.assertIn("备份", msg)
+            self.assertIn("vault-restore.pending", msg)
+            self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
 
     def test_backup(self):
         b = r.api(

@@ -15,6 +15,7 @@ import time
 import uuid
 import webbrowser
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1147,9 +1148,13 @@ def _recover_vault():
     pending = DATA / "vault-restore.pending"
     if not pending.exists():
         return
-    token = read(pending).strip()
-    if not re.fullmatch("[0-9a-f]{32}", token):
+    raw = pending.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    raw_token = raw.strip()
+    if not re.fullmatch(rb"[0-9a-f]{32}", raw_token):
         raise ValueError("知识库恢复标记异常，请检查备份与 " + str(pending))
+    token = raw_token.decode("ascii")
     previous = VAULT.with_name("vault-previous-" + token)
     if previous.exists():
         if not DB.is_file():
@@ -1229,7 +1234,7 @@ def _raise_recovery_error(action, err):
         raise sqlite3.OperationalError(formatted) from err
     if issubclass(cls, sqlite3.Error):
         raise sqlite3.DatabaseError(formatted) from err
-    if issubclass(cls, zipfile.BadZipFile):
+    if issubclass(cls, (zipfile.BadZipFile, zlib.error, EOFError)):
         raise zipfile.BadZipFile(formatted) from err
     if issubclass(cls, OSError):
         raise OSError(formatted) from err
@@ -1551,7 +1556,7 @@ def api(a):
             if p.parent != config() or p.suffix.lower() != ".zip" or not p.is_file():
                 raise ValueError("无效迁移包")
             return import_portable_zip(p)
-        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, zipfile.BadZipFile) as e:
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, zipfile.BadZipFile, zlib.error, EOFError) as e:
             _raise_recovery_error("import_portable", e)
     if op == "portable":
         try:
@@ -1620,7 +1625,7 @@ def api(a):
                         raise ValueError("压缩包校验失败")
                 part.replace(dst)
             return {"path": str(dst), "name": dst.name, "manifest": manifest}
-        except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile) as e:
+        except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile, zlib.error, EOFError) as e:
             _raise_recovery_error("portable", e)
     if op == "backup":
         try:
@@ -1944,6 +1949,8 @@ class Handler(BaseHTTPRequestHandler):
                 OSError,
                 sqlite3.Error,
                 zipfile.BadZipFile,
+                zlib.error,
+                EOFError,
             ) as e:
                 try:
                     _raise_recovery_error("import_portable", e)
@@ -1982,6 +1989,8 @@ class Handler(BaseHTTPRequestHandler):
             OSError,
             sqlite3.Error,
             zipfile.BadZipFile,
+            zlib.error,
+            EOFError,
         ) as e:
             self.send(dump({"error": str(e)}).encode(), code=400)
 
