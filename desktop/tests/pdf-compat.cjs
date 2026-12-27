@@ -404,7 +404,12 @@ async function check(p,host) {
     await ready(2);
     await p.getByText("此页无文字层，暂不可检索").waitFor();
     await p.locator(".pdfBar").getByText("框选笔记").click();
-    const bounds=await p.locator(".pdfSurface").boundingBox();
+    await ready(2);
+    let bounds=await p.locator(".pdfSurface").boundingBox();
+    if (!bounds) {
+      await ready(2);
+      bounds=await p.locator(".pdfSurface").boundingBox();
+    }
     const x=bounds.x+40,y=bounds.y+80;
     await p.mouse.move(x,y);
     await p.mouse.down();

@@ -162,7 +162,7 @@ async function run() {
     await p.locator('.annotations .modes').getByRole('button', { name: '图层', exact: true }).click()
     await p.waitForSelector('.layerRows .layerCard')
     await p.click('.search');await p.fill('#find','主体性');await p.waitForSelector('#matches .match')
-    console.log('search',await p.locator('#matches .dim').textContent())
+    console.log('search',await p.locator('#matches .dim').first().textContent())
     await p.keyboard.press('Escape')
     await p.locator('.combo button').first().click()
     await p.waitForSelector('.frame:nth-child(3) article p')
