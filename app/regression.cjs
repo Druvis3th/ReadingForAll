@@ -4,8 +4,9 @@ const path = require("node:path");
 const cwd = path.resolve(__dirname, "..");
 const env = { ...process.env };
 for (const name of ["LEGACY_DB", "ISM_FIXTURE", "STUDY_LIBRARY_SAMPLE", "STUDY_TEST_DELETE", "STUDY_TEST_EPUB",
-                    "STUDY_TEST_PDF", "STUDY_PDF_ADVANCED", "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT",
-                    "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT", "STUDY_EPUB_ORIGINALS"])
+                    "STUDY_TEST_PDF", "STUDY_TEST_RECOVERY", "STUDY_RECOVERY_STAGE", "STUDY_PDF_ADVANCED",
+                    "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT", "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT",
+                    "STUDY_EPUB_ORIGINALS"])
   delete env[name];
 function run(command, args, flags = {}) {
   console.log(">", command, ...args, ...Object.keys(flags));
@@ -21,6 +22,10 @@ run("cargo", ["test", "--locked", "--features", "custom-protocol", "--manifest-p
 for (const target of ["app/books.cjs", "desktop/tests/native.cjs"]) {
   run(process.execPath, [target], {STUDY_TEST_DELETE: "1"});
   run(process.execPath, [target], {STUDY_TEST_EPUB: "1"});
+  run(process.execPath, [target], {STUDY_TEST_RECOVERY: "1"});
+}
+for (const stage of ["uncommitted", "committed"]) {
+  run(process.execPath, ["desktop/tests/native.cjs"], {STUDY_RECOVERY_STAGE: stage});
 }
 run(process.execPath, ["desktop/tests/pdf-roundtrip.cjs"]);
 for (const name of ["app/smoke", "app/features", "app/interaction", "app/books",

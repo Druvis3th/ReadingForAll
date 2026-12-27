@@ -24,12 +24,18 @@ async function run() {
   fs.copyFileSync(sourceExe, exe);
   fs.copyFileSync(path.join(desktop, 'study-root'), path.join(dir, 'study-root'));
   const benchmarkFile = process.env.STUDY_LIBRARY_SAMPLE;
+  const recoveryStage = process.env.STUDY_RECOVERY_STAGE;
   if (benchmarkFile) {
     const data = path.join(dir,"profile","data");
     fs.mkdirSync(data,{recursive:true});
     fs.mkdirSync(path.join(dir,"profile","vault"));
     fs.copyFileSync(benchmarkFile,path.join(data,"ismism.db"));
     fs.writeFileSync(path.join(data,"schedule.json"),JSON.stringify({enabled:false,backup:false}));
+  } else if (recoveryStage === "uncommitted" || recoveryStage === "committed") {
+    const { prepareInterruptedProfile } = require("./recovery-drill.cjs");
+    const data = path.join(dir, "profile", "data");
+    const vault = path.join(dir, "profile", "vault");
+    prepareInterruptedProfile(data, vault, path.join(data, "ismism.db"), recoveryStage === "committed", process.env.ISM_TEST_PYTHON);
   }
   const started = performance.now();
   const proc = cp.spawn(exe, [], {
@@ -70,6 +76,26 @@ async function run() {
     assert.equal(await p.evaluate(()=>typeof window.readerActions),'undefined')
     if (process.env.STUDY_TEST_PDF === "1") {
       await require("./pdf-compat.cjs").check(p,proc.pid);
+      return;
+    }
+    if (recoveryStage === "uncommitted" || recoveryStage === "committed") {
+      const { assertRestartRecovery } = require("./recovery-drill.cjs");
+      assertRestartRecovery(
+        path.join(dir, "profile", "data"),
+        path.join(dir, "profile", "vault"),
+        recoveryStage === "committed",
+      );
+      console.log("Desktop restart crash-recovery passed (" + recoveryStage + ")");
+      return;
+    }
+    if (process.env.STUDY_TEST_RECOVERY === "1") {
+      const { runRecoveryDrill } = require("./recovery-drill.cjs");
+      await runRecoveryDrill(p, {
+        dataDir: path.join(dir, "profile", "data"),
+        backupDir: path.join(dir, "profile", "data", "backups"),
+        vaultDir: path.join(dir, "profile", "vault"),
+        desktop: true,
+      });
       return;
     }
     if (process.env.STUDY_TEST_DELETE === "1") {

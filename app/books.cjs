@@ -1,8 +1,80 @@
-const { runWeb } = require("./web-fixture.cjs");
+const { runWeb, python } = require("./web-fixture.cjs");
 const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
 const assert = require("node:assert");
 
-runWeb(async (b, base, dir, serverPid) => {
+async function main() {
+  if (process.env.STUDY_TEST_RECOVERY === "1") {
+    const {
+      runRecoveryDrill,
+      prepareInterruptedProfile,
+      assertRestartRecovery,
+    } = require("../desktop/tests/recovery-drill.cjs");
+    await runWeb(async (b, base, dir) => {
+      const p = await b.newPage({ viewport: { width: 1440, height: 940 } });
+      p.setDefaultTimeout(10000);
+      await p.goto(base);
+      await p.waitForSelector(".libBook");
+      await runRecoveryDrill(p, {
+        dataDir: path.join(dir, "data"),
+        backupDir: path.join(dir, "data", "backups"),
+        vaultDir: path.join(dir, "vault"),
+        desktop: false,
+      });
+    });
+    for (const committed of [false, true]) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ism-recover-"));
+      let proc, closed, browser;
+      try {
+        const dataDir = path.join(dir, "data");
+        const vaultDir = path.join(dir, "vault");
+        prepareInterruptedProfile(dataDir, vaultDir, path.join(dataDir, "ismism.db"), committed, python);
+        const { spawn } = require("node:child_process");
+        const { createInterface } = require("node:readline");
+        const { chromium } = require("playwright-core");
+        proc = spawn(python, [path.join(__dirname, "server.py")], {
+          env: { ...process.env, ISM_PORT: "0", ISM_HOME: dir },
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        closed = new Promise((resolve) => proc.once("close", resolve));
+        const lines = createInterface({ input: proc.stdout });
+        const base = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error("Recovery server startup timeout")), 20000);
+          proc.once("error", reject);
+          closed.then((code) => {
+            clearTimeout(timer);
+            reject(Error("Recovery server exited " + code));
+          });
+          lines.on("line", (line) => {
+            if (/^http:\/\/127\.0\.0\.1:\d+$/.test(line)) {
+              clearTimeout(timer);
+              resolve(line);
+            }
+          });
+        });
+        const executablePath = process.env.CHROME_PATH || [
+          "C:/Program Files/Google/Chrome/Application/chrome.exe",
+          "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        ].find((file) => fs.existsSync(file));
+        browser = await chromium.launch(executablePath ? { executablePath } : { channel: "chrome" });
+        const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+        await p.goto(base);
+        await p.waitForSelector(".libBook");
+        assertRestartRecovery(dataDir, vaultDir, committed);
+      } finally {
+        await browser?.close().catch(() => {});
+        if (proc?.pid && proc.exitCode === null) proc.kill();
+        await closed;
+        await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
+      }
+    }
+    console.log("Web restart crash-recovery drills passed");
+    return;
+  }
+
+await runWeb(async (b, base, dir, serverPid) => {
     const context = await b.newContext({
       viewport: { width: 1440, height: 940 },
       deviceScaleFactor: process.env.STUDY_PDF_BENCH ? 1 : 0.62,
@@ -151,7 +223,9 @@ runWeb(async (b, base, dir, serverPid) => {
     await shot("mobile4");
     assert.equal(await ev(() => document.documentElement.scrollWidth), 375);
     console.log("new book search and mobile layout passed");
-}, process.env.LEGACY_DB).catch((e) => {
+}, process.env.LEGACY_DB);
+}
+main().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
