@@ -53,8 +53,11 @@ def query(root, request, db):
         return dict(hits=[], total=0, counts={})
     pattern = re.compile(re.escape(q), re.I)
     offset = max(0, int(request.get("offset", 0)))
-    # str.count/find avoid per-match objects for common Chinese terms.
+    # str.count/find avoid per-match objects for common Chinese and ASCII terms.
     literal = all(c.lower() == c.upper() and ord(c) > 127 for c in q)
+    ascii_ci = not literal and q.isascii()
+    q_lower = q.lower() if ascii_ci else ""
+    has_fold_alias = ascii_ci and ("k" in q_lower or "s" in q_lower)
     permitted = set(request["ids"]) if request.get("ids") is not None else None
     allowed_books = set(request["books"]) if request.get("books") is not None else None
     want_book = request.get("bookId") or ""
@@ -76,6 +79,24 @@ def query(root, request, db):
                         break
                     pos = s.find(q, at)
                     at = pos + len(q)
+                    if total + n >= offset:
+                        hits.append(
+                            dict(id=key, n=n, snippet=s[max(0, pos - 32) : at + 52])
+                        )
+        elif ascii_ci and "\u0130" not in s and (
+            not has_fold_alias or ("\u017f" not in s and "\u212a" not in s)
+        ):
+            # U+0130 is the only Unicode char whose .lower() changes length;
+            # U+017F (ſ) and U+212A (K) are the only non-ASCII re.I aliases for ASCII.
+            low = s.lower()
+            count = low.count(q_lower)
+            if count and len(hits) < 60 and total + count > offset:
+                at = 0
+                for n in range(count):
+                    if len(hits) >= 60:
+                        break
+                    pos = low.find(q_lower, at)
+                    at = pos + len(q_lower)
                     if total + n >= offset:
                         hits.append(
                             dict(id=key, n=n, snippet=s[max(0, pos - 32) : at + 52])

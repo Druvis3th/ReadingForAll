@@ -363,9 +363,14 @@ class Library(unittest.TestCase):
             self.assertEqual(meta_hit["total"], 2)
             self.assertEqual([h["id"] for h in meta_hit["hits"]], ["b1_2", "b2_1"])
 
-            # Unicode case-folding aliases (long s U+017F and Kelvin sign U+212A).
+            # Unicode case-folding aliases (long s U+017F, Kelvin sign U+212A, dotted I U+0130).
             self.assertEqual(r.library.query(r.ROOT, {"q": "simple", "bookId": "b2"}, db)["total"], 1)
             self.assertEqual(r.library.query(r.ROOT, {"q": "kelvin", "bookId": "b2"}, db)["total"], 1)
+            db.execute("insert into chapters(id,book,ord,title,plain) values(?,?,?,?,?)",
+                       ("b2_2", "b2", 1, "乙", "İstanbul sample+7 tail"))
+            dotted = r.library.query(r.ROOT, {"q": "sample+7", "bookId": "b2", "ids": ["b2_2"]}, db)
+            self.assertEqual(dotted["total"], 1)
+            self.assertEqual(dotted["hits"][0]["snippet"], "İstanbul sample+7 tail")
 
             # Fallback when SQLite lacks json_extract.
             class NoJsonDb:
