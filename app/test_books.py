@@ -462,6 +462,83 @@ class Library(unittest.TestCase):
             self.assertEqual((r.VAULT / "note.md").read_text(), "replacement" if committed else "original")
             self.assertFalse(pending.exists())
 
+    def test_unavailable_backup_path_degrades_list_and_protects_writes(self):
+        r.api(dict(op="state_set", patch={"favorites": ["keep"]}))
+        (r.VAULT / "keep.md").write_text("original")
+        blocker = r.DATA / "not-a-dir"
+        blocker.write_text("file blocking backup directory")
+        (r.DATA / "backup-path.txt").write_text(str(blocker))
+
+        listing = r.api(dict(op="list"))
+        self.assertEqual(listing["path"], str(blocker))
+        self.assertEqual(listing["vault"], str(r.VAULT))
+        self.assertEqual(listing["files"], [])
+        self.assertEqual(listing["portables"], [])
+        self.assertIn("备份目录", listing["pathError"])
+        self.assertIn("更改目录", listing["pathError"])
+
+        for req in (
+            dict(op="backup"),
+            dict(op="portable"),
+            dict(op="path", path=str(blocker)),
+        ):
+            with self.assertRaises((OSError, ValueError)) as ctx:
+                r.api(req)
+            self.assertIn("原书库未受影响", str(ctx.exception))
+            self.assertIn("更改目录", str(ctx.exception))
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
+        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+
+    def test_corrupted_backup_and_portable_rejections_keep_library_and_last_verified(self):
+        r.api(dict(op="state_set", patch={"favorites": ["keep"]}))
+        (r.VAULT / "keep.md").write_text("original")
+        good = r.backup("valid-baseline")
+        verified = r.api(dict(op="verify", name=good))
+        self.assertEqual(verified["lastVerified"]["name"], good)
+        before_epoch = r.EPOCH
+
+        backups = r.config()
+        (backups / "bad.db").write_bytes(b"not a valid sqlite file")
+        future = backups / "future.db"
+        r._copy_database(r.DB, future)
+        with closing(sqlite3.connect(future)) as db, db:
+            db.execute("pragma user_version=99")
+        (backups / "bad.zip").write_bytes(b"not a valid zip archive")
+        bad_inner = backups / "bad-db.zip"
+        with zipfile.ZipFile(bad_inner, "w") as z:
+            z.writestr("data/ismism.db", b"corrupted sqlite bytes")
+            z.writestr("vault/evil.md", "should never be installed")
+
+        for req in (
+            dict(op="verify", name="bad.db"),
+            dict(op="restore", name="bad.db"),
+            dict(op="verify", name="future.db"),
+            dict(op="restore", name="future.db"),
+            dict(op="import_portable", name="bad.zip"),
+            dict(op="import_portable", name="bad-db.zip"),
+        ):
+            with self.assertRaises((ValueError, sqlite3.Error, zipfile.BadZipFile, OSError)) as ctx:
+                r.api(req)
+            msg = str(ctx.exception)
+            self.assertIn("原书库未受影响", msg, f"{req}: {msg}")
+
+        self.assertEqual(r.EPOCH, before_epoch)
+        self.assertEqual(r.api(dict(op="list"))["lastVerified"]["name"], good)
+        self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
+        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+        self.assertFalse((r.VAULT / "evil.md").exists())
+
+    def test_corrupted_pending_marker_keeps_vault_and_explains_recovery(self):
+        (r.VAULT / "keep.md").write_text("original")
+        pending = r.DATA / "vault-restore.pending"
+        pending.write_text("corrupted-marker")
+        with self.assertRaises(ValueError) as ctx:
+            r.init()
+        msg = str(ctx.exception)
+        self.assertIn("备份", msg)
+        self.assertIn("vault-restore.pending", msg)
+        self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
+
     def test_backup(self):
         b = r.api(
             dict(

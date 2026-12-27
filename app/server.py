@@ -1210,9 +1210,52 @@ def _install_restore(path, incoming=None, token=None):
             pass
 
 
+def _raise_recovery_error(action, err):
+    msg = str(err).strip() or "操作失败"
+    if "原书库未受影响" in msg or "原目录在" in msg:
+        raise err
+    guidance = {
+        "path": "原书库未受影响，请点击「更改目录」检查磁盘空间并选择知识库外可写的本地目录后重试。",
+        "backup": "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "portable": "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "verify": "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "restore": "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "import_portable": "原书库未受影响，请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+    }.get(action, "原书库未受影响，请检查备份目录与磁盘空间后重试。")
+    sep = "" if msg.endswith(("。", "！", "!", ".", "；", ";")) else "。"
+    formatted = msg + sep + guidance
+    cls = type(err)
+    if issubclass(cls, sqlite3.OperationalError):
+        raise sqlite3.OperationalError(formatted) from err
+    if issubclass(cls, sqlite3.Error):
+        raise sqlite3.DatabaseError(formatted) from err
+    if issubclass(cls, zipfile.BadZipFile):
+        raise zipfile.BadZipFile(formatted) from err
+    if issubclass(cls, OSError):
+        raise OSError(formatted) from err
+    raise ValueError(formatted) from err
+
+
 def _backup_listing(verified=None):
     base = config()
-    base.mkdir(parents=True, exist_ok=True)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        raw_paths = list(base.iterdir())
+    except OSError as e:
+        if verified is not None:
+            raise
+        return {
+            "path": str(base),
+            "files": [],
+            "portables": [],
+            "sizes": {},
+            "lastVerified": None,
+            "vault": str(VAULT),
+            "pathError": (
+                f"当前备份目录不可用（{e}）。原书库未受影响，"
+                "请在「设置与备份」点击「更改目录」选择知识库外可写的本地目录。"
+            ),
+        }
     record = DATA / "last-verified.json"
     if verified:
         stat = verified.stat()
@@ -1227,7 +1270,7 @@ def _backup_listing(verified=None):
         except (OSError, ValueError):
             proof = {}
     entries, last = [], None
-    for path in base.iterdir():
+    for path in raw_paths:
         if path.suffix.lower() not in (".db", ".zip") or not path.is_file():
             continue
         stat = path.stat()
@@ -1243,6 +1286,7 @@ def _backup_listing(verified=None):
         "sizes": {name: size for _, name, size in entries},
         "lastVerified": last,
         "vault": str(VAULT),
+        "pathError": "",
     }
 
 
@@ -1483,101 +1527,116 @@ def api(a):
                         result[k] = row[0]
         return result
     if op in ("verify", "restore"):
-        p = config() / a["name"]
-        if p.parent != config() or p.suffix.lower() != ".db" or not p.is_file():
-            raise ValueError("无效备份")
-        verify(p)
-        if op == "restore":
-            with tempfile.TemporaryDirectory(prefix="ism-restore-", dir=DATA) as tmp:
-                staged = Path(tmp) / "restore.db"
-                _copy_database(p, staged)
-                _prepare_restore(staged)
-                _install_restore(staged)
-            _schedule_meta["conflicts"] = []
-            _schedule_meta["issues"] = []
-            _last_sync = None
-            EPOCH = uuid.uuid4().hex
+        try:
+            p = config() / a["name"]
+            if p.parent != config() or p.suffix.lower() != ".db" or not p.is_file():
+                raise ValueError("无效备份")
+            verify(p)
+            if op == "restore":
+                with tempfile.TemporaryDirectory(prefix="ism-restore-", dir=DATA) as tmp:
+                    staged = Path(tmp) / "restore.db"
+                    _copy_database(p, staged)
+                    _prepare_restore(staged)
+                    _install_restore(staged)
+                _schedule_meta["conflicts"] = []
+                _schedule_meta["issues"] = []
+                _last_sync = None
+                EPOCH = uuid.uuid4().hex
+        except (ValueError, OSError, sqlite3.Error) as e:
+            _raise_recovery_error(op, e)
     if op == "import_portable":
-        name = a.get("name") or ""
-        p = config() / name
-        if p.parent != config() or p.suffix.lower() != ".zip" or not p.is_file():
-            raise ValueError("无效迁移包")
-        return import_portable_zip(p)
+        try:
+            name = a.get("name") or ""
+            p = config() / name
+            if p.parent != config() or p.suffix.lower() != ".zip" or not p.is_file():
+                raise ValueError("无效迁移包")
+            return import_portable_zip(p)
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, zipfile.BadZipFile) as e:
+            _raise_recovery_error("import_portable", e)
     if op == "portable":
-        name = "portable-" + str(time.time_ns())
-        directory = config()
-        _check_backup_dir(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        dst = directory / (name + ".zip")
-        with tempfile.TemporaryDirectory(prefix="ism-export-", dir=directory) as tmp:
-            snap = Path(tmp) / backup(name, directory=Path(tmp))
-            if not a.get("includeOriginals"):
-                with closing(sqlite3.connect(snap)) as copy:
-                    copy.execute("DROP TABLE IF EXISTS epub_originals")
-                    copy.commit()
-                    copy.execute("VACUUM")
-            part = snap.with_suffix(".part")
-            manifest = {
-                "format": "study-portable-2",
-                "source": "web",
-                "schema": schema,
-                "createdAt": int(time.time() * 1000),
-                "dbPath": "data/ismism.db",
-                "vaultPath": "vault",
-            }
-            with zipfile.ZipFile(part, "x", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("manifest.json", dump(manifest))
-                z.write(snap, "data/ismism.db")
-                # Bundle only the Markdown parser and its license, even for system installs.
-                parser = Path(imports.mistune.__file__).parent
-                for module in parser.rglob("*.py"):
-                    z.write(module, Path("app/python_lib/mistune") / module.relative_to(parser))
-                dist = parser.parent / ("mistune-" + imports.mistune.__version__ + ".dist-info")
-                for license_file in dist.glob("licenses/*"):
-                    if license_file.is_file():
-                        z.write(license_file, Path("app/python_lib") / license_file.relative_to(parser.parent))
-                for f in [
-                    ROOT / "template.html",
-                    ROOT / "启动阅读器.bat",
-                    ROOT / "使用说明.md",
-                    ROOT / "requirements.txt",
-                    APP / "server.py",
-                    APP / "library.py",
-                    APP / "imports.py",
-                    APP / "pdf_store.py",
-                    *(APP / "public/pdfjs").rglob("*"),
-                    *APP.glob("modules/*.js"),
-                    *APP.glob("styles/*.css"),
-                    APP / "reader.js",
-                    APP / "reader.css",
-                    *APP.glob("vendor/*"),
-                    *ROOT.glob("ismism-*/*.html"),
-                ]:
-                    if f.is_file():
-                        z.write(f, f.relative_to(ROOT))
-                for f in VAULT.rglob("*"):
-                    if f.is_file() and under(f):
-                        z.write(f, Path("vault") / f.relative_to(VAULT))
-            with zipfile.ZipFile(part) as z:
-                data = [i for i in z.infolist() if i.filename == "data/ismism.db" or i.filename.startswith("vault/")]
-                if len(data) > PORTABLE_MAX_ENTRIES:
-                    raise ValueError("迁移包数据条目超过上限，请先使用数据库备份")
-                size = sum(i.file_size for i in data)
-                if part.stat().st_size > PORTABLE_MAX_BYTES or size > PORTABLE_MAX_BYTES:
-                    raise ValueError("迁移包或解压数据超过 512 MiB，请先使用数据库备份")
-                if z.testzip():
-                    raise ValueError("压缩包校验失败")
-            part.replace(dst)
-        return {"path": str(dst), "name": dst.name, "manifest": manifest}
+        try:
+            name = "portable-" + str(time.time_ns())
+            directory = config()
+            _check_backup_dir(directory)
+            directory.mkdir(parents=True, exist_ok=True)
+            dst = directory / (name + ".zip")
+            with tempfile.TemporaryDirectory(prefix="ism-export-", dir=directory) as tmp:
+                snap = Path(tmp) / backup(name, directory=Path(tmp))
+                if not a.get("includeOriginals"):
+                    with closing(sqlite3.connect(snap)) as copy:
+                        copy.execute("DROP TABLE IF EXISTS epub_originals")
+                        copy.commit()
+                        copy.execute("VACUUM")
+                part = snap.with_suffix(".part")
+                manifest = {
+                    "format": "study-portable-2",
+                    "source": "web",
+                    "schema": schema,
+                    "createdAt": int(time.time() * 1000),
+                    "dbPath": "data/ismism.db",
+                    "vaultPath": "vault",
+                }
+                with zipfile.ZipFile(part, "x", zipfile.ZIP_DEFLATED) as z:
+                    z.writestr("manifest.json", dump(manifest))
+                    z.write(snap, "data/ismism.db")
+                    # Bundle only the Markdown parser and its license, even for system installs.
+                    parser = Path(imports.mistune.__file__).parent
+                    for module in parser.rglob("*.py"):
+                        z.write(module, Path("app/python_lib/mistune") / module.relative_to(parser))
+                    dist = parser.parent / ("mistune-" + imports.mistune.__version__ + ".dist-info")
+                    for license_file in dist.glob("licenses/*"):
+                        if license_file.is_file():
+                            z.write(license_file, Path("app/python_lib") / license_file.relative_to(parser.parent))
+                    for f in [
+                        ROOT / "template.html",
+                        ROOT / "启动阅读器.bat",
+                        ROOT / "使用说明.md",
+                        ROOT / "requirements.txt",
+                        APP / "server.py",
+                        APP / "library.py",
+                        APP / "imports.py",
+                        APP / "pdf_store.py",
+                        *(APP / "public/pdfjs").rglob("*"),
+                        *APP.glob("modules/*.js"),
+                        *APP.glob("styles/*.css"),
+                        APP / "reader.js",
+                        APP / "reader.css",
+                        *APP.glob("vendor/*"),
+                        *ROOT.glob("ismism-*/*.html"),
+                    ]:
+                        if f.is_file():
+                            z.write(f, f.relative_to(ROOT))
+                    for f in VAULT.rglob("*"):
+                        if f.is_file() and under(f):
+                            z.write(f, Path("vault") / f.relative_to(VAULT))
+                with zipfile.ZipFile(part) as z:
+                    data = [i for i in z.infolist() if i.filename == "data/ismism.db" or i.filename.startswith("vault/")]
+                    if len(data) > PORTABLE_MAX_ENTRIES:
+                        raise ValueError("迁移包数据条目超过上限，请先使用数据库备份")
+                    size = sum(i.file_size for i in data)
+                    if part.stat().st_size > PORTABLE_MAX_BYTES or size > PORTABLE_MAX_BYTES:
+                        raise ValueError("迁移包或解压数据超过 512 MiB，请先使用数据库备份")
+                    if z.testzip():
+                        raise ValueError("压缩包校验失败")
+                part.replace(dst)
+            return {"path": str(dst), "name": dst.name, "manifest": manifest}
+        except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile) as e:
+            _raise_recovery_error("portable", e)
     if op == "backup":
-        backup("manual-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+        try:
+            backup("manual-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+        except (ValueError, OSError, sqlite3.Error) as e:
+            _raise_recovery_error("backup", e)
     if op == "path":
-        p = Path(a["path"])
-        if not p.is_absolute():
-            raise ValueError("请使用绝对路径")
-        _check_backup_dir(p)
-        backup("manual-" + str(time.time_ns()), directory=p)
-        write(DATA / "backup-path.txt", str(p))
+        try:
+            p = Path(a["path"])
+            if not p.is_absolute():
+                raise ValueError("请使用绝对路径")
+            _check_backup_dir(p)
+            backup("manual-" + str(time.time_ns()), directory=p)
+            write(DATA / "backup-path.txt", str(p))
+        except (ValueError, OSError, sqlite3.Error) as e:
+            _raise_recovery_error("path", e)
     if op in ("list", "backup", "path", "verify"):
         return dict(schedule=schedule_status(), **_backup_listing(p if op == "verify" else None))
     with closing(sqlite3.connect(DB)) as db, db:
@@ -1886,7 +1945,10 @@ class Handler(BaseHTTPRequestHandler):
                 sqlite3.Error,
                 zipfile.BadZipFile,
             ) as e:
-                self.send(dump({"error": str(e)}).encode(), code=400)
+                try:
+                    _raise_recovery_error("import_portable", e)
+                except Exception as wrapped:
+                    self.send(dump({"error": str(wrapped)}).encode(), code=400)
             finally:
                 if tmp_path and tmp_path.exists():
                     try:

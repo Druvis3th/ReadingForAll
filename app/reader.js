@@ -1590,14 +1590,32 @@ function resolveConflict(use) {
     title: $("#mergedTitle").value,
   });
 }
+async function showSettingsError(err) {
+  const msg = err?.message || String(err);
+  tip(msg, "error");
+  const alertEl = $("#settingsAlert");
+  if (alertEl && panel.open) {
+    alertEl.textContent = msg;
+    alertEl.hidden = false;
+    alertEl.scrollIntoView({ block: "nearest" });
+  } else {
+    try {
+      await settings("list", {}, msg);
+    } catch {}
+  }
+}
 async function portable() {
-  const r = await api("portable", {includeOriginals: !!$("#includeOriginals")?.checked});
-  modal(
-    "迁移包已校验",
-    "<p>" +
-      esc(r.path) +
-      "</p><p>标准迁移包（study-portable-2）包含 SQLite 数据库、知识库与网页程序，可在网页版或桌面版直接导入互迁。</p>",
-  );
+  try {
+    const r = await api("portable", {includeOriginals: !!$("#includeOriginals")?.checked});
+    modal(
+      "迁移包已校验",
+      "<p>" +
+        esc(r.path) +
+        "</p><p>标准迁移包（study-portable-2）包含 SQLite 数据库、知识库与网页程序，可在网页版或桌面版直接导入互迁。</p>",
+    );
+  } catch (err) {
+    showSettingsError(err);
+  }
 }
 async function importPortableUpload(input) {
   const file = input.files?.[0];
@@ -1609,17 +1627,21 @@ async function importPortableUpload(input) {
     ))
   )
     return;
-  tip("正在上传并校验迁移包…");
-  const res = await fetch("/api/import-portable", {
-    method: "POST",
-    headers: { "Content-Type": "application/zip", "X-Study-Epoch": epoch },
-    body: file,
-  });
-  const r = await res.json();
-  if (!res.ok || r.error) throw Error(r.error || "迁移包导入失败");
-  sessionStorage.clear();
-  tip("迁移包导入成功，即将刷新…", "success");
-  location.reload();
+  try {
+    tip("正在上传并校验迁移包…");
+    const res = await fetch("/api/import-portable", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip", "X-Study-Epoch": epoch },
+      body: file,
+    });
+    const r = await res.json();
+    if (!res.ok || r.error) throw Error(r.error || "迁移包导入失败");
+    sessionStorage.clear();
+    tip("迁移包导入成功，即将刷新…", "success");
+    location.reload();
+  } catch (err) {
+    showSettingsError(err);
+  }
 }
 async function importPortableFile(name) {
   if (
@@ -1628,9 +1650,13 @@ async function importPortableFile(name) {
     ))
   )
     return;
-  await api("import_portable", { name });
-  sessionStorage.clear();
-  location.reload();
+  try {
+    await api("import_portable", { name });
+    sessionStorage.clear();
+    location.reload();
+  } catch (err) {
+    showSettingsError(err);
+  }
 }
 async function saveSchedule() {
   const enabled = !!$("#autoSyncEnabled")?.checked;
@@ -1836,13 +1862,25 @@ async function importPrefsJson(input) {
   tip("界面配置已导入，即将刷新生效", "success");
   location.reload();
 }
-async function settings(op = "list", data = {}) {
-  let r = await api(op, data);
+async function settings(op = "list", data = {}, alertMessage = "") {
+  let r;
+  try {
+    r = await api(op, data);
+  } catch (err) {
+    if (op !== "list") {
+      await showSettingsError(err);
+      return;
+    }
+    throw err;
+  }
   if (op === "restore") {
     sessionStorage.clear();
     location.reload();
     return;
   }
+  if (op === "verify") tip("校验通过", "success");
+  else if (op === "backup") tip("备份成功", "success");
+  else if (op === "path") tip("已更换备份目录并生成即时快照", "success");
   const shortcuts = [
     ["Ctrl + K / /", "打开命令与全局检索"],
     ["Shift + Enter", "为选中的原文搜索结果添加注释"],
@@ -1863,7 +1901,7 @@ async function settings(op = "list", data = {}) {
   };
   modal(
     "设置与备份",
-    `<div class="settingsGrid">
+    `<p id="settingsAlert" class="warn" role="alert"${alertMessage ? "" : " hidden"}>${esc(alertMessage)}</p><div class="settingsGrid">
  <section class="settingCard">
   <h3>书房与外观</h3>
   <div class="actions"><strong>${esc(libraryName())}</strong>${btn("修改名称", "renameLibrary()", "chip")}${btn("高亮类型", "manageColors()")}${btn("外观与皮肤", "appearance()")}</div>
@@ -1881,6 +1919,7 @@ async function settings(op = "list", data = {}) {
   <label><input type="checkbox" id="autoBackupEnabled" ${scheduleConfig.backup ? "checked" : ""}> 自动备份 · 每日 / 每周 / 每月</label>
   <p class="dim">服务运行时自动检查周期，启动时补建当前周期。最近检查 ${scheduleConfig.backupAt ? date(scheduleConfig.backupAt) : "暂无"}</p>
   ${scheduleConfig.error ? `<p class="warn">${esc(scheduleConfig.error)}</p>` : ""}
+  ${r.pathError ? `<p class="warn backupPathError" role="alert">${esc(r.pathError)}</p>` : ""}
   <p class="dim">当前备份目录：${esc(r.path)}</p>
   <div class="actions">${btn("保存任务设置", "saveSchedule()", "pill")}${btn("立即备份", "settings('backup')", "chip")}${btn("更改目录", "changePath()")}</div>
   <p class="dim">数据库快照包含书籍、批注和阅读状态。恢复快照会替换数据库，保留当前知识库文件。</p>
@@ -1904,11 +1943,17 @@ async function settings(op = "list", data = {}) {
 }
 async function changePath() {
   let path = await requestText("本地或同步盘的绝对路径", "");
-  if (path) settings("path", { path });
+  if (path) {
+    try {
+      await settings("path", { path });
+    } catch (err) {
+      showSettingsError(err);
+    }
+  }
 }
 async function restore(name) {
   if (await askConfirm("恢复数据库至 " + name + "？仅替换数据库，保留当前知识库文件。恢复前会备份当前版本，自动同步暂停至下次手动检查。"))
-    settings("restore", { name });
+    await settings("restore", { name });
 }
 function initRail() {
   const rail = $("#rail");
