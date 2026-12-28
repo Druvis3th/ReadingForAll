@@ -761,8 +761,9 @@ function pane(id, second = false) {
         : chapters.filter((c) => !books[c.v].scope)
       : [],
     n = seq.indexOf(c);
-  const target = (k) => `go('${k}',${second})`;
-  return `<div class="pane" data-key="${id}" data-side="${+second}"><div class="read">${book ? `<article>${book.pdf ? "" : c.body}</article><footer>${n > 0 ? btn("← 上一章", target(seq[n - 1].id)) : ""}${n >= 0 && seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
+  const target = (k) => `go('${k}',${second},event&&(event.ctrlKey||event.metaKey))`;
+  const tid = activeTabId(+second);
+  return `<div class="pane" data-key="${id}" data-side="${+second}" data-tid="${esc(tid)}"><div class="read">${book ? `<article>${book.pdf ? "" : c.body}</article><footer>${n > 0 ? btn("← 上一章", target(seq[n - 1].id)) : ""}${n >= 0 && seq[n + 1] ? btn("下一章 →", target(seq[n + 1].id)) : ""}</footer>` : !visible(c, +second) ? "<p>此笔记在当前图层不可见</p>" : card(c, true) + (!cut ? btn("建立关联", `startLink('${c.id}')`) : "")}</div></div>`;
 }
 let drawTicket = 0,
   navStamp;
@@ -855,20 +856,11 @@ function render(keep = false) {
   for (let i = 0; i < 2; i++) {
     const a = slot(i),
       k = i ? ws.side : current?.id;
-    a.tabs = a.tabs.filter(
-      (v) =>
-        paneDoc(v) &&
-        !paneDoc(v).deleted &&
-        (!v.startsWith("n-") || visible(paneDoc(v), i)),
-    );
-    if (
-      k &&
-      (!k.startsWith("n-") || visible(paneDoc(k), i)) &&
-      !a.tabs.includes(k)
-    )
-      a.tabs.push(k);
-    a.tabs.sort((u, v) => +a.pins.includes(v) - +a.pins.includes(u));
+    syncPaneTabs(a, i, k, pendingTabAction[i]);
+    pendingTabAction[i] = null;
   }
+  ws.tabs = state[0].tabs;
+  ws.pins = state[0].pins;
   pop.hidden = true;
   remember();
   document.body.classList.toggle("reading", !!current);
@@ -904,9 +896,20 @@ function render(keep = false) {
       ...main.querySelectorAll(".frame"),
     ].entries()) {
       const key = i ? ws.side : id;
-      if (frameNode.querySelector(".pane").dataset.key !== key)
+      const tid = activeTabId(i);
+      const paneEl = frameNode.querySelector(".pane");
+      if (paneEl.dataset.key !== key)
         frameNode.outerHTML = frame(key, i);
-      else frameNode.classList.toggle("focused", i === sideIndex);
+      else {
+        frameNode.classList.toggle("focused", i === sideIndex);
+        if (paneEl.dataset.tid !== tid) {
+          paneEl.dataset.tid = tid;
+          paneEl.scrollTop = get("scroll-tab-" + tid) ?? get("scroll-" + i + key) ?? 0;
+          percent(paneEl);
+        }
+        if (ws.side && frameNode.querySelector(".tabs"))
+          frameNode.querySelector(".tabs").outerHTML = tabs(i, key);
+      }
     }
     if (!ws.side && $(".inlineTabs"))
       $(".inlineTabs").outerHTML = tabs(0, id, true);
@@ -937,7 +940,9 @@ function render(keep = false) {
       epubLayout(root,bookFor(k).slug,webEpubImage);
     }
     p.onscroll = () => onPaneScroll(p, k);
+    const tid = p.dataset.tid;
     p.scrollTop =
+      (tid ? get("scroll-tab-" + tid) : undefined) ??
       oldPos.get(p.dataset.side + k)?.[0] ??
       get("scroll-" + p.dataset.side + k) ??
       0;
@@ -981,6 +986,7 @@ function onPaneScroll(p, k) {
   const value = percent(p);
   if (!cut) {
     pendingPositions.set("scroll-" + p.dataset.side + k, p.scrollTop);
+    if (p.dataset.tid) pendingPositions.set("scroll-tab-" + p.dataset.tid, p.scrollTop);
     recordProgress(p, value);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushPositions, 160);
@@ -2101,11 +2107,98 @@ const glyphs = {
     '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 };
 const state = (ws.panes ??= [
-  { tabs: ws.tabs, pins: ws.pins, layer: activeLayer },
-  { tabs: ws.side ? [ws.side] : [], pins: [], layer: activeLayer },
+  { tabs: ws.tabs, pins: ws.pins, tabIds: [], activeTab: 0, layer: activeLayer },
+  { tabs: ws.side ? [ws.side] : [], pins: [], tabIds: [], activeTab: 0, layer: activeLayer },
 ]);
 let sideIndex = ws.side ? ws.active || 0 : 0;
 const slot = (i = sideIndex) => state[i];
+const pendingTabAction = [null, null];
+function newTabId() {
+  return "t-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+}
+function ensureTabMeta(a) {
+  a.tabs = Array.isArray(a.tabs) ? a.tabs : [];
+  a.pins = Array.isArray(a.pins) ? a.pins : [];
+  a.tabIds = Array.isArray(a.tabIds) ? a.tabIds.slice(0, a.tabs.length) : [];
+  while (a.tabIds.length < a.tabs.length) a.tabIds.push(newTabId());
+  const idSet = new Set(a.tabIds);
+  const migratedPins = [];
+  for (const p of a.pins) {
+    if (idSet.has(p)) {
+      if (!migratedPins.includes(p)) migratedPins.push(p);
+    } else {
+      const idx = a.tabs.indexOf(p);
+      if (idx >= 0 && !migratedPins.includes(a.tabIds[idx]))
+        migratedPins.push(a.tabIds[idx]);
+    }
+  }
+  a.pins = migratedPins;
+  if (!Number.isInteger(a.activeTab)) a.activeTab = a.tabs.length ? a.tabs.length - 1 : -1;
+}
+function activeTabId(i = sideIndex) {
+  const a = slot(i);
+  ensureTabMeta(a);
+  return a.tabIds[a.activeTab] || "";
+}
+function sortPinnedTabs(a) {
+  ensureTabMeta(a);
+  const activeTid = a.tabIds[a.activeTab];
+  const pairs = a.tabs.map((k, idx) => ({ k, tid: a.tabIds[idx], pin: a.pins.includes(a.tabIds[idx]) }));
+  pairs.sort((u, v) => +v.pin - +u.pin);
+  a.tabs = pairs.map((x) => x.k);
+  a.tabIds = pairs.map((x) => x.tid);
+  if (activeTid) {
+    const pos = a.tabIds.indexOf(activeTid);
+    if (pos >= 0) a.activeTab = pos;
+  }
+}
+function syncPaneTabs(a, i, k, action) {
+  ensureTabMeta(a);
+  const prevActiveTid = a.tabIds[a.activeTab];
+  const keptTabs = [],
+    keptIds = [];
+  for (let idx = 0; idx < a.tabs.length; idx++) {
+    const v = a.tabs[idx];
+    if (paneDoc(v) && !paneDoc(v).deleted && (!v.startsWith("n-") || visible(paneDoc(v), i))) {
+      keptTabs.push(v);
+      keptIds.push(a.tabIds[idx]);
+    }
+  }
+  a.tabs = keptTabs;
+  a.tabIds = keptIds;
+  const liveIds = new Set(a.tabIds);
+  a.pins = a.pins.filter((p) => liveIds.has(p));
+  a.activeTab = prevActiveTid ? a.tabIds.indexOf(prevActiveTid) : -1;
+  if (a.activeTab < 0 && a.tabs.length) a.activeTab = Math.min(a.tabs.length - 1, Math.max(0, a.activeTab));
+  const allowed = k && (!k.startsWith("n-") || visible(paneDoc(k), i));
+  if (!allowed) return;
+  if (action?.type === "select" && Number.isInteger(action.idx) && a.tabs[action.idx] === k) {
+    a.activeTab = action.idx;
+  } else if (action?.type === "new") {
+    const tid = action.tid || newTabId();
+    a.tabs.push(k);
+    a.tabIds.push(tid);
+    a.activeTab = a.tabs.length - 1;
+  } else if (!a.tabs.length) {
+    a.tabs.push(k);
+    a.tabIds.push(newTabId());
+    a.activeTab = 0;
+  } else {
+    if (a.activeTab < 0 || a.activeTab >= a.tabs.length) a.activeTab = a.tabs.length - 1;
+    const curTid = a.tabIds[a.activeTab];
+    if (a.tabs[a.activeTab] !== k) {
+      if (a.pins.includes(curTid)) {
+        const insertAt = Math.min(a.tabs.length, a.activeTab + 1);
+        a.tabs.splice(insertAt, 0, k);
+        a.tabIds.splice(insertAt, 0, newTabId());
+        a.activeTab = insertAt;
+      } else {
+        a.tabs[a.activeTab] = k;
+      }
+    }
+  }
+  sortPinnedTabs(a);
+}
 const indexOfLayer = (id) =>
   layerSet(scopeOf(all[id])).findIndex((x) => x.id === id);
 const inkOnly = (x) =>
@@ -2155,7 +2248,9 @@ function activate(i) {
     else $(".toc").innerHTML = treeHTML();
   }
 }
-function go(id, second = false) {
+function go(id, second = false, openNew = false) {
+  const paneIdx = second && current ? 1 : 0;
+  if (openNew) pendingTabAction[paneIdx] = { type: "new" };
   if (second && current) {
     ws.side = id;
     sideIndex = ws.active = 1;
@@ -2166,8 +2261,43 @@ function go(id, second = false) {
     else location.hash = id;
   }
 }
-function navigate(id, i = sideIndex) {
-  go(id, !!i);
+function navigate(id, i = sideIndex, openNew = false) {
+  go(id, !!i, openNew);
+}
+function selectTab(i, idx) {
+  const a = slot(i);
+  ensureTabMeta(a);
+  if (idx < 0 || idx >= a.tabs.length) return;
+  const k = a.tabs[idx];
+  a.activeTab = idx;
+  pendingTabAction[i] = { type: "select", idx };
+  if (i && current) {
+    ws.side = k;
+    sideIndex = ws.active = 1;
+    render(true);
+  } else {
+    sideIndex = ws.active = 0;
+    if (location.hash === "#" + k) render(true);
+    else location.hash = k;
+  }
+}
+function newTab(i = sideIndex) {
+  const a = slot(i);
+  ensureTabMeta(a);
+  const k = i ? ws.side : current?.id;
+  if (!k) return;
+  const tid = newTabId();
+  const paneEl = $(`.pane[data-side="${i}"]`);
+  if (paneEl && !cut) save("scroll-tab-" + tid, paneEl.scrollTop);
+  pendingTabAction[i] = { type: "new", tid };
+  if (i && current) {
+    ws.side = k;
+    sideIndex = ws.active = 1;
+    render(true);
+  } else {
+    sideIndex = ws.active = 0;
+    render(true);
+  }
 }
 function paneDoc(id) {
   return id?.startsWith("n-") ? all[id.slice(2)] : by(id);
@@ -2177,30 +2307,53 @@ function tabName(id) {
 }
 function tabs(i, id, inline = false) {
   const a = slot(i);
+  ensureTabMeta(a);
+  const activeIdx = a.activeTab >= 0 && a.activeTab < a.tabs.length ? a.activeTab : a.tabs.indexOf(id);
+  const addBtn = `<button type="button" class="tool addTab" title="新建标签页（复制当前页面）" aria-label="新建标签页" onclick="newTab(${i})">${svg("Plus")}</button>`;
   return `<div class="${inline ? "inlineTabs" : "tabs"}" data-slot="${i}" ondragover="event.preventDefault()" ondrop="dropTab(event,${i})">${a.tabs
-    .map(
-      (
-        k,
-      ) => `<div draggable="true" data-tab="${k}" ondragstart="event.dataTransfer.setData('text/plain',JSON.stringify([${i},'${k}']))" class="${id === k ? "here" : ""}">
- ${tool(a.pins.includes(k) ? "PinOff" : "Pin", a.pins.includes(k) ? "取消固定" : "固定", `pin(${i},'${k}')`)}<a href="#${k}" onclick="event.preventDefault();navigate('${k}',${i})" title="${esc(tabName(k))}">${esc(tabName(k))}</a>${tool("Columns2", "在另一侧打开", `navigate('${k}',${1 - i})`)}${a.pins.includes(k) ? "" : tool("X", "关闭", `closeTab(${i},'${k}')`)}</div>`,
-    )
-    .join("")}</div>`;
+    .map((k, idx) => {
+      const tid = a.tabIds[idx];
+      const pinned = a.pins.includes(tid);
+      const isHere = idx === activeIdx;
+      return `<div draggable="true" data-tab="${k}" data-tid="${esc(tid)}" data-index="${idx}" ondragstart="event.dataTransfer.setData('text/plain',JSON.stringify([${i},${idx}]))" class="${isHere ? "here" : ""}">
+ <button type="button" class="tool tabAction${pinned ? " active" : ""}" title="${pinned ? "取消固定" : "固定"}" aria-label="${pinned ? "取消固定" : "固定"}" onclick="pin(${i},${idx})">${svg(pinned ? "PinOff" : "Pin")}</button><a href="#${k}" onclick="event.preventDefault();selectTab(${i},${idx})" title="${esc(tabName(k))}">${esc(tabName(k))}</a><button type="button" class="tool tabAction" title="在另一侧打开" aria-label="在另一侧打开" onclick="navigate('${k}',${1 - i})">${svg("Columns2")}</button>${pinned ? "" : `<button type="button" class="tool tabAction tabClose" title="关闭" aria-label="关闭" onclick="closeTab(${i},${idx})">${svg("X")}</button>`}</div>`;
+    })
+    .join("")}${addBtn}</div>`;
 }
-function pin(i, k) {
-  let a = slot(i);
-  a.pins = a.pins.includes(k) ? a.pins.filter((v) => v !== k) : [...a.pins, k];
+function pin(i, idx) {
+  const a = slot(i);
+  ensureTabMeta(a);
+  const tid = a.tabIds[idx];
+  if (!tid) return;
+  a.pins = a.pins.includes(tid) ? a.pins.filter((v) => v !== tid) : [...a.pins, tid];
+  sortPinnedTabs(a);
+  pendingTabAction[i] = { type: "select", idx: a.activeTab };
   render(true);
 }
-function closeTab(i, k) {
-  let a = slot(i);
-  a.tabs = a.tabs.filter((v) => v !== k);
-  if ((i ? ws.side : current.id) !== k) return render(true);
-  if (a.tabs.length) return navigate(a.tabs.at(-1), i);
+function closeTab(i, idx) {
+  const a = slot(i);
+  ensureTabMeta(a);
+  if (idx < 0 || idx >= a.tabs.length) return;
+  const tid = a.tabIds[idx];
+  const wasActive = idx === a.activeTab;
+  a.tabs.splice(idx, 1);
+  a.tabIds.splice(idx, 1);
+  a.pins = a.pins.filter((v) => v !== tid);
+  if (!wasActive) {
+    if (idx < a.activeTab) a.activeTab--;
+    pendingTabAction[i] = { type: "select", idx: a.activeTab };
+    return render(true);
+  }
+  if (a.tabs.length) {
+    const nextIdx = Math.min(idx, a.tabs.length - 1);
+    return selectTab(i, nextIdx);
+  }
   if (i) return closeSplit();
   if (ws.side) {
     state.reverse();
     const next = ws.side;
     ws.side = "";
+    pendingTabAction[0] = { type: "select", idx: Math.max(0, state[0].activeTab) };
     go(next);
   } else go("home");
 }
@@ -2213,28 +2366,45 @@ function dropTab(e, i) {
     return;
   }
   if (!Array.isArray(data)) return;
-  const [j, k] = data,
+  const [j, srcIdx] = data,
     a = slot(i),
     b = slot(j);
-  if (!b?.tabs.includes(k)) return;
+  ensureTabMeta(a);
+  ensureTabMeta(b);
+  if (!Number.isInteger(srcIdx) || srcIdx < 0 || srcIdx >= b.tabs.length) return;
+  const k = b.tabs[srcIdx],
+    tid = b.tabIds[srcIdx],
+    pinned = b.pins.includes(tid);
   if (k.startsWith("n-") && !visible(paneDoc(k), i))
     return tip("请先切换目标图层");
-  const target = e.target.closest("[data-tab]")?.dataset.tab;
-  if (j === i && target === k) return;
-  a.tabs = a.tabs.filter((v) => v !== k);
-  a.tabs.splice(target ? a.tabs.indexOf(target) : a.tabs.length, 0, k);
-  if (i !== j && !b.pins.includes(k) && b.tabs.length === 1) {
-    const prev = i ? ws.side : current.id;
-    if (prev !== k) b.tabs.push(prev);
+  const targetEl = e.target.closest("[data-index]");
+  const targetIdx = targetEl ? Number(targetEl.dataset.index) : -1;
+  if (j === i && targetIdx === srcIdx) return;
+  if (j === i) {
+    b.tabs.splice(srcIdx, 1);
+    b.tabIds.splice(srcIdx, 1);
+    const insertAt = targetIdx >= 0 ? (targetIdx > srcIdx ? targetIdx - 1 : targetIdx) : b.tabs.length;
+    b.tabs.splice(insertAt, 0, k);
+    b.tabIds.splice(insertAt, 0, tid);
+    b.activeTab = insertAt;
+    sortPinnedTabs(b);
+    return selectTab(i, b.activeTab);
   }
-  if (i !== j && !b.pins.includes(k) && b.tabs.length > 1) {
-    b.tabs = b.tabs.filter((v) => v !== k);
-    if (j && ws.side === k) ws.side = b.tabs.at(-1);
-    if (!j && current.id === k) {
-      history.replaceState(null, "", "#" + b.tabs.at(-1));
-    }
+  const insertAt = targetIdx >= 0 ? targetIdx : a.tabs.length;
+  const movedTid = pinned ? newTabId() : tid;
+  a.tabs.splice(insertAt, 0, k);
+  a.tabIds.splice(insertAt, 0, movedTid);
+  a.activeTab = insertAt;
+  if (!pinned && b.tabs.length > 1) {
+    b.tabs.splice(srcIdx, 1);
+    b.tabIds.splice(srcIdx, 1);
+    if (b.activeTab >= b.tabs.length) b.activeTab = b.tabs.length - 1;
+    const remain = b.tabs[b.activeTab];
+    if (j) ws.side = remain;
+    else history.replaceState(null, "", "#" + remain);
   }
-  navigate(k, i);
+  sortPinnedTabs(a);
+  selectTab(i, a.activeTab);
 }
 function closeSplit() {
   ws.side = "";
@@ -2244,6 +2414,10 @@ function closeSplit() {
 function split(axis = "horizontal") {
   if (!ws.side) {
     ws.side = current.id;
+    slot(1).tabs = [current.id];
+    slot(1).tabIds = [newTabId()];
+    slot(1).pins = [];
+    slot(1).activeTab = 0;
     (slot(1).savedLayers ??= {})[scopeOf(all[slot(1).layer])] = slot(1).layer;
     slot(1).layer = activeLayer;
     slot(1).solo = slot().solo;

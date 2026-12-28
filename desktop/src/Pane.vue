@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,nextTick,watch,onMounted,onBeforeUnmount} from 'vue'
-import {Bookmark,Library,Columns2,X,Pin,Check,Eraser} from 'lucide-vue-next'
+import {Bookmark,Library,Columns2,X,Pin,PinOff,Plus,Check,Eraser} from 'lucide-vue-next'
 import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
 import {call,useLibrary,read} from './bridge'
 import {clean,anchor,stroke,paint,pen,lastInk} from './marks'
@@ -8,7 +8,7 @@ import Note from './Note.vue'
 import Picker, {type PickerOption} from './Picker.vue'
 const {i}=defineProps<{i:number}>()
 const app=useStudy(),lib=useLibrary(),ws=app.ws
-const slot=ws.panes[i],key=computed(()=>app.key(i)),c=computed(()=>app.by[key.value])
+const slot=ws.panes[i],key=computed(()=>app.key(i)),activeTid=computed(()=>app.activeTabId(i)),c=computed(()=>app.by[key.value])
 const pane=ref<HTMLElement>(),article=ref<HTMLElement>(),pct=ref(0),source=ref(''),busy=ref(false)
 const marks=computed(()=>app.notes.filter(x=>x.chapter===key.value&&app.visible(x,i)))
 const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived&&(!x.book.epub||x.i<x.book.epub.primary)))
@@ -58,7 +58,7 @@ const layerOptions=computed<PickerOption[]>(()=>[
  {value:'__new__',label:'＋ 新建图层',divider:true,action:()=>{void createPaneLayer()}},
  {value:'__manage__',label:'管理图层',action:()=>{ws.right=true;ws.layers=true;ws.focus=false}},
 ])
-let wait=0,saveTimer=0,lastKey='',ticket=0,raw='',top=0
+let wait=0,saveTimer=0,lastKey='',lastTid='',ticket=0,raw='',top=0
 function later(){clearTimeout(wait);wait=window.setTimeout(selection,18)}
 function cancel(){clearTimeout(wait)}
 function copy(){if(pick.value)navigator.clipboard.writeText(pick.value.quote);hide()}
@@ -154,12 +154,11 @@ function repaint(){
        app.edit(undefined,{chapter:page.id,book:book.name,chapterTitle:page.title,pdfRect:rect})
        if(app.draft)app.draft.title=page.title
      },
-     focus(index,previous){
+     focus(index){
        if(!root.isConnected)return
-       const id=book.chapters[index].id,old=book.chapters[previous].id
+       const id=book.chapters[index].id
        if(i)ws.side=id;else ws.last=id
-       if(!slot.pins.includes(old))slot.tabs=slot.tabs.filter(k=>k!==old)
-       if(!slot.tabs.includes(id))slot.tabs.push(id)
+       app.syncPaneTab(i,id,'replace')
        if(!app.at)lib.rememberRead(id,book.slug).catch(app.tip)
      },
      progress(index,percent,scroll){
@@ -179,7 +178,10 @@ function repaint(){
  }else delete root.dataset.epubBook
 }
 function flush(){
- if(lastKey&&!app.at&&!app.by[lastKey]?.book.pdf)put('scroll-'+i+lastKey,top)
+ if(lastKey&&!app.at&&!app.by[lastKey]?.book.pdf){
+  put('scroll-'+i+lastKey,top)
+  if(lastTid)put('scroll-tab-'+lastTid,top)
+ }
 }
 function scroll(){
  const p=pane.value;if(!p||!lastKey)return
@@ -265,14 +267,26 @@ async function load(k:string){
  if(seq!==ticket||!pane.value)return
  await repaint()
  if(seq!==ticket||!pane.value)return
- lastKey=key.value
+ lastKey=key.value;lastTid=activeTid.value
  if(!page.book.pdf){
-   top=read('scroll-'+i+k,0);pane.value.scrollTop=top
+   const savedTab=lastTid?read<number|null>('scroll-tab-'+lastTid,null):null
+   top=savedTab!==null?savedTab:read('scroll-'+i+k,0);pane.value.scrollTop=top
    pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
  }
  loading=false;reveal()
 }
 watch(key,load)
+watch(activeTid,(tid)=>{
+ if(!tid||tid===lastTid||loading||!pane.value)return
+ flush()
+ lastTid=tid
+ if(!c.value?.book.pdf){
+  const savedTab=read<number|null>('scroll-tab-'+tid,null)
+  top=savedTab!==null?savedTab:read('scroll-'+i+key.value,0)
+  pane.value.scrollTop=top
+  pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
+ }
+})
 watch(()=>app.jumpTarget,()=>nextTick(()=>{if(!loading)reveal()}))
 watch([marks,()=>app.colors,()=>app.prefs.fade,()=>app.prefs.strength,()=>ws.diff,()=>ws.panes.map(x=>x.layer)],()=>{if(!loading)repaint()},{flush:'post'})
 function keys(e:KeyboardEvent){
@@ -288,23 +302,25 @@ function keys(e:KeyboardEvent){
 }
 onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys,true);window.addEventListener('pagehide',flush)})
 onBeforeUnmount(()=>{if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
-function closeTab(k:string){slot.tabs=slot.tabs.filter(id=>id!==k);if(k===key.value){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,i);else if(i)closeSide();else app.go('home')}}
 function closeSide(){ws.side='';app.activate(0)}
-function drop(e:DragEvent,target?:string){
- const k=e.dataTransfer?.getData('study-tab')
- if(!k||!app.by[k]&&!app.doc(k)||target===k)return
- slot.tabs=slot.tabs.filter(x=>x!==k);slot.tabs.splice(target?slot.tabs.indexOf(target):slot.tabs.length,0,k)
- const other=ws.panes[1-i];if(other.tabs.includes(k)&&!other.pins.includes(k)&&other.tabs.length>1){other.tabs=other.tabs.filter(x=>x!==k);if(app.key(1-i)===k)app.go(other.tabs[0],1-i)}
- app.go(k,i)
+function drop(e:DragEvent,targetIdx?:number){
+ const raw=e.dataTransfer?.getData('study-tab')
+ if(!raw)return
+ try{
+  const parsed=JSON.parse(raw)
+  if(Array.isArray(parsed)&&Number.isInteger(parsed[0])&&Number.isInteger(parsed[1]))
+   app.moveTab(parsed[0],parsed[1],i,targetIdx)
+ }catch{}
 }
 </script>
 <template>
 <section class="frame" :class="{focused:i===ws.active}" @pointerdown="app.activate(i)">
 <div v-if="ws.side" class="tabs" @dragover.prevent @drop.prevent="drop($event)">
-<div v-for="k in slot.tabs" :key="k" :class="{here:k===key}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',k)" @drop.prevent.stop="drop($event,k)">
-<button class="tool" :class="{active:slot.pins.includes(k)}" title="固定" @click="slot.pins=slot.pins.includes(k)?slot.pins.filter(x=>x!==k):[...slot.pins,k]"><Pin/></button>
-<a :title="app.title(k)" @click="app.go(k,i)">{{app.title(k)}}</a><button class="tool" title="对照" @click="app.go(k,1-i)"><Columns2/></button>
-<button v-if="!slot.pins.includes(k)" class="tool" @click="closeTab(k)"><X/></button></div></div>
+<div v-for="(k,idx) in slot.tabs" :key="slot.tabIds[idx]||idx" :data-tab="k" :data-index="idx" :class="{here:idx===slot.activeTab}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',JSON.stringify([i,idx]))" @drop.prevent.stop="drop($event,idx)">
+<button class="tool tabAction" :class="{active:slot.pins.includes(slot.tabIds[idx])}" :title="slot.pins.includes(slot.tabIds[idx])?'取消固定':'固定'" @click="app.pinTab(i,idx)"><PinOff v-if="slot.pins.includes(slot.tabIds[idx])"/><Pin v-else/></button>
+<a :title="app.title(k)" @click="app.selectTab(i,idx)">{{app.title(k)}}</a><button class="tool tabAction" title="对照" @click="app.go(k,1-i)"><Columns2/></button>
+<button v-if="!slot.pins.includes(slot.tabIds[idx])" class="tool tabAction tabClose" title="关闭标签页" @click="app.closeTab(i,idx)"><X/></button></div>
+<button type="button" class="tool addTab" title="新建标签页（复制当前页面）" aria-label="新建标签页" @click="app.newTab(i)"><Plus/></button></div>
 <div class="toolbar panehead"><button v-if="i" class="tool" title="关闭分屏" @click="closeSide"><X/></button><button v-else class="tool" @click="app.go('home')" title="返回书房"><Library/></button>
 <small class="bookHint">{{c?.book.name||'笔记'}}</small>
 <Picker :model-value="app.owner(i)?.id||''" :options="layerOptions" :dot="app.owner(i)?app.badge(app.owner(i)!.id):''" trigger-class="layerpick" aria-label="切换图层" @update:model-value="app.switchLayer(String($event),i)"/>
@@ -313,7 +329,7 @@ function drop(e:DragEvent,target?:string){
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
 <article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="articleClick"></article>
 <Note v-else-if="app.doc(key)&&app.visible(app.doc(key)!,i)" :item="app.doc(key)!" full/>
-<footer v-if="pos>=0"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i)">下一章 →</button></footer>
+<footer v-if="pos>=0"><button v-if="pos>0" @click="app.go(pages[pos-1].id,i,true,$event.ctrlKey||$event.metaKey)" @auxclick.middle.prevent="app.go(pages[pos-1].id,i,true,true)">← 上一章</button><button v-if="pages[pos+1]" @click="app.go(pages[pos+1].id,i,true,$event.ctrlKey||$event.metaKey)" @auxclick.middle.prevent="app.go(pages[pos+1].id,i,true,true)">下一章 →</button></footer>
 </div></div><div class="positionBar" :style="{transform:'scaleX('+pct/100+')'}"></div>
 <Teleport to="body"><div v-if="pick||related.length" ref="pop" id="pop" @mouseenter="cancel" @mouseleave="leave">
 <button class="detail" v-for="d in related" :key="d.id" @click="app.switchLayer(d.layer!,i);if(!app.ink(d))app.jump(d,i);hide()"><i :style="{background:app.badge(d.layer!)}"/><span><b>{{app.docs[d.layer!]?.title}}</b> · {{app.owner(i)?.id===d.layer?'当前':'历史'}} · {{app.ink(d)?app.colors[d.color||0][0]:'注释'}}<small>{{date(d.created)}}　{{d.text?.slice(0,45)}}</small></span></button>

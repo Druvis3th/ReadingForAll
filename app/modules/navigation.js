@@ -76,7 +76,7 @@ function chapterTree(b,key) {
     ]
       .filter(Boolean)
       .join(" · ");
-    return `<div class="branch"><div class="treeRow ${key === c.id ? "here" : ""}">${kids.length ? `<button class="twist" aria-label="展开或收起" aria-expanded="${!!expanded}" onclick="fold(this,'${c.id}')">${svg("ChevronDown")}</button>` : '<span class="leaf"></span>'}<a href="#${c.id}" onclick="event.preventDefault();navigate('${c.id}')" title="${esc(c.title)}"><span>${esc(c.title)}</span><small data-progress="${c.id}">${esc(info)}</small></a></div>${kids.length ? `<div class="children" ${expanded ? "" : "hidden"}>${kids.map(node).join("")}</div>` : ""}</div>`;
+    return `<div class="branch"><div class="treeRow ${key === c.id ? "here" : ""}">${kids.length ? `<button class="twist" aria-label="展开或收起" aria-expanded="${!!expanded}" onclick="fold(this,'${c.id}')">${svg("ChevronDown")}</button>` : '<span class="leaf"></span>'}<a href="#${c.id}" onclick="event.preventDefault();navigate('${c.id}',sideIndex,event.ctrlKey||event.metaKey)" onauxclick="if(event.button===1){event.preventDefault();navigate('${c.id}',sideIndex,true)}" title="${esc(c.title)}"><span>${esc(c.title)}</span><small data-progress="${c.id}">${esc(info)}</small></a></div>${kids.length ? `<div class="children" ${expanded ? "" : "hidden"}>${kids.map(node).join("")}</div>` : ""}</div>`;
   }
   const roots = [],
     stack = [];
@@ -113,18 +113,19 @@ let trail = get("trail") || [],
   restoreSpot = null,
   searchSpot = null;
 let epubSpot = null;
-function epubGo(chapter, anchor, side) {
+function epubGo(chapter, anchor, side, openNew = false) {
   epubSpot = { chapter, anchor, side: current ? side : 0 };
-  navigate(chapter, epubSpot.side);
+  navigate(chapter, epubSpot.side, openNew);
 }
 document.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
   const link = event.target.closest("a[data-epub-link],a[data-epub-chapter]");
   if (!link) return;
   event.preventDefault();
+  const openNew = !!(event.ctrlKey || event.metaKey);
   if (link.dataset.epubChapter) {
     if (link.hasAttribute("data-epub-modal")) panel.close();
-    epubGo(link.dataset.epubChapter, link.dataset.epubFragment, link.hasAttribute("data-epub-modal") ? 0 : sideIndex);
+    epubGo(link.dataset.epubChapter, link.dataset.epubFragment, link.hasAttribute("data-epub-modal") ? 0 : sideIndex, openNew);
     return;
   }
   const pane = link.closest(".pane");
@@ -134,7 +135,7 @@ document.addEventListener("click", (event) => {
     const [index, anchor] = JSON.parse(link.dataset.epubLink);
     const chapter = book.chapters[index];
     if (Number.isInteger(index) && typeof anchor === "string" && chapter)
-      return epubGo(chapter.id, anchor, Number(pane.dataset.side));
+      return epubGo(chapter.id, anchor, Number(pane.dataset.side), openNew);
   } catch {}
   tip("此书内链接无法定位");
 });

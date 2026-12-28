@@ -97,3 +97,4 @@ for (const name of ["app/smoke", "app/features", "app/interaction", "app/books",
                     "desktop/tests/portable"])
   run(process.execPath, [name + ".cjs"]);
 run(process.execPath, ["desktop/tests/mixed.cjs"]);
+run(process.execPath, ["desktop/tests/tabs-and-html.cjs"]);

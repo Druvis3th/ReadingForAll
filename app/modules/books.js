@@ -357,6 +357,7 @@ function addBook(kind = "file") {
       .join("")}</div>
  ${kind === "github" ? `<div class="actions"><input id="repo" placeholder="https://github.com/作者/仓库">${btn("读取仓库", "readRepo()", "chip")}</div><div id="sources"></div>` : `<input type="file" multiple id="files" aria-label="选择书稿" ${kind === "folder" ? "webkitdirectory" : ""} accept=".html,.htm,.xhtml,.txt,.epub,.pdf,.md,.markdown">`}
  <p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF。选中的多个文件按文件名自然排序合成一本，单次上限 64 MB。</p>
+ <label><input type="checkbox" id="singleChapter">HTML 整篇作为单章导入（不自动拆章）</label>
  ${fieldsFor()}<div id="pdfPreview"></div><div class="actions"><button class="pill" id="doImport" onclick="importBook()">导入图书</button><small id="feedback"></small></div>`,
   );
 }
@@ -428,10 +429,10 @@ function mountPdfPane(p, key) {
         document.title = [current.title,book.name,libraryName()].join(" · ");
       }
       const s = slot(side);
-      if (!s.pins.includes(previous)) s.tabs = s.tabs.filter(k=>k!==previous);
-      if (!s.tabs.includes(id)) s.tabs.push(id);
+      syncPaneTabs(s, side, id, null);
+      if (side === 0) { ws.tabs = s.tabs; ws.pins = s.pins; }
       const bar = ws.side ? frame.querySelector(".tabs") : $(".inlineTabs");
-      if (bar) bar.outerHTML = tabs(side,id,!ws.side);
+      if (bar) bar.outerHTML = tabs(side, id, !ws.side);
       remember();
       if (!cut) setLastRead(book,id);
       const fav = frame.querySelector(".panehead .readStatus + button");
@@ -457,6 +458,7 @@ async function importBook() {
   try {
     el.textContent = "正在读取并建立目录…";
     const data = await readMeta();
+    if ($("#singleChapter")?.checked) data.singleChapter = true;
     if ($("#repo")) {
       if (!repoToken) throw Error("请先读取仓库并选择文件");
       data.token = repoToken;

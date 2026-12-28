@@ -89,6 +89,75 @@ def plain(s):
     return html.unescape(re.sub(r"<[^>]*>", "", s)).strip()
 
 
+def inline_data_image(used_ref, limit=40 * 1024 * 1024):
+    def resolve(src):
+        src = (src or "").strip()
+        m = re.match(
+            r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$",
+            src,
+            re.I,
+        )
+        if not m or used_ref[0] > limit:
+            return ""
+        try:
+            raw = base64.b64decode(m[1], validate=False)
+        except (ValueError, TypeError):
+            return ""
+        val = raster(raw)
+        if not val or used_ref[0] + len(val) > limit:
+            return ""
+        used_ref[0] += len(val)
+        return val
+
+    return resolve
+
+
+def _norm_heading(s):
+    return " ".join(s.split()).casefold()
+
+
+def _base_heading(s):
+    s = re.sub(r"[（(][^）)]{1,80}[）)]", "", s)
+    return _norm_heading(s)
+
+
+def _heading_matches(a, b):
+    na, nb = _norm_heading(a), _norm_heading(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    ba, bb = _base_heading(a), _base_heading(b)
+    return bool(ba and bb and (ba == bb or ba == nb or na == bb))
+
+
+def _strip_leading_dup_heading(content, title):
+    m = re.search(r"<h([1-3])>(.*?)</h\1>", content, re.S)
+    if m and _heading_matches(plain(m[2]), title):
+        before = content[: m.start()]
+        if not re.search(r"<(?:p|ul|ol|pre|table|blockquote|img)\b", before, re.I):
+            return (before + content[m.end() :]).strip()
+    return content
+
+
+def _make_chapter(name, content, source, fallback):
+    name = " ".join((name or fallback).split())[:240]
+    body = (
+        '<section class="chapter-section"><h1 class="chapter-title">'
+        + html.escape(name)
+        + "</h1>\n"
+        + content
+        + "</section>"
+    )
+    return dict(
+        title=name,
+        source=source,
+        body=body,
+        text=plain(body),
+        checksum=sha(body.encode()),
+    )
+
+
 class Clean(HTMLParser):
     allowed = set(
         "h1 h2 h3 h4 h5 h6 p ul ol li em strong b i u s sup sub table tbody thead tr td th pre code blockquote br hr small figure figcaption".split()
@@ -96,6 +165,7 @@ class Clean(HTMLParser):
     ignore = set(
         "script style iframe object head nav aside footer template noscript form audio video".split()
     )
+    void = set("area base br col embed hr img input link meta param source track wbr".split())
 
     def __init__(self, images=None):
         super().__init__()
@@ -104,11 +174,30 @@ class Clean(HTMLParser):
         self.images = images
         self.ids = set()
 
+    def _should_ignore(self, tag, d):
+        if tag in self.ignore:
+            return True
+        if "hidden" in d:
+            return True
+        cls = set((d.get("class") or "").lower().split())
+        el_id = (d.get("id") or "").lower()
+        if el_id == "search-empty":
+            return True
+        if tag == "header" and "web-topbar" in cls:
+            return True
+        if tag in ("h1", "h2", "h3") and cls & {"brand-title", "site-title", "nav-title"}:
+            return True
+        return False
+
     def handle_starttag(self, tag, attrs):
         d = dict(attrs)
-        if tag in self.ignore:
-            self.muted.append(tag)
         if self.muted:
+            if tag not in self.void:
+                self.muted.append(tag)
+            return
+        if self._should_ignore(tag, d):
+            if tag not in self.void:
+                self.muted.append(tag)
             return
         if tag in ("img", "image") and self.images:
             url = self.images(
@@ -120,6 +209,19 @@ class Clean(HTMLParser):
             self.items.append('<p class="body-p">' if tag == "p" else "<" + tag + ">")
         elif tag in ("div", "section", "article"):
             self.items.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        d = dict(attrs)
+        if self.muted or self._should_ignore(tag, d):
+            return
+        if tag in ("img", "image") and self.images:
+            url = self.images(
+                d.get("src") or d.get("xlink:href") or d.get("href") or ""
+            )
+            if url:
+                self.items.append('<img loading="lazy" src="' + url + '">')
+        elif tag in ("br", "hr"):
+            self.items.append("<" + tag + ">")
 
     def handle_endtag(self, tag):
         if self.muted:
@@ -134,6 +236,249 @@ class Clean(HTMLParser):
     def handle_data(self, data):
         if not self.muted:
             self.items.append(html.escape(data.replace("\x00", ""), quote=False))
+
+
+class HtmlStructureParser(Clean):
+    chapter_title_classes = {"chapter-title", "chap-title", "article-title", "entry-title", "post-title"}
+
+    def __init__(self, images=None):
+        super().__init__(images)
+        self.preamble = []
+        self.containers = []
+        self._container = None
+        self._container_depth = 0
+        self._explicit_heading_tag = None
+        self._explicit_heading_buf = None
+        self._in_explicit_split = None
+        self._explicit_split_buf = None
+
+    def _target(self):
+        return self._container["items"] if self._container is not None else self.preamble
+
+    def _is_chapter_container(self, tag, d):
+        if tag == "article":
+            return True
+        if tag == "section":
+            cls = (d.get("class") or "").lower()
+            el_id = (d.get("id") or "").lower()
+            if re.search(r"\b(?:chapter|chap|book-chapter|part)\b", cls):
+                return True
+            if re.match(r"^(?:chap|chapter|ch)-", el_id):
+                return True
+        return False
+
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs)
+        if self.muted:
+            if tag not in self.void:
+                self.muted.append(tag)
+            return
+        if self._should_ignore(tag, d):
+            if tag not in self.void:
+                self.muted.append(tag)
+            return
+        if self._container is None and self._is_chapter_container(tag, d):
+            self._container = dict(
+                tag=tag,
+                hint=(d.get("data-title") or d.get("aria-label") or "").strip(),
+                title="",
+                items=[],
+            )
+            self._container_depth = 1
+            return
+        if self._container is not None:
+            if tag not in self.void:
+                self._container_depth += 1
+        cls = set((d.get("class") or "").lower().split())
+        if tag in ("h1", "h2", "h3") and (cls & self.chapter_title_classes):
+            if self._container is not None and not self._container["title"]:
+                self._explicit_heading_tag = tag
+                self._explicit_heading_buf = []
+                return
+            if self._container is None:
+                self._in_explicit_split = tag
+                self._explicit_split_buf = []
+                return
+        if self._explicit_heading_tag or self._in_explicit_split:
+            return
+        target = self._target()
+        if tag in ("img", "image") and self.images:
+            url = self.images(
+                d.get("src") or d.get("xlink:href") or d.get("href") or ""
+            )
+            if url:
+                target.append('<img loading="lazy" src="' + url + '">')
+        elif tag in self.allowed:
+            target.append('<p class="body-p">' if tag == "p" else "<" + tag + ">")
+        elif tag in ("div", "section", "article"):
+            target.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        d = dict(attrs)
+        if self.muted or self._should_ignore(tag, d):
+            return
+        if self._explicit_heading_tag or self._in_explicit_split:
+            return
+        target = self._target()
+        if tag in ("img", "image") and self.images:
+            url = self.images(
+                d.get("src") or d.get("xlink:href") or d.get("href") or ""
+            )
+            if url:
+                target.append('<img loading="lazy" src="' + url + '">')
+        elif tag in ("br", "hr"):
+            target.append("<" + tag + ">")
+
+    def handle_endtag(self, tag):
+        if self.muted:
+            if tag == self.muted[-1]:
+                self.muted.pop()
+            return
+        if self._explicit_heading_tag:
+            if tag == self._explicit_heading_tag:
+                self._container["title"] = plain("".join(self._explicit_heading_buf))
+                self._explicit_heading_tag = None
+                self._explicit_heading_buf = None
+            if self._container is not None and tag not in self.void:
+                self._container_depth -= 1
+                if self._container_depth <= 0:
+                    self.containers.append(self._container)
+                    self._container = None
+            return
+        if self._in_explicit_split:
+            if tag == self._in_explicit_split:
+                title = plain("".join(self._explicit_split_buf))
+                self.preamble.append(
+                    f"<!--CHAPTER_SPLIT:{html.escape(title)}-->"
+                )
+                self._in_explicit_split = None
+                self._explicit_split_buf = None
+            return
+        if self._container is not None:
+            if tag not in self.void:
+                self._container_depth -= 1
+                if self._container_depth <= 0:
+                    self.containers.append(self._container)
+                    self._container = None
+                    return
+        target = self._target()
+        if tag in self.allowed and tag not in ("br", "hr"):
+            target.append("</" + tag + ">")
+        if tag in ("div", "section", "article", "p", "li", "tr", "br"):
+            target.append("\n")
+
+    def handle_data(self, data):
+        if self.muted:
+            return
+        text = html.escape(data.replace("\x00", ""), quote=False)
+        if self._explicit_heading_buf is not None:
+            self._explicit_heading_buf.append(text)
+        elif self._explicit_split_buf is not None:
+            self._explicit_split_buf.append(text)
+        else:
+            self._target().append(text)
+
+
+def html_sections(raw, source, fallback, images=None, single_chapter=False):
+    if single_chapter:
+        parser = Clean(images)
+        parser.feed(raw)
+        parser.close()
+        s = "".join(parser.items).strip()
+        if not plain(s) and "<img" not in s:
+            return []
+        m = re.match(r"^\s*<h([1-3])>(.*?)</h\1>\s*", s, re.S)
+        name = plain(m[2]) if m and plain(m[2]) else fallback
+        content = s[m.end() :].lstrip() if m and _heading_matches(plain(m[2]), name) else _strip_leading_dup_heading(s, name)
+        return [_make_chapter(name, content, source, fallback)]
+
+    parser = HtmlStructureParser(images)
+    parser.feed(raw)
+    parser.close()
+    valid_containers = [
+        c
+        for c in parser.containers
+        if plain("".join(c["items"])) or "<img" in "".join(c["items"])
+    ]
+    if len(valid_containers) >= 2:
+        out = []
+        pre = "".join(parser.preamble).strip()
+        if plain(pre) or "<img" in pre:
+            m = re.search(r"<h([1-3])>(.*?)</h\1>", pre, re.S)
+            if m and plain(m[2]):
+                pre_title = plain(m[2])
+                pre_body = (pre[: m.start()] + pre[m.end() :]).strip()
+            else:
+                pre_title = fallback
+                pre_body = pre
+            if plain(pre_body) or "<img" in pre_body:
+                out.append(_make_chapter(pre_title, pre_body, source, fallback))
+        for idx, c in enumerate(valid_containers, 1):
+            body = "".join(c["items"]).strip()
+            title = c["title"]
+            if not title:
+                m = re.search(r"<h([1-3])>(.*?)</h\1>", body, re.S)
+                if m and plain(m[2]):
+                    title = plain(m[2])
+                    body = (body[: m.start()] + body[m.end() :]).strip()
+                else:
+                    title = c["hint"] or f"{fallback} {idx}"
+            body = _strip_leading_dup_heading(body, title)
+            out.append(_make_chapter(title, body, source, fallback))
+        return out
+
+    # Explicit chapter-title headings without multi-article wrapper
+    joined = "".join(parser.preamble).strip()
+    splits = list(re.finditer(r"<!--CHAPTER_SPLIT:(.*?)-->", joined, re.S))
+    if len(splits) >= 2:
+        out = []
+        pre = joined[: splits[0].start()].strip()
+        if plain(pre) or "<img" in pre:
+            m = re.search(r"<h([1-3])>(.*?)</h\1>", pre, re.S)
+            pre_title = plain(m[2]) if m and plain(m[2]) else fallback
+            pre_body = (pre[: m.start()] + pre[m.end() :]).strip() if m and plain(m[2]) else pre
+            if plain(pre_body) or "<img" in pre_body:
+                out.append(_make_chapter(pre_title, pre_body, source, fallback))
+        for i, sp in enumerate(splits):
+            stop = splits[i + 1].start() if i + 1 < len(splits) else len(joined)
+            title = html.unescape(sp[1]).strip() or fallback
+            content = _strip_leading_dup_heading(joined[sp.end() : stop].strip(), title)
+            if plain(content) or "<img" in content:
+                out.append(_make_chapter(title, content, source, fallback))
+        if out:
+            return out
+
+    # Conservative heading fallback for plain HTML: never promote h2 when a single h1 exists
+    parser2 = Clean(images)
+    parser2.feed(raw)
+    parser2.close()
+    s = "".join(parser2.items).strip()
+    if not plain(s) and "<img" not in s:
+        return []
+    heads = list(re.finditer(r"<h([1-3])>(.*?)</h\1>", s, re.S))
+    level = min((int(m[1]) for m in heads), default=1)
+    top = [m for m in heads if int(m[1]) == level]
+    if len(top) <= 1:
+        if len(top) == 1 and plain(top[0][2]):
+            title = plain(top[0][2])
+            before = s[: top[0].start()].strip()
+            after = _strip_leading_dup_heading(s[top[0].end() :].strip(), title)
+            content = (before + "\n" + after).strip() if (plain(before) or "<img" in before) else after
+            return [_make_chapter(title, content, source, fallback)]
+        return [_make_chapter(fallback, s, source, fallback)]
+    points = [(m.start(), m.end(), plain(m[2])) for m in top]
+    if plain(s[: points[0][0]]) or "<img" in s[: points[0][0]]:
+        points.insert(0, (0, 0, fallback))
+    else:
+        points[0] = (0, points[0][1], points[0][2])
+    out = []
+    for i, (start, end, name) in enumerate(points):
+        stop = points[i + 1][0] if i + 1 < len(points) else len(s)
+        content = _strip_leading_dup_heading(s[end:stop].strip(), name or fallback)
+        if not plain(content) and "<img" not in content:
+            continue
+        out.append(_make_chapter(name, content, source, fallback))
+    return out or [_make_chapter(fallback, s, source, fallback)]
 
 
 def sections(raw, source, fallback, images=None):
@@ -157,23 +502,7 @@ def sections(raw, source, fallback, images=None):
         content = s[end:stop].strip()
         if not plain(content) and end == start and "<img" not in content:
             continue
-        name = " ".join((name or fallback).split())[:240]
-        body = (
-            '<section class="chapter-section"><h1 class="chapter-title">'
-            + html.escape(name)
-            + "</h1>\n"
-            + content
-            + "</section>"
-        )
-        out.append(
-            dict(
-                title=name,
-                source=source,
-                body=body,
-                text=plain(body),
-                checksum=sha(body.encode()),
-            )
-        )
+        out.append(_make_chapter(name, content, source, fallback))
     return out
 
 
@@ -588,10 +917,11 @@ def epub(data, source, meta):
     return out
 
 
-def parse_files(files, enhanced_epub=True):
+def parse_files(files, enhanced_epub=True, single_chapter=False):
     out = []
     meta = {}
     total = 0
+    img_used = [0]
     for path, buf in sorted(files.items(), key=lambda pair: natural(pair[0])):
         total += len(buf)
         if total > LIMIT:
@@ -618,6 +948,7 @@ def parse_files(files, enhanced_epub=True):
             text = mistune.create_markdown(
                 escape=True, plugins=["table", "strikethrough"]
             )(text)
+            out.extend(sections(text, path, fallback))
         elif typ == ".txt":
 
             def para(line):
@@ -632,6 +963,7 @@ def parse_files(files, enhanced_epub=True):
             text = "\n".join(
                 para(line.strip()) for line in text.splitlines() if line.strip()
             )
+            out.extend(sections(text, path, fallback))
         else:
             title = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
             if title and len(files) == 1:
@@ -648,7 +980,15 @@ def parse_files(files, enhanced_epub=True):
             main = re.search(r"<main\b[^>]*>(.*?)</main>", text, re.I | re.S)
             if main:
                 text = main[1]
-        out.extend(sections(text, path, fallback))
+            out.extend(
+                html_sections(
+                    text,
+                    path,
+                    meta.get("name") or fallback,
+                    images=inline_data_image(img_used),
+                    single_chapter=single_chapter,
+                )
+            )
     if not out:
         raise ValueError("未识别到可阅读的正文")
     if len(out) > 4000 or sum(len(c["body"].encode()) for c in out) > 120 * 1024 * 1024:
@@ -996,7 +1336,11 @@ def save_book(db, a, add, backup):
     if not row and db.execute("select 1 from books where stamp=?", (sig,)).fetchone():
         raise ValueError("相同文件已经导入，请在图书馆或已归档中查看")
     previous_meta = json.loads(row[0]) if row else {}
-    meta, parts = parse_files(files, enhanced_epub=upgrade or not row or bool(previous_meta.get("epub")))
+    meta, parts = parse_files(
+        files,
+        enhanced_epub=upgrade or not row or bool(previous_meta.get("epub")),
+        single_chapter=bool(a.get("singleChapter")),
+    )
     resources = meta.pop("_resources", {})
     if meta.get("epub", {}).get("warnings") and a.get("confirmEpubWarnings") is not True:
         raise ValueError("此 EPUB 有导入提示，请预览并确认后再导入")

@@ -639,5 +639,74 @@ class Library(unittest.TestCase):
             self.assertEqual(self.catalog()[0]["chapters"], before[0]["chapters"])
 
 
+    def test_html_semantic_chapter_splitting(self):
+        png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+        # 1. Multi-article book HTML with sidebar brand-title, hero intro, duplicate prose h2, inner h2/h3, and inline data image
+        sample = f"""<!doctype html><html><head><title>工程实践指南</title></head><body>
+        <aside><h2 class="brand-title">Side Brand</h2><nav><a href="#a1">第一章</a></nav></aside>
+        <main>
+          <section class="hero"><h1>工程实践指南（完整版）</h1><p>这是一份导览介绍。</p></section>
+          <div id="search-empty">未找到匹配内容</div>
+          <article class="chapter" id="a1">
+            <header class="chapter-header"><span class="badge">01</span><h2 class="chapter-title">什么是智能体工程？</h2></header>
+            <div class="prose">
+              <h2>什么是智能体工程？</h2>
+              <p>正文第一段。</p>
+              <h2>核心概念</h2>
+              <p>内文二级标题不得单开一章。</p>
+              <h3>细分要点</h3>
+              <p><img src="{png}" alt="diagram"><img src="https://evil.example/a.png"></p>
+            </div>
+          </article>
+          <article class="chapter" id="a2">
+            <header class="chapter-header"><span class="badge">02</span><h2 class="chapter-title">红绿测试驱动（TDD）</h2></header>
+            <div class="prose">
+              <h2>红绿测试驱动</h2>
+              <p>先写失败测试再实现。</p>
+              <h2>实践建议</h2>
+              <p>保持反馈循环短小。</p>
+            </div>
+          </article>
+        </main></body></html>""".encode("utf-8")
+        meta, parts = imports.parse_files({"guide.html": sample})
+        self.assertEqual(meta["name"], "工程实践指南")
+        self.assertEqual(
+            [p["title"] for p in parts],
+            ["工程实践指南（完整版）", "什么是智能体工程？", "红绿测试驱动（TDD）"],
+        )
+        self.assertNotIn("Side Brand", "".join(p["body"] for p in parts))
+        self.assertNotIn("未找到匹配内容", "".join(p["body"] for p in parts))
+        self.assertIn("<h2>核心概念</h2>", parts[1]["body"])
+        self.assertIn("<h3>细分要点</h3>", parts[1]["body"])
+        self.assertNotIn("<h2>什么是智能体工程？</h2>", parts[1]["body"])
+        self.assertNotIn("<h2>红绿测试驱动</h2>", parts[2]["body"])
+        self.assertIn("data:image/png;base64,", parts[1]["body"])
+        self.assertNotIn("evil.example", parts[1]["body"])
+
+        # 2. single_chapter=True forces whole HTML into one chapter
+        _, single = imports.parse_files({"guide.html": sample}, single_chapter=True)
+        self.assertEqual(len(single), 1)
+        self.assertIn("data:image/png;base64,", single[0]["body"])
+        self.assertIn("先写失败测试再实现", single[0]["text"])
+
+        # 3. Plain single article with one h1 and multiple h2 stays ONE chapter
+        article = b"<html><body><h1>Single Article</h1><p>Intro</p><h2>Section A</h2><p>Body A</p><h2>Section B</h2><p>Body B</p></body></html>"
+        _, plain_parts = imports.parse_files({"post.html": article})
+        self.assertEqual(len(plain_parts), 1)
+        self.assertEqual(plain_parts[0]["title"], "Single Article")
+        self.assertIn("<h2>Section A</h2>", plain_parts[0]["body"])
+        self.assertIn("<h2>Section B</h2>", plain_parts[0]["body"])
+
+        # 4. API singleChapter flag works end-to-end
+        res = r.api(
+            dict(
+                op="import",
+                singleChapter=True,
+                files=[{"path": "guide.html", "data": base64.b64encode(sample).decode()}],
+            )
+        )
+        self.assertEqual(res["added"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

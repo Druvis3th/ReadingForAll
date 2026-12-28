@@ -34,20 +34,158 @@ function relative(path:string,next:string){
 }
 const basename=(p:string)=>p.split('/').at(-1)?.replace(/\.[^.]+$/,'')||'未命名'
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const normHeading=(s:string)=>s.replace(/\s+/g,' ').trim().toLowerCase()
+const baseHeading=(s:string)=>normHeading(s.replace(/[（(][^）)]{1,80}[）)]/g,''))
+const headingMatches=(a:string,b:string)=>{
+ const na=normHeading(a),nb=normHeading(b)
+ if(!na||!nb)return false
+ if(na===nb)return true
+ const ba=baseHeading(a),bb=baseHeading(b)
+ return !!(ba&&bb&&(ba===bb||ba===nb||na===bb))
+}
+function inlineDataImage(used:{n:number},maxTotal=40*1024*1024){
+ return (src:string)=>{
+  const m=(src||'').trim().match(/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$/i)
+  if(!m||used.n>maxTotal)return ''
+  try{
+   const bin=atob(m[1].replace(/\s+/g,''))
+   const bytes=new Uint8Array(bin.length)
+   for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i)
+   const uri=cover(bytes)
+   if(!uri||used.n+uri.length>maxTotal)return ''
+   used.n+=uri.length
+   return uri
+  }catch{return ''}
+ }
+}
+function sanitizeRoot(root:HTMLElement,images?:(s:string)=>string){
+ root.querySelectorAll('nav,aside,header.web-topbar,footer,template,noscript,script,video,audio,form,[hidden],#search-empty,.brand-title,.site-title,.nav-title').forEach(n=>n.remove())
+ for(const img of root.querySelectorAll('img')){
+  const url=images?.(img.getAttribute('src')||'')
+  if(!url){img.remove();continue}
+  img.src=url;img.loading='lazy'
+ }
+ for(const elem of root.querySelectorAll('*')){
+  for(const attr of [...elem.attributes])if(!['src','loading','colspan','rowspan','alt'].includes(attr.name))elem.removeAttribute(attr.name)
+  if(elem.tagName==='P')elem.className='body-p'
+ }
+}
+function stripLeadingDupHeading(section:HTMLElement,title:string){
+ const h=section.querySelector('h1,h2,h3')
+ if(!h||!headingMatches(h.textContent||'',title))return
+ const r=new Range();r.selectNodeContents(section);r.setEndBefore(h)
+ const before=document.createElement('div');before.append(r.cloneContents())
+ if(!before.querySelector('p,ul,ol,pre,table,blockquote,img'))h.remove()
+}
+function makeChapter(source:string,fallback:string,rawTitle:string,bodyNode:DocumentFragment|HTMLElement){
+ const section=document.createElement('section');section.className='chapter-section'
+ if(bodyNode instanceof DocumentFragment)section.append(bodyNode)
+ else section.append(...bodyNode.childNodes)
+ const title=(rawTitle||fallback).replace(/\s+/g,' ').trim().slice(0,240)||fallback
+ stripLeadingDupHeading(section,title)
+ const h=document.createElement('h1');h.className='chapter-title';h.textContent=title
+ section.prepend(h,'\n')
+ return {source,title,text:section.textContent||'',body:section.outerHTML}
+}
+function htmlSections(raw:string,source:string,fallback:string,images?:(s:string)=>string,singleChapter=false){
+ const el=document.createElement('div')
+ el.innerHTML=clean(raw)
+ const root=(el.querySelector('main')||el) as HTMLElement
+ root.querySelectorAll('nav,aside,header.web-topbar,footer,template,noscript,script,video,audio,form,[hidden],#search-empty,.brand-title,.site-title,.nav-title').forEach(n=>n.remove())
+ if(singleChapter){
+  const firstH=root.querySelector('h1,h2,h3')
+  const title=firstH?.textContent?.trim()||fallback
+  sanitizeRoot(root,images)
+  if(!root.textContent?.trim()&&!root.querySelector('img'))return []
+  return [makeChapter(source,fallback,title,root)]
+ }
+ const isChapterContainer=(node:Element)=>{
+  if(node.tagName==='ARTICLE')return true
+  if(node.tagName==='SECTION'){
+   const cls=(node.getAttribute('class')||'').toLowerCase()
+   const id=(node.getAttribute('id')||'').toLowerCase()
+   return /\b(?:chapter|chap|book-chapter|part)\b/.test(cls)||/^(?:chap|chapter|ch)-/.test(id)
+  }
+  return false
+ }
+ const containers=[...root.querySelectorAll('article,section')].filter(node=>{
+  if(!isChapterContainer(node))return false
+  let p=node.parentElement
+  while(p&&p!==root){if(isChapterContainer(p))return false;p=p.parentElement}
+  return !!(node.textContent?.trim()||node.querySelector('img'))
+ })
+ if(containers.length>=2){
+  const parts:Array<{source:string;title:string;text:string;body:string}>=[]
+  const preRange=new Range();preRange.selectNodeContents(root);preRange.setEndBefore(containers[0])
+  const preDiv=document.createElement('div');preDiv.append(preRange.cloneContents())
+  sanitizeRoot(preDiv,images)
+  if(preDiv.textContent?.trim()||preDiv.querySelector('img')){
+   const preH=preDiv.querySelector('h1,h2,h3')
+   const preTitle=preH?.textContent?.trim()||fallback
+   if(preH)preH.remove()
+   if(preDiv.textContent?.trim()||preDiv.querySelector('img'))parts.push(makeChapter(source,fallback,preTitle,preDiv))
+  }
+  containers.forEach((node,idx)=>{
+   const clone=node.cloneNode(true) as HTMLElement
+   const explicit=clone.querySelector('h1.chapter-title,h2.chapter-title,h3.chapter-title,h1.chap-title,h2.chap-title,h3.chap-title,h1.article-title,h2.article-title,h3.article-title,h1.entry-title,h2.entry-title,h3.entry-title,h1.post-title,h2.post-title,h3.post-title')
+   const firstH=explicit||clone.querySelector('h1,h2,h3')
+   const title=firstH?.textContent?.trim()||node.getAttribute('data-title')?.trim()||node.getAttribute('aria-label')?.trim()||`${fallback} ${idx+1}`
+   if(firstH)firstH.remove()
+   sanitizeRoot(clone,images)
+   if(clone.textContent?.trim()||clone.querySelector('img'))parts.push(makeChapter(source,fallback,title,clone))
+   if(parts.length>4000)throw Error('章节过多，请分卷导入')
+  })
+  return parts
+ }
+ const explicitHeads=[...root.querySelectorAll('h1.chapter-title,h2.chapter-title,h3.chapter-title,h1.chap-title,h2.chap-title,h3.chap-title')]
+ if(explicitHeads.length>=2){
+  const markers=explicitHeads.map(h=>h)
+  const parts:Array<{source:string;title:string;text:string;body:string}>=[]
+  for(let i=-1;i<markers.length;i++){
+   const range=new Range();range.selectNodeContents(root)
+   if(i>=0)range.setStartAfter(markers[i])
+   if(markers[i+1])range.setEndBefore(markers[i+1])
+   const box=document.createElement('div');box.append(range.cloneContents())
+   sanitizeRoot(box,images)
+   if(!box.textContent?.trim()&&!box.querySelector('img'))continue
+   const title=i>=0?(markers[i].textContent?.trim()||fallback):fallback
+   parts.push(makeChapter(source,fallback,title,box))
+   if(parts.length>4000)throw Error('章节过多，请分卷导入')
+  }
+  if(parts.length)return parts
+ }
+ sanitizeRoot(root,images)
+ if(!root.textContent?.trim()&&!root.querySelector('img'))return []
+ let top:Element[]=[]
+ for(let level=1;level<=3;level++){
+  const list=[...root.querySelectorAll('h'+level)]
+  if(list.length){top=list;break}
+ }
+ if(top.length<=1){
+  const h=top[0]
+  const title=h?.textContent?.trim()||fallback
+  if(h)h.remove()
+  return [makeChapter(source,fallback,title,root)]
+ }
+ top=top.sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1)
+ const parts:Array<{source:string;title:string;text:string;body:string}>=[]
+ for(let i=-1;i<top.length;i++){
+  const range=new Range();range.selectNodeContents(root)
+  if(i>=0)range.setStartAfter(top[i])
+  if(top[i+1])range.setEndBefore(top[i+1])
+  const box=document.createElement('div');box.append(range.cloneContents())
+  if(!box.textContent?.trim()&&!box.querySelector('img'))continue
+  const title=(top[i]?.textContent?.trim()||fallback)
+  parts.push(makeChapter(source,fallback,title,box))
+  if(parts.length>4000)throw Error('章节过多，请分卷导入')
+ }
+ return parts.length?parts:[makeChapter(source,fallback,fallback,root)]
+}
 function sections(raw:string,source:string,fallback:string,images?:(s:string)=>string){
  const el=document.createElement('div')
  el.innerHTML=clean(raw)
  const root=el.querySelector('main')||el
- root.querySelectorAll('nav,aside,header.web-topbar,footer,template,noscript,script,video,audio,form').forEach(n=>n.remove())
- for(const img of root.querySelectorAll('img')){
- const url=images?.(img.getAttribute('src')||'')
- if(!url){img.remove();continue}
- img.src=url;img.loading='lazy'
- }
- for(const elem of root.querySelectorAll('*')){
- for(const attr of [...elem.attributes])if(!['src','loading','colspan','rowspan','alt'].includes(attr.name))elem.removeAttribute(attr.name)
- if(elem.tagName==='P')elem.className='body-p'
- }
+ sanitizeRoot(root as HTMLElement,images)
  let heads:Element[]=[]
  for(let level=1;level<=3;level++){
  heads.push(...root.querySelectorAll('h'+level))
@@ -111,12 +249,13 @@ export async function github(url:string,etag=''){
 async function digest(data:Uint8Array){
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(data))),x=>x.toString(16).padStart(2,'0')).join('')
 }
-export async function prepareBook(files:FileMap,meta:Meta,url='',etag='',prev?:Book,upgrade=false){
+export async function prepareBook(files:FileMap,meta:Meta,url='',etag='',prev?:Book,upgrade=false,singleChapter=false){
  const paths=Object.keys(files)
  if(!paths.length||paths.reduce((sum,k)=>sum+files[k].length,0)>limit)throw Error('请选择 64 MB 以内的文件')
  const pairs=await Promise.all([...paths].sort().map(async k=>JSON.stringify([k,await digest(files[k])]).replace('","','", "')))
  const stamp=await digest(new TextEncoder().encode('['+pairs.join(', ')+']'))
  const resources=new Map<string,string>()
+ const imgUsed={n:0}
  let info:EpubInfo|undefined
  const parts=paths.sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})).flatMap(p=>{
  if(paths.length===1&&/\.epub$/i.test(p)&&(!prev||prev.epub||upgrade)){
@@ -126,14 +265,12 @@ export async function prepareBook(files:FileMap,meta:Meta,url='',etag='',prev?:B
  }
  if(/\.epub$/i.test(p))return epub(p,files[p],meta)
  let text=decode(files[p]).replace(/\r\n?/g,'\n')
- if(/\.(md|markdown)$/i.test(p))text=md(text)
- else if(/\.txt$/i.test(p))text=text.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const tag=s.length<100&&/^(第[零〇一二三四五六七八九十百千万两\d]+[部篇卷章节回讲]|chapter\s+\d+|序言|前言|后记|尾声|\d+[.、])/i.test(s)?'h1':'p';return '<'+tag+'>'+escape(s)+'</'+tag+'>'}).join('\n')
- else{
- const title=text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]
+ if(/\.(md|markdown)$/i.test(p)){text=md(text);return sections(text,p,basename(p))}
+ if(/\.txt$/i.test(p)){text=text.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const tag=s.length<100&&/^(第[零〇一二三四五六七八九十百千万两\d]+[部篇卷章节回讲]|chapter\s+\d+|序言|前言|后记|尾声|\d+[.、])/i.test(s)?'h1':'p';return '<'+tag+'>'+escape(s)+'</'+tag+'>'}).join('\n');return sections(text,p,basename(p))}
+ const title=text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim()
  if(title&&paths.length===1)meta.name ||=title
  if(text.includes('<section id="chap-'))text=text.slice(text.indexOf('<section id="chap-'),text.lastIndexOf('</section>')+10)
- }
- return sections(text,p,basename(p))
+ return htmlSections(text,p,meta.name||basename(p),inlineDataImage(imgUsed),singleChapter)
  })
  meta.name ||=basename(paths[0]);meta.format=paths.length>1?'合集':paths[0].split('.').at(-1)!.toUpperCase()
  const {cover:img,...fields}=meta

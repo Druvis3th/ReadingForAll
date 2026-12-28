@@ -7,7 +7,7 @@ import Picker from './Picker.vue'
 import {useLibrary,read} from './bridge'
 import {useStudy,uid,put,date,scope,type Doc} from './study'
 import {pen,undo} from './marks'
-import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,X} from 'lucide-vue-next'
+import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,PinOff,X} from 'lucide-vue-next'
 const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
 const splitBtn=ref<HTMLElement>(),splitMenuStyle=ref<Record<string,string>>({})
 async function toggleSplitMenu(){
@@ -26,7 +26,16 @@ return [...app.group()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):99
 const bin=computed(()=>Object.values(app.docs).filter(x=>x.kind==='layer'&&x.inBin&&x.deleted&&scope(x)===scope(app.active)))
 function split(axis='horizontal'){
  menu.value=false
- if(!ws.side){put('scroll-1'+ws.last,document.querySelector('.pane')?.scrollTop||0);ws.side=ws.last;ws.panes[1].layer=ws.panes[0].layer;ws.link=true}
+ if(!ws.side){
+  put('scroll-1'+ws.last,document.querySelector('.pane')?.scrollTop||0)
+  ws.side=ws.last
+  ws.panes[1].tabs=[ws.last]
+  ws.panes[1].tabIds=['t-'+uid().slice(0,12)]
+  ws.panes[1].pins=[]
+  ws.panes[1].activeTab=0
+  ws.panes[1].layer=ws.panes[0].layer
+  ws.link=true
+ }
  ws.axis=axis
 }
 function swap(){const a=ws.last;ws.last=ws.side;ws.side=a;ws.panes.reverse();app.activate(1-ws.active);menu.value=false}
@@ -122,18 +131,14 @@ watch(()=>app.key(),async k=>{
 function fold(id:string){expanded.value[id]=!expanded.value[id];put('treeOpen',expanded.value)}
 function keydown(e:KeyboardEvent){if(!app.dialog&&e.ctrlKey&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();undo(e.shiftKey||e.key==='y').catch(app.tip)}}
 function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen()}
-function closeSingleTab(k:string){
- const slot=ws.panes[0]
- slot.tabs=slot.tabs.filter(id=>id!==k)
- if(k===app.key(0)){if(slot.tabs.length)app.go(slot.tabs.at(-1)!,0);else app.go('home')}
-}
-function dropSingleTab(e:DragEvent,target?:string){
- const k=e.dataTransfer?.getData('study-tab')
- if(!k||!app.by[k]&&!app.doc(k)||target===k)return
- const slot=ws.panes[0]
- slot.tabs=slot.tabs.filter(x=>x!==k)
- slot.tabs.splice(target?slot.tabs.indexOf(target):slot.tabs.length,0,k)
- app.go(k,0)
+function dropSingleTab(e:DragEvent,targetIdx?:number){
+ const raw=e.dataTransfer?.getData('study-tab')
+ if(!raw)return
+ try{
+  const parsed=JSON.parse(raw)
+  if(Array.isArray(parsed)&&Number.isInteger(parsed[0])&&Number.isInteger(parsed[1]))
+   app.moveTab(parsed[0],parsed[1],0,targetIdx)
+ }catch{}
 }
 function outside(e:Event){if(!(e.target as HTMLElement).closest('.combo,.splitOptions'))menu.value=false}
 onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside)})
@@ -143,12 +148,13 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <main :class="{quiet:ws.focus}">
 <div class="toolbar tools" :class="{chromeVisible:app.chrome}">
 <div v-if="!ws.side" class="inlineTabs" @dragover.prevent @drop.prevent="dropSingleTab($event)">
- <div v-for="k in ws.panes[0].tabs" :key="k" :class="{here:k===app.key(0)}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',k)" @drop.prevent.stop="dropSingleTab($event,k)">
-  <button class="tool" :class="{active:ws.panes[0].pins.includes(k)}" title="固定" @click="ws.panes[0].pins=ws.panes[0].pins.includes(k)?ws.panes[0].pins.filter(x=>x!==k):[...ws.panes[0].pins,k]"><Pin/></button>
-  <a :title="app.title(k)" @click="app.go(k,0)">{{app.title(k)}}</a>
-  <button class="tool" title="在右侧对照打开" @click="app.go(k,1)"><Columns2/></button>
-  <button v-if="!ws.panes[0].pins.includes(k)" class="tool" title="关闭标签页" @click="closeSingleTab(k)"><X/></button>
+ <div v-for="(k,idx) in ws.panes[0].tabs" :key="ws.panes[0].tabIds[idx]||idx" :data-tab="k" :data-index="idx" :class="{here:idx===ws.panes[0].activeTab}" draggable="true" @dragstart="$event.dataTransfer?.setData('study-tab',JSON.stringify([0,idx]))" @drop.prevent.stop="dropSingleTab($event,idx)">
+  <button class="tool tabAction" :class="{active:ws.panes[0].pins.includes(ws.panes[0].tabIds[idx])}" :title="ws.panes[0].pins.includes(ws.panes[0].tabIds[idx])?'取消固定':'固定'" @click="app.pinTab(0,idx)"><PinOff v-if="ws.panes[0].pins.includes(ws.panes[0].tabIds[idx])"/><Pin v-else/></button>
+  <a :title="app.title(k)" @click="app.selectTab(0,idx)">{{app.title(k)}}</a>
+  <button class="tool tabAction" title="在右侧对照打开" @click="app.go(k,1)"><Columns2/></button>
+  <button v-if="!ws.panes[0].pins.includes(ws.panes[0].tabIds[idx])" class="tool tabAction tabClose" title="关闭标签页" @click="app.closeTab(0,idx)"><X/></button>
  </div>
+ <button type="button" class="tool addTab" title="新建标签页（复制当前页面）" aria-label="新建标签页" @click="app.newTab(0)"><Plus/></button>
 </div>
 <div class="topControls">
 <button class="tool backStep" :disabled="app.trailAt<=0||!!app.at" title="返回上个位置 (Alt+←)" aria-label="返回上个位置" @click="app.back(-1)"><ArrowLeft/></button>
@@ -180,7 +186,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <div v-for="(n,j) in nodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
 <div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
 <button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" aria-label="展开或收起" :aria-expanded="!!expanded[n.id]" @click="fold(n.id)"><ChevronDown v-if="expanded[n.id]"/><ChevronRight v-else/></button><span v-else class="leaf"></span>
-<a :title="n.title" role="link" tabindex="0" @keydown.enter.prevent="app.go(n.id,ws.active);peek=''" @click="app.go(n.id,ws.active);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
+<a :title="n.title" role="link" tabindex="0" @keydown.enter.prevent="app.go(n.id,ws.active);peek=''" @click="app.go(n.id,ws.active,true,$event.ctrlKey||$event.metaKey);peek=''" @auxclick.middle.prevent="app.go(n.id,ws.active,true,true);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
 </div></div></template></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
 <div ref="pages" class="pages" :class="ws.axis" :style="{'--ratio':ws.ratio+'%'}" @pointerdown="peek=''">
 <Pane :i="0"/><template v-if="ws.side"><div class="divider" @pointerdown="drag($event,'ratio')"></div><Pane :i="1"/></template></div>

@@ -1,0 +1,158 @@
+const assert = require("node:assert/strict");
+const { runWeb } = require("../../app/web-fixture.cjs");
+
+const PNG_1X1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+const SAMPLE_HTML = `<!doctype html><html><head><title>工程实践指南</title></head><body>
+<aside><h2 class="brand-title">Side Brand</h2><nav><a href="#c1">一</a></nav></aside>
+<main>
+  <section class="hero"><h1>工程实践指南（完整版）</h1><p>导览说明正文。</p></section>
+  <div id="search-empty">未找到匹配内容</div>
+  <article class="chapter" id="c1">
+    <header class="chapter-header"><span class="badge">01</span><h2 class="chapter-title">什么是智能体工程？</h2></header>
+    <div class="prose">
+      <h2>什么是智能体工程？</h2>
+      <p>第一段正文。</p>
+      <h2>核心原理</h2>
+      <p>二级小节不能单开一章。<img src="${PNG_1X1}" alt="demo"></p>
+      <h3>细节补充</h3>
+      <p>三级小节保留在章内。</p>
+    </div>
+  </article>
+  <article class="chapter" id="c2">
+    <header class="chapter-header"><span class="badge">02</span><h2 class="chapter-title">红绿测试驱动（TDD）</h2></header>
+    <div class="prose">
+      <h2>红绿测试驱动</h2>
+      <p>先写测试后写实现。</p>
+      <h2>实践清单</h2>
+      <p>保持小步快跑。</p>
+    </div>
+  </article>
+</main></body></html>`;
+
+runWeb(async (browser, base) => {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+
+  await p.goto(base + "/#v1_01-sec-1");
+  await p.waitForSelector(".inlineTabs > div");
+
+  // 1. In-place chapter switch within the same book does NOT open a new tab
+  assert.equal(await p.locator(".inlineTabs > div").count(), 1, "initial tab count = 1");
+  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-tab"), "v1_01-sec-1");
+
+  const tocLinks = p.locator(".toc .treeRow a");
+  const secondHref = await tocLinks.nth(1).getAttribute("href");
+  const secondId = secondHref.slice(1);
+  await tocLinks.nth(1).click();
+  await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, secondId);
+  assert.equal(await p.locator(".inlineTabs > div").count(), 1, "clicking another chapter replaces in-place");
+  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-tab"), secondId);
+
+  // Next chapter button also replaces in-place
+  await p.locator("footer button", { hasText: "下一章" }).click();
+  await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key !== k, secondId);
+  const thirdId = await p.locator(".pane").getAttribute("data-key");
+  assert.equal(await p.locator(".inlineTabs > div").count(), 1, "next chapter replaces in-place");
+  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-tab"), thirdId);
+
+  // 2. Clicking '+' button duplicates the current page into a second tab
+  await p.locator(".inlineTabs .addTab").click();
+  await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 2);
+  const tabKeysAfterAdd = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => e.dataset.tab));
+  assert.deepEqual(tabKeysAfterAdd, [thirdId, thirdId], "+ button duplicates current page");
+  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-index"), "1");
+
+  // Navigating in tab #2 leaves tab #1 untouched
+  await tocLinks.nth(0).click();
+  await p.waitForFunction(() => document.querySelector(".pane")?.dataset.key === "v1_01-sec-1");
+  const tabKeysAfterNav = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => e.dataset.tab));
+  assert.deepEqual(tabKeysAfterNav, [thirdId, "v1_01-sec-1"]);
+
+  // 3. Pinned tab stays intact when clicking another chapter (opens adjacent new tab)
+  await p.locator(".inlineTabs > div").nth(0).locator("a").click();
+  await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, thirdId);
+  await p.locator(".inlineTabs > div").nth(0).locator('button[title="固定"]').click({ force: true });
+  await p.waitForSelector('.inlineTabs > div button[title="取消固定"]');
+  await tocLinks.nth(1).click();
+  await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, secondId);
+  const tabKeysAfterPinned = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => e.dataset.tab));
+  assert.deepEqual(tabKeysAfterPinned, [thirdId, secondId, "v1_01-sec-1"]);
+
+  // 4. Ctrl+Click in TOC opens a new tab explicitly
+  await tocLinks.nth(0).click({ modifiers: ["Control"] });
+  await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 4);
+
+  // Close the newly opened tab
+  await p.locator(".inlineTabs > div.here .tabClose").click({ force: true });
+  await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 3);
+
+  // 5. HTML semantic import via Web UI
+  await p.locator('button[title="返回书架"]').click();
+  await p.waitForSelector(".importBtn");
+  await p.locator(".importBtn").click();
+  await p.waitForSelector("#files");
+  await p.setInputFiles("#files", {
+    name: "guide.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(SAMPLE_HTML, "utf8"),
+  });
+  await p.locator("#doImport").click();
+  await p.waitForFunction(() => books.some((b) => b.name === "工程实践指南"));
+  await p.waitForSelector("#panel[open]");
+  await p.locator("#panel .pill").click();
+  await p.waitForSelector(".pane article");
+
+  // Should have exactly 3 chapters (1 intro + 2 articles), NOT split by inner h2s
+  const bookDetails = await p.evaluate(() => {
+    const b = books.find((x) => x.name === "工程实践指南");
+    return { count: b?.chapters.length, titles: b?.chapters.map((c) => c.title) };
+  });
+  assert.deepEqual(bookDetails, {
+    count: 3,
+    titles: ["工程实践指南（完整版）", "什么是智能体工程？", "红绿测试驱动（TDD）"],
+  });
+
+  // Open chapter 2 and verify inline image + inner h2 preserved + duplicate leading h2 removed
+  const ch2Id = await p.evaluate(() => books.find((x) => x.name === "工程实践指南").chapters[1].id);
+  await p.evaluate((id) => navigate(id), ch2Id);
+  await p.waitForFunction((id) => document.querySelector(".pane")?.dataset.key === id, ch2Id);
+  const ch2Check = await p.evaluate(() => {
+    const art = document.querySelector(".pane article");
+    return {
+      h2s: [...art.querySelectorAll("h2")].map((h) => h.textContent.trim()),
+      h3s: [...art.querySelectorAll("h3")].map((h) => h.textContent.trim()),
+      imgs: [...art.querySelectorAll("img")].map((i) => i.src.slice(0, 22)),
+    };
+  });
+  assert.deepEqual(ch2Check.h2s, ["核心原理"]);
+  assert.deepEqual(ch2Check.h3s, ["细节补充"]);
+  assert.deepEqual(ch2Check.imgs, ["data:image/png;base64,"]);
+
+  // 6. singleChapter option imports whole HTML as 1 chapter
+  await p.locator('button[title="返回书架"]').click();
+  await p.waitForSelector(".importBtn");
+  await p.locator(".importBtn").click();
+  await p.waitForSelector("#singleChapter");
+  await p.check("#singleChapter");
+  await p.setInputFiles("#files", {
+    name: "guide-single.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(SAMPLE_HTML + "\n<!-- single -->", "utf8"),
+  });
+  await p.fill("#metaname", "单章测试书");
+  await p.locator("#doImport").click();
+  await p.waitForFunction(() => document.body.textContent.includes("单章测试书"));
+  const singleCount = await p.evaluate(() => books.find((x) => x.name === "单章测试书")?.chapters.length);
+  assert.equal(singleCount, 1, "singleChapter checkbox keeps HTML as 1 chapter");
+
+  assert.deepEqual(errors, [], "no page errors");
+  await ctx.close();
+  console.log("PASS tabs-and-html web E2E (in-place tabs, + duplicate, pin, Ctrl+click, HTML semantic split & singleChapter)");
+}).catch((e) => {
+  console.error(e && e.stack || e);
+  process.exitCode = 1;
+});

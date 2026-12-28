@@ -9,7 +9,7 @@ export interface Doc extends Partial<Anchor>{
  text?:string;layer?:string;scope?:string;visible?:boolean;opacity?:number;locked?:boolean;order?:number;
  deleted?:boolean;inBin?:boolean;pending?:boolean;original?:string;badge?:string;color?:number;colors?:string[][];links?:Link[];markType?:'highlight'|'annotation'
 }
-export interface Pane{tabs:string[];pins:string[];layer:string;savedLayers:Record<string,string>;solo:boolean}
+export interface Pane{tabs:string[];tabIds:string[];pins:string[];activeTab:number;layer:string;savedLayers:Record<string,string>;solo:boolean}
 interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;shelfView?:'grid'|'list';layerOrder?:string[];tabs:string[];pins:string[]}
 type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
 export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
@@ -46,7 +46,7 @@ export const locate=(s:string,x:Partial<Anchor>)=>{
  for(let i=first;i>=0;i=s.indexOf(q,i+1))if(s.slice(0,i).endsWith(x.prefix||'')&&s.startsWith(x.suffix||'',i+q.length)){if(result!==-1)return -1;result=i}
  return result
 }
-const initPane=():Pane=>({tabs:[],pins:[],layer:read('layer','first'),savedLayers:{},solo:false})
+const initPane=():Pane=>({tabs:[],tabIds:[],pins:[],activeTab:0,layer:read('layer','first'),savedLayers:{},solo:false})
 export const useStudy=defineStore('study',()=>{
  const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),messageKind=ref<'info'|'success'|'warn'|'error'>('info'),chrome=ref(false)
  let timer=0
@@ -64,6 +64,39 @@ export const useStudy=defineStore('study',()=>{
  const ws=reactive<Work>({tabs:[],pins:[],panes:[],left:true,right:true,axis:'horizontal',side:'',last:'home',focus:false,active:0,layers:false,link:true,diff:false,ratio:50,width:245,rightWidth:310,shelfView:'grid',...savedWork})
  if(ws.shelfView!=='grid'&&ws.shelfView!=='list')ws.shelfView='grid'
  ws.panes=[0,1].map(i=>({...initPane(),...(ws.panes?.[i]||(!i?{tabs:ws.tabs,pins:ws.pins}:{}))}))
+ const newTabId=()=>'t-'+uid().slice(0,12)
+ function ensureTabMeta(p:Pane){
+  p.tabs=Array.isArray(p.tabs)?p.tabs:[]
+  p.pins=Array.isArray(p.pins)?p.pins:[]
+  p.tabIds=Array.isArray(p.tabIds)?p.tabIds.slice(0,p.tabs.length):[]
+  while(p.tabIds.length<p.tabs.length)p.tabIds.push(newTabId())
+  const idSet=new Set(p.tabIds)
+  const migrated:string[]=[]
+  for(const pin of p.pins){
+   if(idSet.has(pin)){if(!migrated.includes(pin))migrated.push(pin)}
+   else{const idx=p.tabs.indexOf(pin);if(idx>=0&&!migrated.includes(p.tabIds[idx]))migrated.push(p.tabIds[idx])}
+  }
+  p.pins=migrated
+  if(!Number.isInteger(p.activeTab))p.activeTab=p.tabs.length?p.tabs.length-1:-1
+ }
+ function sortPinnedTabs(p:Pane){
+  ensureTabMeta(p)
+  const curTid=p.tabIds[p.activeTab]
+  const pairs=p.tabs.map((k,idx)=>({k,tid:p.tabIds[idx],pin:p.pins.includes(p.tabIds[idx])}))
+  pairs.sort((a,b)=>+b.pin-+a.pin)
+  p.tabs=pairs.map(x=>x.k)
+  p.tabIds=pairs.map(x=>x.tid)
+  if(curTid){const pos=p.tabIds.indexOf(curTid);if(pos>=0)p.activeTab=pos}
+ }
+ function syncMirror(i:number){
+  if(i===0){ws.tabs=ws.panes[0].tabs;ws.pins=ws.panes[0].pins}
+ }
+ const activeTabId=(i=ws.active)=>{
+  const p=ws.panes[i]
+  ensureTabMeta(p)
+  return p.tabIds[p.activeTab]||''
+ }
+ ws.panes.forEach(ensureTabMeta)
  const favorites=computed(()=>lib.state.favorites),log=computed(()=>lib.state.reading_log)
  const fonts=ref(['SimSun','Microsoft YaHei','KaiTi','FangSong','SimHei','Noto Serif SC','Source Han Serif SC','Source Han Sans SC','STSong','PingFang SC','等线','Arial','Georgia','serif','sans-serif'])
  async function addFont(name:string,bytes:ArrayBuffer,save=false){
@@ -160,7 +193,43 @@ export const useStudy=defineStore('study',()=>{
  async function archive(i:number,archive:boolean){await call({op:'archive',id:lib.books[i].slug,archive});close();await lib.start()}
  function valid(k:string){return !!by.value[k]||!!doc(k)&&!doc(k)?.deleted}
  function activate(i:number){ws.active=i;const a=owner(i);if(a&&ws.panes[i].layer!==a.id)switchLayer(a.id,i)}
- function go(k:string,i=0,push=true){
+ function syncPaneTab(i:number,k:string,mode:'replace'|'new'|'select'='replace',idx?:number,tid?:string){
+  const p=ws.panes[i]
+  ensureTabMeta(p)
+  const prevTid=p.tabIds[p.activeTab]
+  const keptTabs:string[]=[],keptIds:string[]=[]
+  for(let n=0;n<p.tabs.length;n++){
+   const v=p.tabs[n]
+   if(valid(v)){keptTabs.push(v);keptIds.push(p.tabIds[n])}
+  }
+  p.tabs=keptTabs;p.tabIds=keptIds
+  const liveIds=new Set(p.tabIds)
+  p.pins=p.pins.filter(x=>liveIds.has(x))
+  p.activeTab=prevTid?p.tabIds.indexOf(prevTid):-1
+  if(p.activeTab<0&&p.tabs.length)p.activeTab=p.tabs.length-1
+  if(!k||k==='home'){syncMirror(i);return}
+  if(mode==='select'&&idx!==undefined&&p.tabs[idx]===k){
+   p.activeTab=idx
+  }else if(mode==='new'){
+   p.tabs.push(k);p.tabIds.push(tid||newTabId());p.activeTab=p.tabs.length-1
+  }else if(!p.tabs.length){
+   p.tabs.push(k);p.tabIds.push(newTabId());p.activeTab=0
+  }else{
+   if(p.activeTab<0||p.activeTab>=p.tabs.length)p.activeTab=p.tabs.length-1
+   const curTid=p.tabIds[p.activeTab]
+   if(p.tabs[p.activeTab]!==k){
+    if(p.pins.includes(curTid)){
+     const insertAt=Math.min(p.tabs.length,p.activeTab+1)
+     p.tabs.splice(insertAt,0,k);p.tabIds.splice(insertAt,0,newTabId());p.activeTab=insertAt
+    }else{
+     p.tabs[p.activeTab]=k
+    }
+   }
+  }
+  sortPinnedTabs(p)
+  syncMirror(i)
+ }
+ function go(k:string,i=0,push=true,openNew=false){
  if(k!=='home'&&!valid(k))return tip('未找到原章节，可在注释中心重新定位')
  close()
  if(!lib.home&&push&&!at.value){
@@ -171,7 +240,8 @@ export const useStudy=defineStore('study',()=>{
  if(lib.home)i=0
  lib.home=false
  if(i)ws.side=k;else ws.last=k
- const pane=ws.panes[i];if(!pane.tabs.includes(k))pane.tabs.push(k)
+ const pane=ws.panes[i]
+ syncPaneTab(i,k,openNew?'new':'replace')
  if(scope(docs.value[pane.layer])!==bookScope(i))pane.solo=false
  activate(i)
   const c=by.value[k];if(c&&!at.value){lib.rememberRead(k,c.book.slug).catch(tip);put('volume',c.v)}
@@ -179,15 +249,102 @@ export const useStudy=defineStore('study',()=>{
  trail.value=trail.value.slice(0,trailAt.value+1).concat([[ws.last,ws.side].filter(Boolean).map((key,i)=>({key,top:read('scroll-'+i+key,0) }))]).slice(-100);trailAt.value=trail.value.length-1
  }
  }
+ function selectTab(i:number,idx:number){
+  const p=ws.panes[i]
+  ensureTabMeta(p)
+  if(idx<0||idx>=p.tabs.length)return
+  const k=p.tabs[idx]
+  if(!valid(k))return tip('未找到原章节，可在注释中心重新定位')
+  close()
+  lib.home=false
+  if(i)ws.side=k;else ws.last=k
+  syncPaneTab(i,k,'select',idx)
+  if(scope(docs.value[p.layer])!==bookScope(i))p.solo=false
+  activate(i)
+  const c=by.value[k];if(c&&!at.value){lib.rememberRead(k,c.book.slug).catch(tip);put('volume',c.v)}
+ }
+ function newTab(i=ws.active){
+  const k=key(i)
+  if(!k||k==='home'||!valid(k))return
+  const tid=newTabId()
+  const paneEl=document.querySelector<HTMLElement>(`.pane[data-side="${i}"]`)
+  if(paneEl&&!at.value)put('scroll-tab-'+tid,paneEl.scrollTop)
+  lib.home=false
+  if(i)ws.side=k;else ws.last=k
+  syncPaneTab(i,k,'new',undefined,tid)
+  activate(i)
+ }
+ function pinTab(i:number,idx:number){
+  const p=ws.panes[i]
+  ensureTabMeta(p)
+  const tid=p.tabIds[idx]
+  if(!tid)return
+  p.pins=p.pins.includes(tid)?p.pins.filter(x=>x!==tid):[...p.pins,tid]
+  sortPinnedTabs(p)
+  syncMirror(i)
+ }
+ function closeTab(i:number,idx:number){
+  const p=ws.panes[i]
+  ensureTabMeta(p)
+  if(idx<0||idx>=p.tabs.length)return
+  const tid=p.tabIds[idx]
+  const wasActive=idx===p.activeTab
+  p.tabs.splice(idx,1);p.tabIds.splice(idx,1)
+  p.pins=p.pins.filter(x=>x!==tid)
+  if(!wasActive){
+   if(idx<p.activeTab)p.activeTab--
+   syncMirror(i)
+   return
+  }
+  syncMirror(i)
+  if(p.tabs.length){selectTab(i,Math.min(idx,p.tabs.length-1));return}
+  if(i){ws.side='';activate(0);return}
+  if(ws.side){
+   const next=ws.side
+   ws.side=''
+   ws.panes.reverse()
+   syncMirror(0)
+   selectTab(0,Math.max(0,ws.panes[0].activeTab))
+   ws.last=next
+  }else go('home')
+ }
+ function moveTab(srcPane:number,srcIdx:number,dstPane:number,targetIdx?:number){
+  const b=ws.panes[srcPane],a=ws.panes[dstPane]
+  if(!a||!b)return
+  ensureTabMeta(a);ensureTabMeta(b)
+  if(srcIdx<0||srcIdx>=b.tabs.length)return
+  if(srcPane===dstPane&&targetIdx===srcIdx)return
+  const k=b.tabs[srcIdx],tid=b.tabIds[srcIdx],pinned=b.pins.includes(tid)
+  if(!valid(k))return
+  if(srcPane===dstPane){
+   b.tabs.splice(srcIdx,1);b.tabIds.splice(srcIdx,1)
+   const insertAt=targetIdx!==undefined?(targetIdx>srcIdx?targetIdx-1:targetIdx):b.tabs.length
+   b.tabs.splice(insertAt,0,k);b.tabIds.splice(insertAt,0,tid);b.activeTab=insertAt
+   sortPinnedTabs(b);syncMirror(dstPane)
+   selectTab(dstPane,b.activeTab)
+   return
+  }
+  const insertAt=targetIdx!==undefined?targetIdx:a.tabs.length
+  a.tabs.splice(insertAt,0,k);a.tabIds.splice(insertAt,0,pinned?newTabId():tid);a.activeTab=insertAt
+  if(!pinned&&b.tabs.length>1){
+   b.tabs.splice(srcIdx,1);b.tabIds.splice(srcIdx,1)
+   if(b.activeTab>=b.tabs.length)b.activeTab=b.tabs.length-1
+   const remain=b.tabs[b.activeTab]
+   if(srcPane)ws.side=remain;else ws.last=remain
+   syncMirror(srcPane)
+  }
+  sortPinnedTabs(a);syncMirror(dstPane)
+  selectTab(dstPane,a.activeTab)
+ }
  function back(dir:number){
  const idx=trailAt.value+dir,t=trail.value[idx];if(!t||!valid(t[0].key))return
  trailAt.value=idx;ws.side=t[1]?.key||''
  t.forEach((x,i)=>put('scroll-'+i+x.key,x.top))
  go(t[0].key,0,false);jumpTarget.value={i:0,time:Date.now()}
  }
- function epubGo(chapter:string,anchor:string,i=ws.active){
+ function epubGo(chapter:string,anchor:string,i=ws.active,openNew=false){
  if(!by.value[chapter]?.book.epub)return
- go(chapter,i)
+ go(chapter,i,true,openNew)
  jumpTarget.value={i:ws.active,time:Date.now(),epub:{chapter,anchor}}
  }
  const selected=ref(''),repair=ref(''),linkStart=ref(''),draft=ref<Doc>(),query=ref('')
@@ -310,5 +467,5 @@ export const useStudy=defineStore('study',()=>{
   ws.focus=false
  }
  })
- return {init,ws,dialog,dialogId,open,close,go,epubGo,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
+ return {init,ws,dialog,dialogId,open,close,go,selectTab,newTab,pinTab,closeTab,moveTab,syncPaneTab,activeTabId,epubGo,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
 })

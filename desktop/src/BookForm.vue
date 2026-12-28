@@ -7,6 +7,7 @@ const app=useStudy(),lib=useLibrary()
 const book=app.dialog==='manage'?lib.books[+app.dialogId]:undefined
 const mode=ref('本地文件'),files=shallowRef<Record<string,Uint8Array>>({}),url=ref(''),etag=ref(''),paths=ref<string[]>([]),busy=ref(false),status=ref('')
 const keepOriginal=ref(false)
+const singleChapter=ref(false)
 const prepared=shallowRef<Awaited<ReturnType<typeof prepareBook>>>()
 const fields={name:'书名',author:'作者',series:'系列',order:'系列顺序',publisher:'出版社',category:'分类',tags:'标签',status:'阅读状态'}
 const meta=reactive<Record<string,string>>({})
@@ -96,7 +97,7 @@ async function submit(update=false){
  files.value=r.files;paths.value=book.paths||[];etag.value=r.etag
  }
  if(paths.value.some(p=>!files.value[p]))throw Error('原文件路径已改变，未更新')
- const result=await prepareBook(Object.fromEntries(paths.value.map(p=>[p,files.value[p]])),{...meta},book?.repo||url.value.trim(),etag.value,book)
+ const result=await prepareBook(Object.fromEntries(paths.value.map(p=>[p,files.value[p]])),{...meta},book?.repo||url.value.trim(),etag.value,book,false,singleChapter.value)
  if(result.preview){prepared.value=result;status.value='';return}
  await commit(result.request)
  }catch(e){status.value=String(e)}finally{busy.value=false}
@@ -147,7 +148,8 @@ async function confirmPreview(){
 <div id="sources"><label v-for="p in Object.keys(files)" :key="p"><input type="checkbox" v-model="paths" :value="p">{{p}}</label></div>
 </template>
 <input v-else :key="mode" type="file" multiple :webkitdirectory="mode==='文件夹'?true:undefined" id="files" aria-label="选择书稿" accept=".md,.markdown,.txt,.html,.htm,.xhtml,.epub,.pdf" @change="choose">
-<p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF，多个文件按自然顺序合并。总计不超过 64 MB。</p></template>
+<p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF，多个文件按自然顺序合并。总计不超过 64 MB。</p>
+<label><input id="singleChapter" type="checkbox" v-model="singleChapter">HTML 整篇作为单章导入（不自动拆章）</label></template>
 <label v-if="book?.format?.toUpperCase()==='EPUB'">原位升级 EPUB<input type="file" accept=".epub" :disabled="busy" @change="previewUpgrade"></label>
 <div class="metadata"><label v-for="(label,key) of fields" :key="key">{{label}}<input :id="'meta'+key" maxlength="180" v-model="meta[key]" :placeholder="key==='name'?'自动识别':'选填'"></label></div>
 <label class="coverFile">封面<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" @change="image"></label>
