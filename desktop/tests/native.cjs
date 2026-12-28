@@ -73,6 +73,9 @@ async function run() {
     if (benchmarkFile) return await require("./library-benchmark.cjs").measure(p,proc.pid,started,benchmarkFile,true);
     await delay(1800);
     await p.waitForSelector('.libBook')
+    if (process.env.STUDY_TEST_READING === "1") {
+      return await require("./reading.cjs")(p);
+    }
     if (process.env.STUDY_TEST_GUIDE === "1") {
       await require("./guide.cjs")(p);
       return;

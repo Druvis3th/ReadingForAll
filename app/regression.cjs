@@ -4,7 +4,7 @@ const path = require("node:path");
 const cwd = path.resolve(__dirname, "..");
 const env = { ...process.env };
 for (const name of ["LEGACY_DB", "ISM_FIXTURE", "STUDY_LIBRARY_SAMPLE", "STUDY_TEST_DELETE", "STUDY_TEST_EPUB",
-                    "STUDY_TEST_GUIDE", "STUDY_TEST_PDF", "STUDY_TEST_RECOVERY", "STUDY_RECOVERY_STAGE", "STUDY_PDF_ADVANCED",
+                    "STUDY_TEST_GUIDE", "STUDY_TEST_READING", "STUDY_TEST_PDF", "STUDY_TEST_RECOVERY", "STUDY_RECOVERY_STAGE", "STUDY_PDF_ADVANCED",
                     "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT", "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT",
                     "STUDY_EPUB_ORIGINALS"])
   delete env[name];
@@ -21,6 +21,7 @@ run(env.ISM_TEST_PYTHON || "python", ["-B", "-m", "unittest", "discover", "-s", 
 run("cargo", ["test", "--locked", "--features", "custom-protocol", "--manifest-path", "desktop/src-tauri/Cargo.toml"]);
 for (const target of ["app/books.cjs", "desktop/tests/native.cjs"]) {
   run(process.execPath, [target], {STUDY_TEST_GUIDE: "1"});
+  run(process.execPath, [target], {STUDY_TEST_READING: "1"});
   run(process.execPath, [target], {STUDY_TEST_DELETE: "1"});
   run(process.execPath, [target], {STUDY_TEST_EPUB: "1"});
   run(process.execPath, [target], {STUDY_TEST_RECOVERY: "1"});

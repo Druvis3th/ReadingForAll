@@ -90,6 +90,9 @@ await runWeb(async (b, base, dir, serverPid) => {
         p.screenshot({ path: process.env.TEMP + "/ismtest/" + n + ".png" });
 
     await wait(".libBook");
+    if (process.env.STUDY_TEST_READING === "1") {
+      return await require("../desktop/tests/reading.cjs")(p);
+    }
     if (process.env.STUDY_TEST_GUIDE === "1") {
       await require("../desktop/tests/guide.cjs")(p);
       return;
