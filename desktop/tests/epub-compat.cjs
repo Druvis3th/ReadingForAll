@@ -139,4 +139,4 @@ async function verifyRestoredEpub(page) {
   await page.locator("#matches .match").first().waitFor();
 }
 
-module.exports = { verifyEpubReader, verifyRestoredEpub };
+module.exports = { verifyEpubReader, verifyRestoredEpub, epubFixture };

@@ -950,11 +950,12 @@
   /* Book metadata form */
   .metadata {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
     gap: 10px;
   }
 
   .metadata label {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -962,7 +963,13 @@
     color: var(--ink-secondary);
   }
 
+  #panel input[type="file"] {
+    max-width: 100%;
+    min-width: 0;
+  }
+
   .coverFile {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 10px;

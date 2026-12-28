@@ -1240,7 +1240,7 @@ function edit(id = "", a = {}, kind = "note") {
     x.kind === "concept" ? "概念词条" : "阅读注释",
     `<form id="editor">
  ${x.quote ? `<blockquote>${esc(x.quote)}</blockquote>` : ""}
- <input id="title" placeholder="标题" required value="${esc(x.title)}">
+ <input id="title" aria-label="笔记标题" placeholder="标题" required value="${esc(x.title)}">
  ${
    x.kind === "note"
      ? `<div class="actions"><select id="layer">${opts(
@@ -1572,7 +1572,7 @@ async function syncNow(show = true, decision = {}) {
  ${
    c
      ? `<h3>${esc(c.path)}</h3><div class="pair"><div>网站 · ${esc(x.title)} ${x.deleted ? "已删除" : ""}<pre>${esc(x.text)}</pre></div><div>外部 · ${esc(c.title)} ${c.deleted ? "已删除" : ""}<pre>${esc(c.text)}</pre></div></div>
- <input id="mergedTitle" value="${esc(x.title)}"><textarea id="merged" rows="6">${esc(x.text)}</textarea><div class="actions">${["local", "external", "merge"].map((k, i) => btn(["保留网站版", "采用外部版", "保存人工合并"][i], `resolveConflict('${k}')`, "chip")).join("")}</div>`
+ <input id="mergedTitle" aria-label="合并标题" value="${esc(x.title)}"><textarea id="merged" aria-label="合并正文" rows="6">${esc(x.text)}</textarea><div class="actions">${["local", "external", "merge"].map((k, i) => btn(["保留网站版", "采用外部版", "保存人工合并"][i], `resolveConflict('${k}')`, "chip")).join("")}</div>`
      : `同步完成。${scheduleConfig.enabled ? "自动同步已开启 · 每 " + scheduleConfig.interval + " 秒检查一次。" : "自动同步已关闭，可在设置中开启。"}`
  }`,
         true,
@@ -2512,6 +2512,8 @@ function enhance(root) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "picker";
+    if (s.id === "dest") b.setAttribute("aria-label", "关联目标");
+    if (s.id === "rel") b.setAttribute("aria-label", "关系类型");
     s.after(b);
     const update = () => {
       b.innerHTML =

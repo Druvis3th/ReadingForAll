@@ -12,7 +12,7 @@ const desktop = path.resolve(__dirname, ".."),
   dir = path.join(root, "desktop");
 const exe = path.join(dir, "study-desktop.exe");
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function run() {
+async function run(resume = false) {
   const port = await new Promise((resolve, reject) => {
     const server = net.createServer();
     server.once('error', reject).listen(0, '127.0.0.1', () => {
@@ -20,8 +20,8 @@ async function run() {
       server.close(() => resolve(port));
     });
   });
-  fs.mkdirSync(dir);
-  fs.copyFileSync(sourceExe, exe);
+  if (!resume) fs.mkdirSync(dir);
+  if (!resume) fs.copyFileSync(sourceExe, exe);
   fs.copyFileSync(path.join(desktop, 'study-root'), path.join(dir, 'study-root'));
   const benchmarkFile = process.env.STUDY_LIBRARY_SAMPLE;
   const recoveryStage = process.env.STUDY_RECOVERY_STAGE;
@@ -44,7 +44,7 @@ async function run() {
     env: {
       ...process.env,
       STUDY_NO_SINGLE_INSTANCE: "1",
-      WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview-" + Date.now()),
+      WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
     },
@@ -72,6 +72,17 @@ async function run() {
     await p.waitForURL("**://tauri.localhost/**", { timeout: 45000 });
     if (benchmarkFile) return await require("./library-benchmark.cjs").measure(p,proc.pid,started,benchmarkFile,true);
     await delay(1800);
+    if (process.env.STUDY_TEST_UX === "1") {
+      await require("./ux.cjs")(p, path.join(dir, "profile"), resume);
+      if (!resume) {
+        const closed = new Promise(resolve => proc.once("exit", resolve));
+        cp.execFileSync("powershell.exe", ["-NoProfile", "-Command",
+          `if (!(Get-Process -Id ${proc.pid}).CloseMainWindow()) {exit 1}`], {windowsHide:true});
+        await Promise.race([closed, delay(8000)]);
+        assert.equal(proc.exitCode, 0, "Desktop did not exit normally");
+      }
+      return;
+    }
     await p.waitForSelector('.libBook')
     if (process.env.STUDY_TEST_READING === "1") {
       return await require("./reading.cjs")(p);
@@ -151,6 +162,8 @@ async function run() {
     await p.locator('.libBook .book').first().click()
     await p.locator('#panel .row a').first().click()
     await p.waitForSelector('article p.body-p')
+    await p.locator('article p.body-p').first().scrollIntoViewIfNeeded()
+    await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     await p.screenshot({path:path.join(root,'read.png')})
     await p.locator('article p.body-p').first().dblclick()
     await p.click('#pop button:text("注释")')
@@ -213,13 +226,19 @@ async function run() {
       cp.spawnSync("taskkill.exe", ["/PID", String(proc.pid), "/T", "/F"], {stdio:"ignore",windowsHide:true});
       await Promise.race([closed, delay(5000)]);
     }
-    // Allow Chromium's out-of-process helpers to release their profile handles.
+  }
+}
+async function main() {
+  try {
+    await run();
+    if (process.env.STUDY_TEST_UX === "1") await run(true);
+  } finally {
     if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith("rfa-native-test-"))
       throw Error("Unexpected test path");
     await fs.promises.rm(root, { recursive:true, force:true, maxRetries:10, retryDelay:250 });
   }
 }
-run().catch((e) => {
+main().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });

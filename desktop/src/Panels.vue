@@ -352,7 +352,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 </template>
 <template v-else-if="name==='edit'">
 <form id="editor" @submit.prevent="saveDoc">
-<blockquote v-if="x.quote">{{x.quote}}</blockquote><input id="title" placeholder="标题" required v-model="x.title">
+<blockquote v-if="x.quote">{{x.quote}}</blockquote><input id="title" aria-label="笔记标题" placeholder="标题" required v-model="x.title">
 <div v-if="x.kind==='note'" class="actions"><small>{{app.docs[x.layer!]?.title}}</small><Picker v-model="x.color!" aria-label="高亮颜色" :options="app.colors.map(([label,col],i)=>({value:i,label,dot:col}))"/></div>
 <textarea id="text" aria-label="笔记正文" aria-keyshortcuts="Control+Enter" @keydown="saveFromKeyboard" rows="7" placeholder="支持 Markdown、[[概念]] 和 #标签" v-model="x.text"></textarea>
 <div class="actions"><button v-for="(e,i) in x.links" :key="i" type="button" class="chip" @click="x.links?.splice(i,1)">{{e.type}} · {{app.docs[e.id]?.title}} ×</button></div>
@@ -436,7 +436,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <h3>{{currentConflict.path}}</h3>
 <p v-if="currentConflict.contextChanged">引用区发生变化，请先将要保留的内容移入正文或合并框。</p>
 <div class="pair"><div>桌面版 {{app.docs[currentConflict.id]?.title}} {{app.docs[currentConflict.id]?.deleted?'已删除':''}}<pre>{{app.docs[currentConflict.id]?.text}}</pre></div><div>Markdown · {{currentConflict.title}} {{currentConflict.deleted?'已删除':''}}<pre>{{currentConflict.text}}</pre></div></div>
-<input id="mergedTitle" v-model="mergeTitle"><textarea id="merged" rows="6" v-model="merged"></textarea>
+<input id="mergedTitle" aria-label="合并标题" v-model="mergeTitle"><textarea id="merged" aria-label="合并正文" rows="6" v-model="merged"></textarea>
 <div class="actions"><button class="chip" @click="resolve('local')">保留桌面版</button><button class="chip" @click="resolve('external')">{{currentConflict.deleted?'确认删除':'采用外部版'}}</button><button class="pill" @click="resolve('merge')">保存人工合并</button></div>
 </template>
 <p v-else>自动同步{{app.schedule.enabled?'已开启 · 每 '+app.schedule.interval+' 秒':'已关闭'}}。</p>

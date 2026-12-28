@@ -5,6 +5,24 @@ const os = require("node:os");
 const assert = require("node:assert");
 
 async function main() {
+  if (process.env.STUDY_TEST_UX === "1") {
+    return runWeb(async (_, base, dir) => {
+      const { chromium } = require("playwright-core");
+      for (const resume of [false, true]) {
+        const ctx = await chromium.launchPersistentContext(path.join(dir, "browser"), {
+          executablePath: process.env.CHROME_PATH || ["C:/Program Files/Google/Chrome/Application/chrome.exe",
+            "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(f => fs.existsSync(f)),
+        });
+        try {
+          const page = ctx.pages()[0];
+          await page.goto(base);
+          await require("../desktop/tests/ux.cjs")(page, dir, resume);
+        } finally {
+          await ctx.close();
+        }
+      }
+    });
+  }
   if (process.env.STUDY_TEST_RECOVERY === "1") {
     const {
       runRecoveryDrill,
