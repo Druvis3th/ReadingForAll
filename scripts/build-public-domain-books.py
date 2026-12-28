@@ -31,7 +31,7 @@ VOLUMES = [
         "author": "马克思、恩格斯 著；博古 译",
         "deathYear": 1946,
         "publicDomainBasis": "原著作者马克思（1883）、恩格斯（1895）与译者博古（秦邦宪，1946）均逝世超过 80 年，按中国著作权法及国际通行期限均已进入公有领域",
-        "mode": "split_h3",
+        "mode": "split_manifesto",
         "pages": [
             {"page": "共產黨宣言 (博古)", "title": "共产党宣言（博古译本）"},
         ],
@@ -88,6 +88,7 @@ VOLUMES = [
         "author": "彭湃 著",
         "deathYear": 1929,
         "publicDomainBasis": "作者彭湃逝世于 1929 年（超过 95 年），1926 年出版之《海丰农民运动报告》与书信已进入国内外公有领域",
+        "sourceNote": "原版《海丰农民运动报告》（1926 年《农民运动丛书》第二种，维基文库 rev 14237985）第三章即从“（三）粮业维持会之压迫农民”起排，且原文扫描墨损字按维基文库底本保留为“□”。",
         "mode": "split_h2_plus_appendix",
         "pages": [
             {"page": "海豐農民運動報告", "title": "海丰农民运动报告"},
@@ -123,6 +124,11 @@ SKIP_CLASSES = {
     "header_notes",
     "gen_header_notes",
     "header-notes",
+    "licensetpl",
+    "licensetpl_wrapper",
+    "layouttemplate",
+    "ws-summary",
+    "mbox-text",
 }
 
 SKIP_IDS = {"toc", "ws-header", "headerContainer", "catlinks", "ws-data", "header_notes"}
@@ -182,7 +188,7 @@ class WikisourceCleaner(HTMLParser):
             return True
         if amap.get("id") in SKIP_IDS:
             return True
-        if any(k.startswith("toc") for k in cls):
+        if any(k.startswith(("toc", "licensetpl")) for k in cls):
             return True
         if amap.get("role") == "navigation":
             return True
@@ -303,6 +309,11 @@ def extract_blocks(raw_html):
             continue
         if "公有领域" in plain and ("版权" in plain or "著作权" in plain) and len(plain) < 260:
             continue
+        low_plain = plain.lower()
+        if "public domain" in low_plain or "falsefalse" in low_plain:
+            continue
+        if plain in ("原文", "译文", "曲谱") and kind == "p":
+            continue
         if re.fullmatch(r"\d+(\.\d+)?\s+\S.{0,30}", plain) and kind == "p":
             # Drop leftover MediaWiki TOC line items (e.g. "1 上（一）", "2 中国的资产阶级与辛亥革命")
             continue
@@ -327,7 +338,8 @@ def render_blocks_html(blocks):
     return "\n".join(out)
 
 
-def split_by_heading(blocks, split_tags, fallback_title):
+def split_by_heading(blocks, split_tags, fallback_title, rename_headings=None):
+    rename_headings = rename_headings or {}
     chapters = []
     current_title = None
     current_blocks = []
@@ -341,7 +353,12 @@ def split_by_heading(blocks, split_tags, fallback_title):
     for kind, content in blocks:
         plain = re.sub(r"<[^>]+>", "", content).strip()
         if kind in split_tags:
-            if plain in ("目录", "目次", "序言", "共产党宣言", "共產黨宣言"):
+            if plain in rename_headings:
+                flush()
+                current_title = rename_headings[plain]
+                current_blocks = []
+                continue
+            if plain in ("目录", "目次", "序言"):
                 continue
             flush()
             current_title = plain
@@ -403,8 +420,15 @@ def main():
             sources.append({"title": page_name, "url": page_url, "revid": revid})
 
             blocks = extract_blocks(parsed["text"]["*"])
-            if mode == "split_h3":
-                chapters.extend(split_by_heading(blocks, {"h3"}, None))
+            if mode == "split_manifesto":
+                chapters.extend(
+                    split_by_heading(
+                        blocks,
+                        {"h2", "h3"},
+                        None,
+                        rename_headings={"共产党宣言": "共产党宣言（引论）", "共產黨宣言": "共产党宣言（引论）"},
+                    )
+                )
             elif mode == "split_h2_plus_appendix" and p_idx == 0:
                 chapters.extend(split_by_heading(blocks, {"h2"}, None))
             else:
@@ -425,16 +449,22 @@ def main():
             "author": vol_spec["author"],
             "deathYear": vol_spec["deathYear"],
             "publicDomainBasis": vol_spec["publicDomainBasis"],
+            **({"sourceNote": vol_spec["sourceNote"]} if vol_spec.get("sourceNote") else {}),
             "sources": sources,
             "chaptersCount": len(chapters),
         }
         doc_html = build_volume_html(vol_record, chapters)
 
         # Strict sanity assertions on produced HTML
+        body_part = doc_html.split("<body>", 1)[1]
         assert "<script" not in doc_html.lower(), f"<script found in {vol_spec['slug']}"
         assert "<img" not in doc_html.lower(), f"<img found in {vol_spec['slug']}"
         assert "<a " not in doc_html.lower(), f"<a found in {vol_spec['slug']}"
         assert "[编辑]" not in doc_html, f"[编辑] found in {vol_spec['slug']}"
+        assert "public domain" not in body_part.lower(), f"Public domain boilerplate leaked in {vol_spec['slug']}"
+        assert "falsefalse" not in body_part.lower(), f"falsefalse boilerplate leaked in {vol_spec['slug']}"
+        for bad_lbl in ("<p class=\"body-p\">原文</p>", "<p class=\"body-p\">译文</p>", "<p class=\"body-p\">曲谱</p>"):
+            assert bad_lbl not in body_part, f"Stray label {bad_lbl} in {vol_spec['slug']}"
         found_ids = re.findall(r'<h1 id="([^"]+)" class="chapter-title">', doc_html)
         assert len(found_ids) == len(chapters), f"Chapter count mismatch in {vol_spec['slug']}"
         for cid in found_ids:

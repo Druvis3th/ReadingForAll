@@ -18,11 +18,13 @@ for (const [i, entry] of manifest.books.entries()) {
   const fullPath = path.join(root, entry.file)
   if (!fs.existsSync(fullPath)) throw Error('Missing built-in volume: ' + entry.file)
   const bytes = fs.readFileSync(fullPath)
-  if (entry.htmlSha256) {
-    const actual = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase()
-    if (actual !== String(entry.htmlSha256).toUpperCase()) {
-      throw Error(`Built-in volume SHA-256 mismatch for ${entry.file}: expected ${entry.htmlSha256}, got ${actual}`)
-    }
+  const expected = String(entry.htmlSha256 || '').trim().toUpperCase()
+  if (!/^[0-9A-F]{64}$/.test(expected)) {
+    throw Error(`Missing or invalid htmlSha256 for ${entry.file}`)
+  }
+  const actual = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase()
+  if (actual !== expected) {
+    throw Error(`Built-in volume SHA-256 mismatch for ${entry.file}: expected ${expected}, got ${actual}`)
   }
   const raw = bytes.toString('utf8').replace(/\r\n?/g, '\n')
   const parts = raw.slice(0, raw.lastIndexOf('</section>') + 10).split(/(?=<section id="chap-)/).slice(1)

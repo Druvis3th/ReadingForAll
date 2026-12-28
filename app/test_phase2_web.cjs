@@ -33,12 +33,12 @@ runWeb(async (browser, base, HOME) => {
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
     p.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE ' + m.text()); });
-    await p.goto(BASE + '/#chap-manifesto-05');
+    await p.goto(BASE + '/#chap-manifesto-06');
     await p.waitForSelector('article p.body-p');
     await p.waitForTimeout(700);
     const setup = await p.evaluate(async () => {
-      await loadChapters(['chap-manifesto-05']);
-      const c = by('chap-manifesto-05');
+      await loadChapters(['chap-manifesto-06']);
+      const c = by('chap-manifesto-06');
       const el = document.createElement('article'); el.innerHTML = c.body;
       const text = el.textContent;
       const a = anchor(text, 10, 30, c);
@@ -194,7 +194,7 @@ runWeb(async (browser, base, HOME) => {
     const pc = await ctx.newPage();
     const assocErrors = [];
     pc.on('pageerror', e => assocErrors.push(e.message));
-    await pc.goto(BASE + '/#chap-manifesto-05');
+    await pc.goto(BASE + '/#chap-manifesto-06');
     await pc.waitForSelector('article p.body-p');
     await pc.waitForTimeout(800);
     async function selectRange(a, b) {

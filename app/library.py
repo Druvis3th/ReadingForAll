@@ -50,11 +50,12 @@ def parse(root, _manifest_mtime_ns, _manifest_size, files):
     texts = {}
     for i, (entry, (p, _, _)) in enumerate(zip(manifest["books"], files)):
         raw_bytes = p.read_bytes()
-        expected_sha = (entry.get("htmlSha256") or "").upper()
-        if expected_sha:
-            actual_sha = hashlib.sha256(raw_bytes).hexdigest().upper()
-            if actual_sha != expected_sha:
-                raise ValueError(f"内置书目校验失败：{entry['file']} 摘要不匹配")
+        expected_sha = str(entry.get("htmlSha256") or "").strip().upper()
+        if not re.fullmatch(r"[0-9A-F]{64}", expected_sha):
+            raise ValueError(f"内置书目缺少有效的 htmlSha256 摘要：{entry['file']}")
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest().upper()
+        if actual_sha != expected_sha:
+            raise ValueError(f"内置书目校验失败：{entry['file']} 摘要不匹配")
         s = raw_bytes.decode("utf8")
         chapters = []
         for body in re.split(

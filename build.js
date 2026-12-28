@@ -8,11 +8,13 @@ const series = manifest.series || '红色经典'
 const books = manifest.books.map(entry => {
   const fullPath = path.join(__dirname, entry.file)
   const bytes = fs.readFileSync(fullPath)
-  if (entry.htmlSha256) {
-    const actual = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase()
-    if (actual !== String(entry.htmlSha256).toUpperCase()) {
-      throw Error(`Built-in volume SHA-256 mismatch for ${entry.file}`)
-    }
+  const expected = String(entry.htmlSha256 || '').trim().toUpperCase()
+  if (!/^[0-9A-F]{64}$/.test(expected)) {
+    throw Error(`Missing or invalid htmlSha256 for ${entry.file}`)
+  }
+  const actual = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase()
+  if (actual !== expected) {
+    throw Error(`Built-in volume SHA-256 mismatch for ${entry.file}`)
   }
   const html = bytes.toString('utf8').replace(/\r\n?/g, '\n')
   const parts = html.slice(0, html.lastIndexOf('</section>') + 10).split(/(?=<section id="chap-)/).slice(1)

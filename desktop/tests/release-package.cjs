@@ -116,6 +116,16 @@ function testVersionAndDocsChecks(tmp) {
   const badHtml = runSync(process.execPath, ["app/check-version.cjs", "--release", "--root", fakeRoot]);
   assert.notEqual(badHtml.status, 0, "Tampered built-in book HTML must be rejected");
   fs.writeFileSync(firstHtml, origHtml);
+
+  // 6) Missing htmlSha256 in books/manifest.json must fail closed
+  const mPath = path.join(fakeRoot, "books/manifest.json");
+  const origManifest = fs.readFileSync(mPath, "utf8");
+  const brokenManifest = JSON.parse(origManifest);
+  brokenManifest.books[0].htmlSha256 = "";
+  fs.writeFileSync(mPath, JSON.stringify(brokenManifest, null, 2));
+  const missingSha = runSync(process.execPath, ["app/check-version.cjs", "--release", "--root", fakeRoot]);
+  assert.notEqual(missingSha.status, 0, "Missing htmlSha256 must be rejected");
+  fs.writeFileSync(mPath, origManifest);
   console.log("1. Release version, MIT license, manifest hash & docs checks (positive + negative) passed");
 }
 

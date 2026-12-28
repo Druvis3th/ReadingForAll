@@ -45,7 +45,7 @@
 | Obsidian 同步 | `app/server.py`（`sync` / `schedule.json`） | `desktop/src-tauri/src/sync.rs`、`schedule.rs`、`protocol.rs` | 桌面端额外支持 `studyreader://` 协议回链与单实例唤起 |
 | 备份与迁移 | `app/server.py`（`portable` / `POST /api/import-portable`） | `desktop/src-tauri/src/portable.rs`、`recovery.rs` | `study-portable-2` 双向整库迁移 + 中断恢复记录 |
 | 前端界面 | `app/reader.js`、`app/modules/*.js` | `desktop/src/*.vue`、`desktop/src/{bridge,study,marks,preferences}.ts` | `app/styles/{tokens,base,layout,components,pdf}.css` 为唯一共享样式源 |
-| 原书子模块 | `ismism-{realism,metaphysics,idealism,praxis,modernity}/` | 构建时由 `desktop/catalog.mjs` 编译进 `assets/catalog.json` | 5 个 Git 子模块，只读来源 |
+| 内置公有领域书目 | `books/manifest.json`、`books/*.html`（5 卷红色经典） | 构建时由 `desktop/catalog.mjs` 校验哈希并编译进 `assets/catalog.json` | 仓库自带公有领域文本，免子模块初始化 |
 | 旧版迁移页 | `ismism-desktop-transfer/export.html` | 首页「迁移配置」与设置页内嵌入口 | 兼容导出旧浏览器 `study-preferences-1` JSON |
 
 ---

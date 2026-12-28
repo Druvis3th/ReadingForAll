@@ -24,8 +24,8 @@
           "revid": 14248183
         }
       ],
-      "chaptersCount": 8,
-      "htmlSha256": "4817FFF21211F0B40A5FB7E49E5CA71A43A90B66DC392971A5AD90E1B5086C95"
+      "chaptersCount": 9,
+      "htmlSha256": "75CCD075095F8ADAC88BFF0EAACBEE953CE33FE3C886239518E7C260CF5BF5EA"
     },
     {
       "slug": "lidazhao",
@@ -63,7 +63,7 @@
         }
       ],
       "chaptersCount": 5,
-      "htmlSha256": "A183F88B6A9E5C48F3DD8034D807B2962A891151843492325F80E53202F34E32"
+      "htmlSha256": "418FE57398415ED4A3E6B6B2B612EC01A5DB8994BE8C52C0BB0319E2D81316BE"
     },
     {
       "slug": "fangzhimin",
@@ -86,7 +86,7 @@
         }
       ],
       "chaptersCount": 2,
-      "htmlSha256": "CA1331BA2BA541AE4B1FD5B5D13B05E1C0FD3A55E2FA57DA640F77419796EA7A"
+      "htmlSha256": "762AC7A4E5240DB17A9AD5D1C2DDE33CF3975D30979A90D0BCEBC76D1EB1FAAD"
     },
     {
       "slug": "quqiubai",
@@ -124,7 +124,7 @@
         }
       ],
       "chaptersCount": 5,
-      "htmlSha256": "B61796FF8EF9E936025CCDD6529ADF95AB5036715631143160CF80046455D306"
+      "htmlSha256": "6FD35051E9559FE7AC49C128294815664C256EF45177A2CA6CD31E83BB94796B"
     },
     {
       "slug": "pengpai",
@@ -134,6 +134,7 @@
       "author": "彭湃 著",
       "deathYear": 1929,
       "publicDomainBasis": "作者彭湃逝世于 1929 年（超过 95 年），1926 年出版之《海丰农民运动报告》与书信已进入国内外公有领域",
+      "sourceNote": "原版《海丰农民运动报告》（1926 年《农民运动丛书》第二种，维基文库 rev 14237985）第三章即从“（三）粮业维持会之压迫农民”起排，且原文扫描墨损字按维基文库底本保留为“□”。",
       "sources": [
         {
           "title": "海豐農民運動報告",
@@ -147,7 +148,7 @@
         }
       ],
       "chaptersCount": 5,
-      "htmlSha256": "FA3A52AFE15CBB08CB22077DC64AAC5ECB6627BF10DB68A99675029E91FBB8A4"
+      "htmlSha256": "3D1679CC53141D67080DB5B6634CF755CC39F94B47659145813DA3F1C769B07F"
     }
   ]
 }

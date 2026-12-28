@@ -1,4 +1,4 @@
-import os, tempfile, unittest, subprocess, sys
+import os, tempfile, unittest, subprocess, sys, json, shutil
 from unittest.mock import patch
 import io, zipfile, base64, sqlite3
 from pathlib import Path
@@ -608,6 +608,13 @@ class Library(unittest.TestCase):
             self.assertIn("app/python_lib/mistune/__init__.py", z.namelist())
             self.assertNotIn("app/python_lib/bin/mistune.exe", z.namelist())
             self.assertIn("books/manifest.json", z.namelist())
+            self.assertIn("template.html", z.namelist())
+            self.assertIn("使用说明.md", z.namelist())
+            guide_text = z.read("使用说明.md").decode("utf8")
+            self.assertNotIn("主义主义", guide_text)
+            manifest_data = json.loads(z.read("books/manifest.json").decode("utf8"))
+            for entry in manifest_data["books"]:
+                self.assertIn(entry["file"], z.namelist())
             self.assertFalse(any(p.startswith("ismism-") for p in z.namelist()))
             with tempfile.TemporaryDirectory() as offline:
                 z.extractall(offline, [p for p in z.namelist()
@@ -718,6 +725,36 @@ class Library(unittest.TestCase):
             )
         )
         self.assertEqual(res["added"], 1)
+
+    def test_builtin_public_domain_corpus_clean_and_fail_closed_hash(self):
+        books, bodies, texts = r.library.library(r.ROOT)
+        self.assertEqual(len(books), 5)
+        for book in books:
+            raw = (r.ROOT / book["file"]).read_text("utf8")
+            body_html = raw.split("<body>", 1)[1]
+            low = body_html.lower()
+            self.assertNotIn("public domain", low, book["file"])
+            self.assertNotIn("falsefalse", low, book["file"])
+            self.assertNotIn("姊妹计划", body_html, book["file"])
+            self.assertNotIn("<script", raw.lower(), book["file"])
+            self.assertNotIn("<img", raw.lower(), book["file"])
+        manifesto = next(b for b in books if b["slug"] == "manifesto")
+        preamble = next((c for c in manifesto["chapters"] if "引论" in c["title"]), None)
+        self.assertIsNotNone(preamble, "Manifesto opening preamble must be its own chapter")
+        self.assertIn("一个幽灵", texts[preamble["id"]])
+        preface_1890 = next(c for c in manifesto["chapters"] if "一八九〇" in c["title"])
+        self.assertNotIn("一个幽灵", texts[preface_1890["id"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            shutil.copytree(r.ROOT / "books", troot / "books")
+            mpath = troot / "books" / "manifest.json"
+            mdata = json.loads(mpath.read_text("utf8"))
+            mdata["books"][0]["htmlSha256"] = ""
+            mpath.write_text(json.dumps(mdata, ensure_ascii=False), "utf8")
+            r.library.parse.cache_clear()
+            with self.assertRaisesRegex(ValueError, "htmlSha256|摘要"):
+                r.library.library(troot)
+            r.library.parse.cache_clear()
 
 
 if __name__ == "__main__":

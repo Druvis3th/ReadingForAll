@@ -97,9 +97,13 @@ try {
     foreach ($vol in $bookManifest.books) {
         $htmlPath = Join-Path $repoRoot ($vol.file -replace '/', '\')
         if (!(Test-Path -LiteralPath $htmlPath)) { throw "Missing built-in volume HTML: $($vol.file)" }
+        $expectedHash = [string]$vol.htmlSha256
+        if ($expectedHash -notmatch '^[A-Fa-f0-9]{64}$') {
+            throw "Missing or invalid htmlSha256 in books/manifest.json for $($vol.file)"
+        }
         $htmlHash = Get-Sha256File -LiteralPath $htmlPath
-        if ($vol.htmlSha256 -and $htmlHash -ne $vol.htmlSha256.ToUpperInvariant()) {
-            throw "Built-in volume SHA-256 mismatch for $($vol.file): expected $($vol.htmlSha256), got $htmlHash"
+        if ($htmlHash -ne $expectedHash.ToUpperInvariant()) {
+            throw "Built-in volume SHA-256 mismatch for $($vol.file): expected $expectedHash, got $htmlHash"
         }
         $volumes += [ordered]@{
             slug = $vol.slug

@@ -121,7 +121,7 @@ runWeb(async (browser, base, HOME) => {
       assert.deepEqual(await p.evaluate(() => assetState), LEGACY, 'state restored from SQLite after localStorage loss');
       assert.deepEqual(Object.keys(await p.evaluate(() => ({ ...localStorage }))).sort(), ['appearance', 'stateMigratedV2', 'work']);
       assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#chap-manifesto-01', 'continue reading uses SQLite last_read');
-      assert.match(await p.locator('.libBook').first().innerText(), /17%/, 'home progress comes from SQLite progress');
+      assert.match(await p.locator('.libBook').first().innerText(), /15%/, 'home progress comes from SQLite progress');
       await p.click('#marks');
       const marksText = await p.locator('dialog[open]').first().innerText();
       assert.match(marksText, /共产党宣言（博古译本）/);
@@ -129,20 +129,20 @@ runWeb(async (browser, base, HOME) => {
       await p.keyboard.press('Escape');
 
       // Runtime progress + last_read + favorite toggles.
-      await p.goto(BASE + '/#chap-manifesto-05');
+      await p.goto(BASE + '/#chap-manifesto-06');
       await p.waitForSelector('article p.body-p');
       await p.waitForTimeout(500);
-      await until(async () => (await getState()).last_read.global === 'chap-manifesto-05', 3000, 'last_read persist');
-      assert.equal((await getState()).last_read.byBook.manifesto, 'chap-manifesto-05');
+      await until(async () => (await getState()).last_read.global === 'chap-manifesto-06', 3000, 'last_read persist');
+      assert.equal((await getState()).last_read.byBook.manifesto, 'chap-manifesto-06');
       assert.equal(await p.locator('.panehead button[title="收藏章节"].active').count(), 0, 'new chapter starts unfavorited');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => (await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite add replace');
+      await until(async () => (await getState()).favorites.includes('chap-manifesto-06'), 3000, 'favorite add replace');
       assert.equal(await p.evaluate(() => localStorage.getItem('favorites')), null, 'favorites not written to legacy localStorage');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => !(await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite removal replace');
+      await until(async () => !(await getState()).favorites.includes('chap-manifesto-06'), 3000, 'favorite removal replace');
       assert.deepEqual((await getState()).favorites, ['chap-manifesto-01', 'chap-manifesto-02'], 'favorite removal persisted, not just memory');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => (await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite readd');
+      await until(async () => (await getState()).favorites.includes('chap-manifesto-06'), 3000, 'favorite readd');
 
       await p.evaluate(() => {
         const el = document.querySelector('.pane');
@@ -150,7 +150,7 @@ runWeb(async (browser, base, HOME) => {
         el.dispatchEvent(new Event('scroll'));
       });
       const progressed = await until(async () => {
-        const v = (await getState()).progress['chap-manifesto-05'];
+        const v = (await getState()).progress['chap-manifesto-06'];
         return v > 0 ? v : null;
       }, 4000, 'debounced progress persist');
       assert.equal(await p.evaluate(() => localStorage.getItem('progressV3')), null, 'progress not written to legacy key');
