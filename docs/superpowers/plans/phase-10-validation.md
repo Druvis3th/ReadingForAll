@@ -54,15 +54,15 @@ ZIP 八项白名单、程序版本及逐项校验通过。许可清单覆盖 Car
 
 ## 独立 Windows 机器待验收
 
-当前用于独立无开发工具 Windows 机器实机与读屏验收的干净提交正式候选包基于 `366f116`（MIT 许可 + 5 卷公有领域红色经典，9 项严格白名单，版本 `0.2.0`）。将 ZIP、[验包脚本](../../../desktop/tests/verify-package.ps1) 和下方的预期 SHA-256 放在空目录，以下命令只读取包内容和机器信息，不启动程序：
+当前用于独立无开发工具 Windows 机器实机与读屏验收的干净提交正式候选包基于 `960964e`（MIT 许可 + 5 卷 26 章公有领域红色经典，9 项严格白名单，版本 `0.2.0`）。将 ZIP、[验包脚本](../../../desktop/tests/verify-package.ps1) 和下方的预期 SHA-256 放在空目录，以下命令只读取包内容和机器信息，不启动程序：
 
 ```powershell
-$zip = '.\StudyReader-0.2.0-win-x64-A5E2F986899D.zip'
-$hash = 'A5E2F986899DFB263FD320B4B71B45F914F487C4F545004B600707D4DBC4D824'
+$zip = '.\StudyReader-0.2.0-win-x64-EAEF61DF1EF6.zip'
+$hash = 'EAEF61DF1EF609979E3D15C82996815B11EB944504A9D472E984D0ED8B6C72F1'
 .\verify-package.ps1 -Archive $zip -ExpectedHash $hash
 ```
 
-- 预期 `StudyReader.exe` SHA-256：`270F5B4E06D939406477FD7B9672C098AFFA0C6F4190B693ACA2EFB2DCF8ECAE`（17,985,536 字节）
+- 预期 `StudyReader.exe` SHA-256：`F1186091B5696DBE6742119516777EB3C100E90C9BBCDF1E5A515312BAA5EB49`（17,984,512 字节）
 - 预期白名单条目数：`9`（含根目录 MIT `LICENSE`）
 
 ### 实机验收勾选与记录表
