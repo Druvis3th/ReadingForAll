@@ -22,8 +22,8 @@
 
 ### B. 并行确认分发范围，决定候选包内容
 
-- [ ] 项目维护者核对五卷正文和插图的授权主体、公开分发范围及署名要求，留存依据。五个上游提交未发现独立许可文件，Git 提交与哈希仅能证明来源。同步明确项目自身的对外许可，复核 [第三方声明](../../../desktop/third-party/README.md)、字体、WASM 和实际打包内容。
-- [ ] 授权明确后沿用五卷方案。若无法确认，先决定继续内部试用还是改用已获授权样本。后者需要调整目录生成、首次启动、内置卷数断言、旧章 ID 兼容和文档，先更新验收范围再重跑，不能直接删掉五卷发行。
+- [x] 项目维护者确认正式版不使用原《主义主义》五卷，改为内置 5 卷无争议公有领域马克思主义与红色经典文献（原作者与中文作者/译者均逝世于 1946 年及以前，中文维基文库溯源并登记 `revid` 与 SHA-256）；同步确定项目采用 **MIT 开源许可**（根目录 [LICENSE](../../../LICENSE) 及各包清单），并复核 [第三方声明](../../../desktop/third-party/README.md)、字体、WASM 与九项打包白名单。
+- [x] 已彻底移除 5 个 `ismism-*` 子模块与 `.gitmodules`，双端目录加载（[library.py](../../../app/library.py)、[catalog.mjs](../../../desktop/catalog.mjs)）、[build.js](../../../build.js)/[template.html](../../../template.html)、外部路由与全部测试均切换至 `books/manifest.json`，保留旧库只读与历史别名兼容，并完成 32 步全量回归与性能复测（见第八节）。
 
 ### C. 生成可复验的正式候选包
 
@@ -191,7 +191,33 @@
 | 网页 | 500 | 2268 | 326 | 228.1 / 307.0 | 876 | 236 | 1081 | 全部达标 |
 | 桌面 | 500 | 2135 | 232 | 161.3 / 227.3 | 699 | 186 | 1663 | 全部达标 |
 
-- **尚未关闭的 C / B / D 项**：
-  - B：项目维护者确认五卷正文与插图分发授权及项目自身对外开源许可。
-  - C：提交本轮代码后，在独立干净 Windows 构建目录以同一干净提交运行 `npm run package:release` 产出正式候选包并完成整套回归/升级演练，同时补充低内存、长时间连续翻页及缺少 `STSong-Light` 时的视觉人工检查。
-  - D：无开发工具 Windows 实机验收与实际读屏/高对比度/200% 缩放人工核验。
+- **尚未关闭的 C / D 项**：
+  - C：在另一台独立干净构建环境复现同一提交（可选复核）以及低内存、长时间连续翻页、缺少 `STSong-Light` 时的视觉人工检查。
+  - D：在独立无开发工具 Windows 机器上按[实机验收清单](phase-10-validation.md#独立-windows-机器待验收)完成 `StudyReader-0.2.0-win-x64-A5E2F986899D.zip` 验包、断网首启、升级回退、实际读屏/高对比度/200% 缩放人工核验；通过后升至 `1.0.0` 并重算最终校验值发布。
+
+## 八、阶段 10.4 MIT 许可与公有领域五卷替换及正式候选包（`366f116`）
+
+依据[设计方案](../specs/2026-12-28-public-domain-catalog-and-mit-design.md)完成项目开源许可落地、内置默认书目无争议替换与干净提交正式候选包构建（版本号按计划保持 `0.2.0`，待 D 节实机验收通过后再升至 `1.0.0`）：
+
+### 变更摘要
+
+1. **MIT 开源许可落地**：新增根目录 [LICENSE](../../../LICENSE)（`2026 ReadingForAll Contributors`），同步在 `package.json`、`desktop/package.json`、`desktop/src-tauri/Cargo.toml` 声明 `MIT`，并更新 [desktop/third-party/README.md](../../../desktop/third-party/README.md)；正式包、内部包、[verify-package.ps1](../../../desktop/tests/verify-package.ps1) 与 [release-upgrade.cjs](../../../desktop/tests/release-upgrade.cjs) 统一对齐为 **9 项严格白名单**（新增 `LICENSE`）。
+2. **移除 `ismism-*` 子模块并切换 5 卷公有领域红色经典（`books/`）**：
+   - 通过 [build-public-domain-books.py](../../../scripts/build-public-domain-books.py) 从 `zh.wikisource.org` 拉取并清洗 5 卷（共 25 章、约 466 KB，全部原作者与中文作者/译者逝世于 1946 年及以前），登记每篇 `revid`、URL、逝世年份与 `htmlSha256` 至 [books/manifest.json](../../../books/manifest.json)：
+     - 第一卷《共产党宣言（博古译本）》（8 章，`4817FFF21211...`）
+     - 第二卷《李大钊文选》（5 章，`A183F88B6A9E...`）
+     - 第三卷《方志敏文选》（2 章，`CA1331BA2BA5...`）
+     - 第四卷《瞿秋白文选》（5 章，`B61796FF8EF9...`）
+     - 第五卷《海丰农民运动报告》（5 章，`FA3A52AFE15C...`）
+   - 删除 5 个 `ismism-*` 子模块与 `.gitmodules`，开发与干净环境不再需要 `git submodule update --init`。
+   - 双端目录加载（[library.py](../../../app/library.py)、[catalog.mjs](../../../desktop/catalog.mjs)）、前端界面系列展示（[books.js](../../../app/modules/books.js)、[Graph.vue](../../../desktop/src/Graph.vue)、[Panels.vue](../../../desktop/src/Panels.vue)）、外部路由（[server.py](../../../app/server.py)、[sync.rs](../../../desktop/src-tauri/src/sync.rs)）及单文件导出（[build.js](../../../build.js)、[template.html](../../../template.html)）全部切换至 `books/manifest.json`（系列名 `红色经典`），保留 SQLite `user_version = 2`、`ismism.db`、内部默认作用域 `ismism` 与旧 `book: 主义主义` 外部路由兼容。
+
+### 验证与干净提交正式候选包证据
+
+- **完整 32 步回归**：`test-results/full-1798468541808-13816.json`（**32 / 32 步退出 0**，含 Python 45/45、Rust 50/50、双端首用/阅读/UX/删书/10.2 数据安全/崩溃恢复、EPUB/PDF 往返、百兆双向迁移 107.8 MiB / 122.2 MiB、混合库 66 项核对、标签页与 HTML 分章）。
+- **性能基准复测**：`test-results/benchmark-1798469060649-5692.json`（退出 0，每组 20 次）— 100 本网页 `1254 ms / 49.3-56.2 ms / 188 ms`、桌面 `1428 ms / 31.5-76.4 ms / 477 ms`；500 本网页 `1717 ms / 190.0-211.4 ms / 802 ms`、桌面 `2043 ms / 124.5-141.2 ms / 578 ms`，**全部达标**。
+- **干净提交正式候选包（`366f116bcf28d1f40a8fe6d155f7d92307539eba`，`dirty: false`）**：
+  - 归档文件：`desktop/src-tauri/target/release-package/StudyReader-0.2.0-win-x64-A5E2F986899D.zip`
+  - ZIP SHA-256：`A5E2F986899DFB263FD320B4B71B45F914F487C4F545004B600707D4DBC4D824`
+  - `StudyReader.exe` SHA-256：`270F5B4E06D939406477FD7B9672C098AFFA0C6F4190B693ACA2EFB2DCF8ECAE`（17,985,536 字节）
+  - 随附文件：`.zip.sha256`、`.zip.manifest.json`（9 项白名单、313 项依赖零缺失、`verify-package.ps1` 与 `node desktop/tests/release-package.cjs <ZIP>` 均退出 0）。
