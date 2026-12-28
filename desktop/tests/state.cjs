@@ -10,12 +10,11 @@ const { spawn, spawnSync } = require("child_process");
 
 const desktopDir = path.resolve(__dirname, "..");
 const exeCandidates = [
-  process.env.STUDY_EXE,
   path.join(desktopDir, "src-tauri", "target", "debug", "study-desktop.exe"),
   path.join(desktopDir, "StudyReader.exe"),
 ].filter(Boolean);
-const sourceExe = exeCandidates.find((p) => fs.existsSync(p));
-if (!sourceExe) {
+const sourceExe = process.env.STUDY_EXE || exeCandidates.find((p) => fs.existsSync(p));
+if (!sourceExe || !fs.statSync(sourceExe, { throwIfNoEntry: false })?.isFile()) {
   console.error("state.cjs: no built desktop exe found");
   process.exit(2);
 }

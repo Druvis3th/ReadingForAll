@@ -10,12 +10,11 @@ const { spawn, spawnSync } = require("child_process");
 const { chromium } = require("playwright-core");
 
 const desktopDir = path.resolve(__dirname, "..");
-const sourceExe = [
-  process.env.STUDY_EXE,
+const sourceExe = process.env.STUDY_EXE || [
   path.join(desktopDir, "src-tauri", "target", "debug", "study-desktop.exe"),
   path.join(desktopDir, "StudyReader.exe"),
 ].filter(Boolean).find((p) => fs.existsSync(p));
-if (!sourceExe) {
+if (!sourceExe || !fs.statSync(sourceExe, { throwIfNoEntry: false })?.isFile()) {
   console.error("phase2.cjs: no built desktop exe found");
   process.exit(2);
 }

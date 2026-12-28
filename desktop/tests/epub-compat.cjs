@@ -46,7 +46,13 @@ function epubFixture(version, missing = false) {
       ...Object.fromEntries(Object.entries(entries).map(([name, value]) => [name, strToU8(value)])),
       "OPS/image.png": Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=", "base64"),
-    })) };
+    }, { mtime: new Date(2020, 0, 1) })) };
+}
+
+// ZIP timestamps are fixed so the two processes can recreate identical EPUB bytes.
+function checkOriginals(file, included) {
+  const expected = require("node:crypto").createHash("sha256").update(epubFixture(3).buffer).digest("hex");
+  require("node:child_process").execFileSync(process.env.ISM_TEST_PYTHON || "python", [require("node:path").join(__dirname, "check-epub-originals.py"), file, included ? expected : ""], { windowsHide: true });
 }
 
 async function verifyEpubReader(page) {
@@ -120,23 +126,38 @@ async function verifyEpubReader(page) {
       await card.locator(".book").click();
       await panel.locator(".epub-toc").getByText("正文一").click();
       await pane.locator('[data-epub-anchor="quote"] mark').waitFor();
+      await pane.getByRole("button", { name: /下一章/ }).click();
+      await pane.getByRole("heading", { name: "正文二" }).waitFor();
       await page.locator(".logo").click();
+      await card.waitFor();
     }
   }
 }
 
-async function verifyRestoredEpub(page) {
-  const card = page.locator(".libBook").filter({ hasText: "EPUB 3 兼容验收" });
-  await card.locator(".book").click();
-  const toc = page.locator("#panel .epub-toc");
-  await toc.getByText("正文一").click();
+async function verifyRestoredEpub(page, db) {
+  checkOriginals(db, process.env.STUDY_EPUB_ORIGINALS === "1");
   const pane = page.locator(".pane[data-side='0']");
-  await pane.locator('[data-epub-anchor="quote"] mark').waitFor();
-  await pane.getByText("读脚注").click();
-  await pane.getByText("脚注正文").waitFor();
-  await page.locator(".search").click();
-  await page.locator("#find").fill("双端迁移的唯一摘录");
-  await page.locator("#matches .match").first().waitFor();
+  for (const version of [2, 3]) {
+    const card = page.locator(".libBook").filter({ hasText: `EPUB ${version} 兼容验收` });
+    await card.locator(".primary").filter({ hasText: "继续阅读" }).click();
+    await pane.getByRole("heading", { name: "正文二" }).waitFor();
+    await page.locator(".logo").click();
+    await card.locator(".book").click();
+    const toc = page.locator("#panel .epub-toc");
+    await toc.getByText("正文一").click();
+    await pane.locator('[data-epub-anchor="quote"] mark').waitFor();
+    await pane.getByAltText("测试插图").scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelector('img[alt="测试插图"]')?.naturalWidth === 1);
+    await pane.getByText("读脚注").click();
+    await pane.getByText("脚注正文").waitFor();
+    await pane.getByText("返回引用").click();
+    await pane.locator('[data-epub-anchor="ref"]').waitFor();
+    await page.locator(".search").click();
+    await page.locator("#find").fill("双端迁移的唯一摘录");
+    await page.locator("#matches .match[data-hit]").first().waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".logo").click();
+  }
 }
 
-module.exports = { verifyEpubReader, verifyRestoredEpub, epubFixture };
+module.exports = { verifyEpubReader, verifyRestoredEpub, epubFixture, checkOriginals };

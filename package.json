@@ -5,7 +5,9 @@
     "test": "node app/regression.cjs",
     "test:quick": "node app/regression.cjs --quick",
     "release:inventory": "node app/release-inventory.cjs",
-    "benchmark:library": "node desktop/tests/library-benchmark.cjs",
+    "benchmark:library": "node app/regression.cjs --benchmark",
+    "test:mixed": "node desktop/tests/mixed.cjs",
+    "test:epub": "node desktop/tests/epub-roundtrip.cjs",
     "test:pdf": "node app/pdf-assets.cjs && node desktop/tests/pdf-roundtrip.cjs",
     "pdf:assets": "node app/pdf-assets.cjs --write"
   },

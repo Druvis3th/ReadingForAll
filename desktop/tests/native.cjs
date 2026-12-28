@@ -86,6 +86,7 @@ async function run(resume = false) {
     await p.waitForSelector('.libBook')
     if (process.env.STUDY_RELEASE_SAMPLES)
       return await require("./release-samples.cjs")(p);
+    if (process.env.STUDY_TEST_MIXED) return await require("./mixed.cjs")(p);
     if (process.env.STUDY_TEST_READING === "1") {
       return await require("./reading.cjs")(p);
     }
@@ -144,7 +145,7 @@ async function run(resume = false) {
       if (process.env.STUDY_EPUB_IMPORT) {
         await call({ op: "import_portable", path: path.resolve(process.env.STUDY_EPUB_IMPORT) });
         await p.reload();
-        await verifyRestoredEpub(p);
+        await verifyRestoredEpub(p, path.join(dir, "profile", "data", "ismism.db"));
         console.log("Web EPUB migration restored in desktop reader");
         return;
       }

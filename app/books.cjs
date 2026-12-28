@@ -110,6 +110,7 @@ await runWeb(async (b, base, dir, serverPid) => {
     await wait(".libBook");
     if (process.env.STUDY_RELEASE_SAMPLES)
       return await require("../desktop/tests/release-samples.cjs")(p);
+    if (process.env.STUDY_TEST_MIXED) return await require("../desktop/tests/mixed.cjs")(p);
     if (process.env.STUDY_TEST_READING === "1") {
       return await require("../desktop/tests/reading.cjs")(p);
     }
@@ -156,7 +157,7 @@ await runWeb(async (b, base, dir, serverPid) => {
         });
         assert(response.ok(), await response.text());
         await p.reload();
-        await verifyRestoredEpub(p);
+        await verifyRestoredEpub(p, path.join(dir, "data", "ismism.db"));
         console.log("Desktop EPUB migration restored in web reader");
         return;
       }
