@@ -84,6 +84,8 @@ async function run(resume = false) {
       return;
     }
     await p.waitForSelector('.libBook')
+    if (process.env.STUDY_RELEASE_SAMPLES)
+      return await require("./release-samples.cjs")(p);
     if (process.env.STUDY_TEST_READING === "1") {
       return await require("./reading.cjs")(p);
     }

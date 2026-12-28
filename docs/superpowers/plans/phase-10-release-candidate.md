@@ -2,6 +2,8 @@
 
 从 `main` 的 `2dcbe62` 开始。当前程序版本仍为 `0.2.0`，本阶段第一批产物只供内部试装，不上传发行页。
 
+第二批已从独立检出构建，完成双端真实样本和旧版升级回退演练。最新包、实测数据和未关闭项目见[试装验收记录](phase-10-validation.md)。
+
 ## 构建及检查
 
 在独立 Windows 工作目录检出指定提交及子模块。按[开发环境要求](../../../desktop/README.md#开发与验证)安装工具，确认 Node、Python、Cargo 可用。在根目录运行下列命令，每步检查退出码，失败时停止。
@@ -9,6 +11,7 @@
 ```powershell
 git submodule update --init --recursive
 git submodule status
+python -m pip install -r requirements.txt --target app/python_lib
 npm ci
 npm ci --prefix desktop
 npm run test:quick
@@ -29,8 +32,8 @@ npm run release:inventory
 
 Release 构建只写入 Cargo 目标目录，不替换正在使用的桌面程序。打包前核对 npm 与 Rust 的清单、锁文件、Tauri 配置及 EXE 产品和文件版本。输出目录为 `desktop/src-tauri/target/internal/`。
 
-- ZIP 仅从指定路径加入 `StudyReader.exe`、`study-root`、`README.md`、`PDF.js-LICENSE`。打包后逐项读取并比较 SHA-256，另存 ZIP 校验值。留存原始包，解压到空目录后试装。
-- `dependencies.json` 单独列出本机安装的桌面非开发 npm 依赖、PDF.js、Cargo 普通依赖树和网页 vendor 文件摘要。它反映依赖声明，可能包含构建用宏和未进入产物的包。还需核对实际嵌入内容、许可证原文、署名、随附字体和内置五卷的分发范围。
+- 第二批 ZIP 限定为 `StudyReader.exe`、`study-root`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt` 和 `dependencies.json`。打包后逐项比较 SHA-256，另存 ZIP 校验值。
+- 清单列出桌面非开发 npm 依赖、PDF.js、Cargo 普通依赖树、网页 Python 依赖和 vendor 文件摘要。打包脚本按版本收集许可原文，缺少文本时失败。清单可能包含构建用宏和未进入产物的包。详见[第三方来源](../../../desktop/third-party/README.md)和[更新记录](../../../desktop/CHANGELOG.md)。
 - 试装前检查父目录，避免误复制旧数据库和知识库。旧程序与原数据保持配对，升级、恢复和回退均在副本中演练。详见[内部试装与回退](../../../desktop/README.md#内部试装与回退)。
 
 ## 第一批记录

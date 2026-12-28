@@ -6,6 +6,10 @@ $exe = Join-Path $target 'release\study-desktop.exe'
 $version = (Get-Content -Raw -LiteralPath "$PSScriptRoot\package.json" | ConvertFrom-Json).version
 node "$PSScriptRoot\..\app\check-version.cjs"
 if ($LASTEXITCODE) { throw 'Version validation failed' }
+node "$PSScriptRoot\..\app\pdf-assets.cjs"
+if ($LASTEXITCODE) { throw 'Offline assets failed validation' }
+node "$PSScriptRoot\..\app\release-inventory.cjs"
+if ($LASTEXITCODE) { throw 'Incomplete third-party notices' }
 $info = (Get-Item -LiteralPath $exe).VersionInfo
 if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
     throw 'Build the matching release executable first.'
@@ -15,6 +19,10 @@ $files = [ordered]@{
     'study-root' = "$PSScriptRoot\study-root"
     'README.md' = "$PSScriptRoot\README.md"
     'PDF.js-LICENSE' = "$PSScriptRoot\..\app\public\pdfjs\LICENSE"
+    'CHANGELOG.md' = "$PSScriptRoot\CHANGELOG.md"
+    'THIRD-PARTY.md' = "$PSScriptRoot\third-party\README.md"
+    'THIRD-PARTY-NOTICES.txt' = "$target\internal\THIRD-PARTY-NOTICES.txt"
+    'dependencies.json' = "$target\internal\dependencies.json"
 }
 $out = Join-Path $target 'internal'
 [void][IO.Directory]::CreateDirectory($out)

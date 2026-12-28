@@ -123,7 +123,11 @@ async function main() {
       const sel = selector.replace(/select(?=\[|$|\s)/g, ".picker");
       const native = await evaluate("(()=>{const e=document.querySelector(" + JSON.stringify(selector) + ");if(!e||e.tagName!=='SELECT')return false;e.value=" + JSON.stringify(value) + ";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
       if (native) return true;
-      await page.locator(sel).click({ timeout: 5000 });
+      // Picker closes on ancestor scroll. Finish scrolling the trigger before opening it.
+      const picker = page.locator(sel);
+      await picker.scrollIntoViewIfNeeded({ timeout: 5000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await picker.click({ timeout: 5000 });
       await page.locator('.fly [role=option][data-value=' + JSON.stringify(String(value)) + ']').click({ timeout: 5000 });
       return true;
     };

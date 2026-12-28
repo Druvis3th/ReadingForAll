@@ -6,7 +6,7 @@ const env = { ...process.env };
 for (const name of ["LEGACY_DB", "ISM_FIXTURE", "STUDY_LIBRARY_SAMPLE", "STUDY_TEST_DELETE", "STUDY_TEST_EPUB",
                     "STUDY_TEST_GUIDE", "STUDY_TEST_READING", "STUDY_TEST_PDF", "STUDY_TEST_RECOVERY", "STUDY_RECOVERY_STAGE", "STUDY_PDF_ADVANCED",
                     "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT", "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT",
-                    "STUDY_EPUB_ORIGINALS", "STUDY_TEST_UX"])
+                    "STUDY_EPUB_ORIGINALS", "STUDY_TEST_UX", "STUDY_RELEASE_SAMPLES"])
   delete env[name];
 function run(command, args, flags = {}) {
   console.log(">", command, ...args, ...Object.keys(flags));
