@@ -164,6 +164,6 @@ npm ci
 | 第 7 阶段 | PDF 导入、离线原版阅读、批注框选、双向迁移 | ✅ 首版完成（待补真实书与低内存/干净机器验收） |
 | 第 8 阶段 | 10 / 100 / 500 本大书库性能测量与瓶颈优化、故障恢复演练 | ✅ 已完成（单书恢复延期至 1.0 后，详见 [第 8 阶段方案](superpowers/specs/2026-12-27-large-library-and-recovery-design.md)） |
 | 第 9 阶段 | 空书库首用引导、键盘及显示体验 | [双端自动化通过](superpowers/plans/phase-9-user-experience.md) |
-| 第 10 阶段 | 正式版打包、依赖与许可声明、干净 Windows 升级/回退演练 | [进行中](superpowers/plans/phase-10-release-candidate.md) |
+| 第 10 阶段 | 正式版打包、依赖与许可声明、干净 Windows 升级/回退演练 | [试装结果](superpowers/plans/phase-10-validation.md) · [1.0 发布前计划](superpowers/plans/phase-10-release-readiness.md) |
 
 > **文档更新约定**：以后新增阶段设计稿放入 `docs/superpowers/specs/`；调整状态、数据表、接口或测试命令时，同步更新本文档与 [roadmap.md](roadmap.md)。
