@@ -20,7 +20,19 @@ async function toggleSplitMenu(){
  const top=Math.min(window.innerHeight-220,r.bottom+5)
  splitMenuStyle.value={left:left+'px',top:top+'px'}
 }
-const list=computed(()=>app.notes.filter(x=>x.chapter===app.key()&&app.visible(x)&&!app.ink(x)))
+const noteFilter=ref<'all'|'note'|'highlight'>('all')
+const allMarks=computed(()=>app.notes
+ .filter(x=>x.chapter===app.key()&&app.visible(x))
+ .sort((a,b)=>(a.start??Infinity)-(b.start??Infinity)||(a.created||0)-(b.created||0)))
+const noteCount=computed(()=>allMarks.value.filter(x=>!app.ink(x)).length)
+const inkCount=computed(()=>allMarks.value.length-noteCount.value)
+const list=computed(()=>noteFilter.value==='note'?allMarks.value.filter(x=>!app.ink(x)):noteFilter.value==='highlight'?allMarks.value.filter(x=>app.ink(x)):allMarks.value)
+function convertHighlight(d:Doc){app.edit({...d,markType:'annotation'})}
+async function removeHighlight(d:Doc){
+ if(!app.editable(d))return app.tip('请先切换到可编辑的图层')
+ await app.save({...d,deleted:true})
+ app.tip('已移入回收站')
+}
 const layers=computed(()=>{const order=lib.state.layer_orders[scope(app.active)]||ws.layerOrder||[]
 return [...app.group()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):999)-(order.includes(b.id)?order.indexOf(b.id):999))})
 const bin=computed(()=>Object.values(app.docs).filter(x=>x.kind==='layer'&&x.inBin&&x.deleted&&scope(x)===scope(app.active)))
@@ -194,7 +206,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <aside class="annotations">
 <div class="actions modes"><button :class="{chip:!ws.layers}" @click="ws.layers=false">{{app.by[app.key()]?.book.pdf?'本页':'本章'}}</button><button :class="{chip:ws.layers}" @click="ws.layers=true">图层</button><button @click="app.open('timeline')">时间轴</button></div>
 <template v-if="ws.layers">
-<div class="actions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button><button @click="app.open('timeline')">时间</button></div>
+<div class="actions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button></div>
 <small>拖动排列 · 数字表示阅读顺序</small>
 <div class="layerRows"><template v-for="l in layers" :key="l.id">
 <section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="more=l.id" @click="app.switchLayer(l.id)">
@@ -221,7 +233,17 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <button class="removeLayer" :disabled="app.active.locked||layers.length===1" @click="remove(app.active)">删除</button></div></div>
 <details class="layerBin" v-if="bin.length"><summary>图层回收站 · {{bin.length}}</summary><div v-for="l in bin" :key="l.id" class="row">{{l.title}} <button @click="app.save({...l,inBin:false,deleted:false}).then(()=>app.switchLayer(l.id))">恢复</button></div></details>
 </template>
-<template v-else><div class="railTitle">{{app.title(app.key())}}</div><small>{{app.active?.title}} · {{list.length}} 条注释</small>
-<Note v-for="n in list" :key="n.id" :item="n" full/><p v-if="!list.length" class="empty dim">选中文字添加注释，双击选择整段。</p></template>
+<template v-else><div class="railTitle">{{app.title(app.key())}}</div>
+<div class="actions sidebarFilter"><button :class="{chip:noteFilter==='all'}" @click="noteFilter='all'">全部 {{allMarks.length}}</button><button :class="{chip:noteFilter==='note'}" @click="noteFilter='note'">注释 {{noteCount}}</button><button :class="{chip:noteFilter==='highlight'}" @click="noteFilter='highlight'">高亮 {{inkCount}}</button></div>
+<small>{{app.active?.title}} · {{noteCount}} 条注释 · {{inkCount}} 处高亮</small>
+<template v-for="n in list" :key="n.id">
+<section v-if="app.ink(n)" :data-id="n.id" class="card inkCard" :class="{chosen:app.selected===n.id}" :style="{'--color':app.colors[n.color||0]?.[1]||'#888'}" @click="!($event.target as HTMLElement).closest('button') && app.jump(n)">
+ <small class="inkMeta"><i class="inkDot" :style="{background:app.colors[n.color||0]?.[1]||'#888'}"></i><span>{{app.colors[n.color||0]?.[0]||'高亮'}} · {{app.docs[n.layer!]?.title||''}} · {{date(n.at)}}</span></small>
+ <blockquote>{{n.quote}}</blockquote>
+ <div class="actions"><button v-if="n.chapter" @click="app.jump(n)">定位</button><button v-if="app.editable(n)" @click="convertHighlight(n)">转为注释</button><button v-if="app.editable(n)" @click="removeHighlight(n)">删除</button></div>
+</section>
+<Note v-else :item="n" full/>
+</template>
+<p v-if="!list.length" class="empty dim">{{noteFilter==='note'?'暂无注释，选中文字可添加注释。':noteFilter==='highlight'?'暂无高亮，选中文字选择颜色即可高亮。':'选中文字添加注释或高亮，双击选择整段。'}}</p></template>
 </aside></template></div>
 </main></template>

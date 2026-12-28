@@ -115,3 +115,15 @@
 - **形态**：`extension/` 目录下的 Chrome/Edge MV3 扩展，支持「单页抓取」与「系列多页链接发现 + 预览勾选列表」，仅提取正文并过滤无关导航/页脚，图片转 Base64 内嵌，统一输出 `<article><header><h2 class="chapter-title">` 语义 HTML 以直接复用上述双端解析器；同时提供本地 HTML 下载兜底。
 - **双端本地导入端点**：网页端 `127.0.0.1:8765`、桌面端 `127.0.0.1:8766`（设置 `STUDY_NO_SINGLE_INSTANCE=1` 时禁用桌面端点），默认关闭；设置页提供开关、端口与 Bearer Token 的生成/复制/重置卡片。
 - **剩余发布前事项**：A.4（10.2 数据安全人工复核）、B（五卷与第三方授权确认）、C（干净环境正式候选包构建）及 D（独立 Windows 与辅助技术验收）仍保持未完成状态。
+
+### 后续体验打磨（标签等宽、常驻 `+`、侧栏高亮、去重时间入口）
+
+在 `964f6b0` 之后完成四项双端界面打磨（不改 SQLite schema、接口或 `work.tabs` 格式）：
+
+1. **标签页等宽与压缩**：[layout.css](../../../app/styles/layout.css) 将 `.tabs > div` / `.inlineTabs > div` 改为 `flex: 0 1 168px; min-width: 72px; max-width: 168px`，标题 `<a>` 使用 `flex: 1; min-width: 0`，不再随标题长度伸缩，数量过多时统一等比压缩至 `72px` 后横向滚动。
+2. **`+` 按钮右端常驻可见**：保留现有 `.inlineTabs > div` / `.tabs > div` DOM 结构，将 `.addTab` 改为 `position: sticky; inset-inline-end: 0` 并配所属容器不透明底色与左侧微阴影，标签少时紧贴末个标签，溢出时停靠最右端不滑出视野。
+3. **右侧边栏展示文章高亮**：双端「本页 / 本章」面板（[reader.js](../../../app/reader.js)、[Workspace.vue](../../../desktop/src/Workspace.vue)）改为同时展示注释与纯高亮，按原文 `start` 升序排列；新增 `全部 / 注释 / 高亮` 筛选（默认 `全部`），计数改为 `X 条注释 · Y 处高亮`。纯高亮渲染为紧凑色条卡片 `.card.inkCard`（无 `<h3>`），点击定位，当前图层可写时支持「转为注释」与「删除」；网页端 `refreshMarks` 补改为始终刷新 `.annotations`，确保划线/擦除/撤销即时同步。
+4. **移除重复「时间」入口**：保留顶部模式条 `时间轴`，移除双端「图层」面板内打开同一弹窗的 `时间` 按钮（[experience.js](../../../app/modules/experience.js)、[Workspace.vue](../../../desktop/src/Workspace.vue)）。
+
+- **本轮验证**：`vue-tsc --noEmit` 与桌面 `vite build` 通过；网页端 [tabs-and-html.cjs](../../../desktop/tests/tabs-and-html.cjs)（已扩充等宽、14 标签溢出压缩及 `+` 常驻可见、单「时间轴」入口、高亮即时显示/筛选/转注释/删除）、`smoke.cjs`、`features.cjs`、`interaction.cjs`、`test_state_web.cjs` 全部退出 0。
+- **待办提醒**：现有 `StudyReader.exe` 与内部 ZIP 仍基于 `961b8ed`，本次界面打磨尚未重编桌面 Release 包或重跑完整 32 步 `npm test`。

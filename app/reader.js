@@ -615,7 +615,7 @@ function refreshMarks(result, items) {
     paint(pane, k);
     updateTreeStats(k);
   }
-  if (ws.layers && $(".annotations")) $(".annotations").innerHTML = sidebar();
+  if ($(".annotations")) $(".annotations").innerHTML = sidebar();
   if (navStamp) navStamp = null;
   return true;
 }
@@ -2516,13 +2516,53 @@ function frame(id, i) {
  <span class="push"></span>${by(id) ? btn(progress[id] === 100 ? "已读" : "标为已读", "setReadingStatus()", "readStatus") : ""}${by(id) ? mark(by(id)) : ""}<small class="percent"></small></div>
  ${pane(id, !!i)}<div class="positionBar"></div></section>`;
 }
+let sidebarFilter = "all";
+function setSidebarFilter(f) {
+  sidebarFilter = f;
+  if ($(".annotations")) $(".annotations").innerHTML = sidebar();
+}
+function convertHighlight(id) {
+  edit(id);
+  if (editing) editing.markType = "annotation";
+}
+async function removeHighlight(id) {
+  if (!editable(all[id])) return tip("请先切换到该图层并解锁");
+  await trash(id);
+}
+function inkCard(x) {
+  const c = by(x.chapter);
+  const [colName, colHex] = colors[x.color || 0] || ["高亮", "#888"];
+  const canEdit = editable(x);
+  return `<section class="card inkCard ${selected === x.id ? "chosen" : ""}" data-id="${x.id}" style="--color:${colHex}" onclick="if(!event.target.closest('button'))jump('${x.id}')">
+ <small class="inkMeta"><i class="inkDot" style="background:${colHex}"></i><span>${esc(colName)} · ${esc(all[x.layer]?.title || "")} · ${date(x.at)}</span></small>
+ <blockquote>${esc(x.quote || "")}</blockquote>
+ <div class="actions">${c ? btn("定位", `jump('${x.id}')`) : ""}${canEdit ? btn("转为注释", `convertHighlight('${x.id}')`) + btn("删除", `removeHighlight('${x.id}')`) : ""}</div></section>`;
+}
 function sidebar() {
   const k = sideIndex ? ws.side : current.id;
-  const list = (noteIndex.byChapter.get(k) || []).filter(
-    (x) => visible(x) && !inkOnly(x),
-  );
+  const allMarks = (noteIndex.byChapter.get(k) || [])
+    .filter((x) => visible(x))
+    .sort(
+      (a, b) =>
+        (a.start ?? Infinity) - (b.start ?? Infinity) ||
+        (a.created || 0) - (b.created || 0),
+    );
+  const noteCount = allMarks.filter((x) => !inkOnly(x)).length;
+  const inkCount = allMarks.length - noteCount;
+  const list =
+    sidebarFilter === "note"
+      ? allMarks.filter((x) => !inkOnly(x))
+      : sidebarFilter === "highlight"
+        ? allMarks.filter((x) => inkOnly(x))
+        : allMarks;
+  const emptyText =
+    sidebarFilter === "note"
+      ? "暂无注释，选中文字可添加注释。"
+      : sidebarFilter === "highlight"
+        ? "暂无高亮，选中文字选择颜色即可高亮。"
+        : "选中文字添加注释或高亮。";
   return `<div class="actions modes">${btn(bookFor(k)?.pdf ? "本页" : "本章", "ws.layers=false;render(true)", ws.layers ? "" : "chip")}${btn("图层", "ws.layers=true;render(true)", ws.layers ? "chip" : "")}${btn("时间轴", "timeline()")}</div>
- ${ws.layers ? layerHtml() : `<div class="railTitle">${esc(tabName(k).slice(0, 28))}</div><small>${esc(all[activeLayer]?.title)} · ${list.length} 条注释</small>${list.map((x) => card(x, true)).join("") || '<p class="dim empty">选中文字写注释。高亮独立保留在原文中。</p>'}`}`;
+ ${ws.layers ? layerHtml() : `<div class="railTitle">${esc(tabName(k).slice(0, 28))}</div><div class="actions sidebarFilter">${btn(`全部 ${allMarks.length}`, "setSidebarFilter('all')", sidebarFilter === "all" ? "chip" : "")}${btn(`注释 ${noteCount}`, "setSidebarFilter('note')", sidebarFilter === "note" ? "chip" : "")}${btn(`高亮 ${inkCount}`, "setSidebarFilter('highlight')", sidebarFilter === "highlight" ? "chip" : "")}</div><small>${esc(all[activeLayer]?.title)} · ${noteCount} 条注释 · ${inkCount} 处高亮</small>${list.map((x) => (inkOnly(x) ? inkCard(x) : card(x, true))).join("") || `<p class="dim empty">${emptyText}</p>`}`}`;
 }
 function chooseLayer(el, i) {
   if (sideIndex !== i) activate(i);

@@ -86,9 +86,87 @@ runWeb(async (browser, base) => {
   await tocLinks.nth(0).click({ modifiers: ["Control"] });
   await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 4);
 
-  // Close the newly opened tab
-  await p.locator(".inlineTabs > div.here .tabClose").click({ force: true });
+  // 4b. Equal tab widths regardless of title length + sticky '+' stays visible on overflow
+  const widths4 = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+  assert.ok(Math.max(...widths4) - Math.min(...widths4) <= 2, "tabs share equal width: " + JSON.stringify(widths4));
+
+  // Open enough tabs to force compression + horizontal overflow
+  for (let i = 0; i < 10; i++) {
+    await p.locator(".inlineTabs .addTab").click();
+  }
+  await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 14);
+  const overflowCheck = await p.evaluate(() => {
+    const bar = document.querySelector(".inlineTabs");
+    const add = bar.querySelector(".addTab");
+    const barRect = bar.getBoundingClientRect();
+    const addRect = add.getBoundingClientRect();
+    const widths = [...bar.querySelectorAll(":scope > div")].map((e) => Math.round(e.getBoundingClientRect().width));
+    return {
+      overflowing: bar.scrollWidth > bar.clientWidth + 1,
+      addVisible: addRect.right <= barRect.right + 2 && addRect.left >= barRect.left - 1,
+      minW: Math.min(...widths),
+      maxW: Math.max(...widths),
+    };
+  });
+  assert.equal(overflowCheck.overflowing, true, "14 tabs overflow inlineTabs");
+  assert.equal(overflowCheck.addVisible, true, "sticky '+' stays visible inside right edge when overflowing");
+  assert.ok(overflowCheck.minW >= 70 && overflowCheck.maxW - overflowCheck.minW <= 2, "compressed tabs keep equal width >= 72px: " + JSON.stringify(overflowCheck));
+
+  // Close extra tabs back to 3
+  for (let i = 0; i < 11; i++) {
+    await p.locator(".inlineTabs > div.here .tabClose").click({ force: true });
+  }
   await p.waitForFunction(() => document.querySelectorAll(".inlineTabs > div").length === 3);
+
+  // 4c. Right sidebar: single '时间轴' entry (no duplicate '时间' button inside 图层)
+  assert.equal(await p.locator('.annotations .modes button', { hasText: /^时间轴$/ }).count(), 1, "top mode bar keeps 时间轴");
+  await p.locator('.annotations .modes button', { hasText: /^图层$/ }).click();
+  await p.waitForSelector(".annotations .layerRows");
+  assert.equal(await p.locator(".annotations button", { hasText: /^时间$/ }).count(), 0, "duplicate 时间 button removed from 图层 tab");
+  await p.locator('.annotations .modes button', { hasText: /^(本章|本页)$/ }).click();
+  await p.waitForSelector(".annotations .sidebarFilter");
+
+  // 4d. Right sidebar: highlight appears immediately, filterable, convertible to note, deletable
+  await p.evaluate(async () => {
+    const art = document.querySelector(".pane article p");
+    const txt = art?.textContent || "";
+    const quote = txt.trim().slice(0, 8);
+    await persist({
+      ...draft({ chapter: current.id, book: bookFor(current.id).name, chapterTitle: current.title, quote, start: document.querySelector(".pane article").textContent.indexOf(quote), prefix: "", suffix: "" }, "note"),
+      id: "test-ink-1",
+      markType: "highlight",
+      color: 1,
+    });
+  });
+  await p.waitForSelector('.annotations .card.inkCard[data-id="test-ink-1"]');
+  await p.locator(".annotations .sidebarFilter button", { hasText: /^高亮 / }).click();
+  assert.equal(await p.locator('.annotations .card.inkCard[data-id="test-ink-1"]').count(), 1, "highlight filter shows inkCard");
+  await p.locator(".annotations .sidebarFilter button", { hasText: /^注释 / }).click();
+  assert.equal(await p.locator('.annotations .card.inkCard[data-id="test-ink-1"]').count(), 0, "note filter hides pure highlight");
+  await p.locator(".annotations .sidebarFilter button", { hasText: /^全部 / }).click();
+  await p.waitForSelector('.annotations .card.inkCard[data-id="test-ink-1"]');
+
+  // Convert highlight to note
+  await p.locator('.annotations .card.inkCard[data-id="test-ink-1"] button', { hasText: "转为注释" }).click();
+  await p.waitForSelector("#editor");
+  await p.fill("#editor #text", "转为注释测试正文");
+  await p.locator("#editor .pill").click();
+  await p.waitForSelector('.annotations .card:not(.inkCard)[data-id="test-ink-1"]');
+
+  // Add second highlight and delete from sidebar
+  await p.evaluate(async () => {
+    const art = document.querySelector(".pane article");
+    const quote = art.textContent.trim().slice(10, 18);
+    await persist({
+      ...draft({ chapter: current.id, book: bookFor(current.id).name, chapterTitle: current.title, quote, start: art.textContent.indexOf(quote), prefix: "", suffix: "" }, "note"),
+      id: "test-ink-2",
+      markType: "highlight",
+      color: 2,
+    });
+  });
+  await p.waitForSelector('.annotations .card.inkCard[data-id="test-ink-2"]');
+  await p.locator('.annotations .card.inkCard[data-id="test-ink-2"] button', { hasText: "删除" }).click();
+  await p.waitForFunction(() => !document.querySelector('.annotations .card[data-id="test-ink-2"]'));
 
   // 5. HTML semantic import via Web UI
   await p.locator('button[title="返回书架"]').click();

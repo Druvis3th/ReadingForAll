@@ -170,7 +170,7 @@
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
-    padding-inline-end: 8px;
+    padding-inline-end: 0;
   }
 
   .inlineTabs::-webkit-scrollbar {
@@ -229,7 +229,7 @@
   .frame > .tabs {
     height: 32px;
     flex: none;
-    padding: 0 8px;
+    padding: 0 0 0 8px;
     background: var(--bg-rail);
     border-bottom: 1px solid var(--border-subtle);
   }
@@ -240,12 +240,13 @@
     align-items: center;
     gap: 2px;
     height: 28px;
-    max-width: 196px;
+    flex: 0 1 168px;
+    min-width: 72px;
+    max-width: 168px;
     padding: 0 6px;
     border-radius: var(--radius-xs);
     color: var(--ink-muted);
     font-size: 12.5px;
-    flex: none;
     border: 1px solid transparent;
     transition: background 120ms ease, border-color 120ms ease;
   }
@@ -266,10 +267,11 @@
 
   .tabs > div a,
   .inlineTabs > div a {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 136px;
     padding: 0 2px;
   }
 
@@ -319,13 +321,26 @@
 
   .tabs .addTab,
   .inlineTabs .addTab {
-    flex: none;
-    width: 26px;
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 2;
+    flex: 0 0 28px;
+    width: 28px;
     height: 26px;
     margin-left: 2px;
     border-radius: var(--radius-xs);
-    opacity: 0.78;
+    opacity: 0.92;
     color: var(--ink-muted);
+  }
+
+  .inlineTabs .addTab {
+    background: var(--bg-canvas);
+    box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--ink-primary) 22%, transparent);
+  }
+
+  .tabs .addTab {
+    background: var(--bg-rail);
+    box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--ink-primary) 22%, transparent);
   }
 
   .tabs .addTab:hover,
@@ -333,6 +348,55 @@
     opacity: 1;
     background: var(--bg-hover);
     color: var(--ink-primary);
+  }
+
+  /* Sidebar filter & compact highlight cards */
+  .annotations .sidebarFilter {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .annotations .sidebarFilter button {
+    min-height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .card.inkCard {
+    padding: 8px 10px;
+    gap: 5px;
+    cursor: pointer;
+  }
+
+  .card.inkCard .inkMeta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .card.inkCard .inkMeta span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .card.inkCard .inkDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    flex: none;
+  }
+
+  .card.inkCard blockquote {
+    margin: 0;
+    padding: 4px 8px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
   /* Layer 2: Slim pane header (34px) */

@@ -58,7 +58,7 @@ function compactLayers() {
       (order.indexOf(a.id) < 0 ? 999 : order.indexOf(a.id)) -
       (order.indexOf(b.id) < 0 ? 999 : order.indexOf(b.id)),
   );
-  return `<div class="actions">${btn("＋ 图层", "newLayer()")}${btn("管理颜色", "manageColors()")}${btn("时间", "timeline()")}</div>
+  return `<div class="actions">${btn("＋ 图层", "newLayer()")}${btn("管理颜色", "manageColors()")}</div>
  <small>拖动排列 · 数字表示阅读顺序</small>
  <div class="layerRows">${display
    .map((l) => {
