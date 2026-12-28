@@ -183,6 +183,13 @@ function volumeSize(books: {pdf?: unknown; chapters: unknown[]}[]) {
   }
   return [chapters && chapters+" 章", pages && pages+" 页"].filter(Boolean).join(" · ") || "0 章";
 }
+const showGuide = ref(!localStorage.getItem("libraryGuideSeen"));
+function rememberGuide(event: Event) {
+  if (!(event.currentTarget as HTMLDetailsElement).open) {
+    showGuide.value = false;
+    localStorage.setItem("libraryGuideSeen", "1");
+  }
+}
 </script>
 
 <template>
@@ -356,6 +363,12 @@ function volumeSize(books: {pdf?: unknown; chapters: unknown[]}[]) {
           </div>
         </header>
 
+        <details class="libraryGuide" :open="showGuide && !library.books.some(book => book.scope)" @toggle="rememberGuide">
+          <summary>首次使用与书库迁移</summary>
+          <p>选择“添加图书”导入本地文件。网页版和桌面版各自保存书库。</p>
+          <p>换端时，在“设置与备份”生成迁移包。导入整库会替换目标端的书库和知识库，确认前请备份。</p>
+          <p>Obsidian 同步处理 Markdown 笔记、概念和索引。图书原文与阅读进度请通过整库迁移带走。</p>
+        </details>
         <section v-if="recentBooks.length" class="recentSection">
           <div class="sectionLabel">
             <h2>最近阅读</h2>

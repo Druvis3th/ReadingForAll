@@ -185,6 +185,12 @@ function bookHome() {
     resume = last && !books[last.v].archived ? last : openBooks[0]?.chapters[0] || chapters[0];
   main.innerHTML = `<header class="libHead"><div><small>个人藏书 · ${openBooks.length} 本</small><div class="homeName"><h1>${esc(libraryName())}</h1><button type="button" title="修改名称" aria-label="修改名称" onclick="renameLibrary()">${svg("Pencil")}</button></div></div>
  <div class="actions">${resume ? `<a class="pill" href="#${resume.id}"><span>${last && !books[last.v].archived ? "继续阅读" : "开始阅读"}</span>${svg("ArrowRight")}</a>` : ""}<button type="button" class="importBtn" onclick="addBook()">${svg("Plus")}<span>添加图书</span></button></div></header>
+ <details class="libraryGuide" ${!books.some(b=>b.scope) && !localStorage.getItem("libraryGuideSeen") ? "open" : ""} ontoggle="if(!this.open)localStorage.setItem('libraryGuideSeen','1')">
+   <summary>首次使用与书库迁移</summary>
+   <p>选择“添加图书”导入本地文件。网页版和桌面版各自保存书库。</p>
+   <p>换端时，在“设置与备份”生成迁移包。导入整库会替换目标端的书库和知识库，确认前请备份。</p>
+   <p>Obsidian 同步处理 Markdown 笔记、概念和索引。图书原文与阅读进度请通过整库迁移带走。</p>
+ </details>
  ${recentReadingCards()}
  <div class="libFilters"><input id="libraryQ" placeholder="搜索书名、作者、标签" oninput="listBooks()">${bookFilters("lib", "listBooks()")}<select id="arch" onchange="listBooks()"><option value="open">在架</option><option value="archived">已归档</option></select>
  <div class="segmented push shelfSwitch" role="group" aria-label="书架视图"><button type="button" data-view="grid" class="${ws.shelfView !== "list" ? "active" : ""}" title="封面网格视图" onclick="setShelfView('grid')">${svg("LayoutGrid")}<span>网格</span></button><button type="button" data-view="list" class="${ws.shelfView === "list" ? "active" : ""}" title="紧凑列表视图" onclick="setShelfView('list')">${svg("List")}<span>列表</span></button></div></div>
@@ -349,7 +355,7 @@ function addBook(kind = "file") {
         btn(title, `addBook('${k}')`, kind === k ? "chip" : ""),
       )
       .join("")}</div>
- ${kind === "github" ? `<div class="actions"><input id="repo" placeholder="https://github.com/作者/仓库">${btn("读取仓库", "readRepo()", "chip")}</div><div id="sources"></div>` : `<input type="file" multiple id="files" ${kind === "folder" ? "webkitdirectory" : ""} accept=".html,.htm,.xhtml,.txt,.epub,.pdf,.md,.markdown">`}
+ ${kind === "github" ? `<div class="actions"><input id="repo" placeholder="https://github.com/作者/仓库">${btn("读取仓库", "readRepo()", "chip")}</div><div id="sources"></div>` : `<input type="file" multiple id="files" aria-label="选择书稿" ${kind === "folder" ? "webkitdirectory" : ""} accept=".html,.htm,.xhtml,.txt,.epub,.pdf,.md,.markdown">`}
  <p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF。选中的多个文件按文件名自然排序合成一本，单次上限 64 MB。</p>
  ${fieldsFor()}<div id="pdfPreview"></div><div class="actions"><button class="pill" id="doImport" onclick="importBook()">导入图书</button><small id="feedback"></small></div>`,
   );

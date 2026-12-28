@@ -146,7 +146,7 @@ async function confirmPreview(){
 <div class="actions"><input placeholder="https://github.com/作者/仓库" v-model="url" :disabled="busy" @input="files={};paths=[]"><button class="chip" :disabled="busy" @click="repo">读取仓库</button></div>
 <div id="sources"><label v-for="p in Object.keys(files)" :key="p"><input type="checkbox" v-model="paths" :value="p">{{p}}</label></div>
 </template>
-<input v-else :key="mode" type="file" multiple :webkitdirectory="mode==='文件夹'?true:undefined" id="files" accept=".md,.markdown,.txt,.html,.htm,.xhtml,.epub,.pdf" @change="choose">
+<input v-else :key="mode" type="file" multiple :webkitdirectory="mode==='文件夹'?true:undefined" id="files" aria-label="选择书稿" accept=".md,.markdown,.txt,.html,.htm,.xhtml,.epub,.pdf" @change="choose">
 <p class="dim">支持 HTML、EPUB、Markdown、TXT 和单个 PDF，多个文件按自然顺序合并。总计不超过 64 MB。</p></template>
 <label v-if="book?.format?.toUpperCase()==='EPUB'">原位升级 EPUB<input type="file" accept=".epub" :disabled="busy" @change="previewUpgrade"></label>
 <div class="metadata"><label v-for="(label,key) of fields" :key="key">{{label}}<input :id="'meta'+key" maxlength="180" v-model="meta[key]" :placeholder="key==='name'?'自动识别':'选填'"></label></div>

@@ -1075,3 +1075,12 @@
 .epub-toc a.here { color: var(--accent); font-weight: 600; }
 .epub-content a[data-epub-link] { text-decoration: underline; }
 .epub-content [data-epub-anchor] { scroll-margin-block-start: 1em; }
+.libraryGuide {
+  margin-block: 1rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.libraryGuide summary { cursor: pointer; font-weight: 600; }
+.libraryGuide p { margin: .5rem 0 0; line-height: 1.6; }
