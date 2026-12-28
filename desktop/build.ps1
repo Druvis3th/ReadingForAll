@@ -1,5 +1,7 @@
 param([switch]$Release)
 $ErrorActionPreference='Stop'
+$origLocation = Get-Location
+try {
 Set-Location $PSScriptRoot
 if(Test-Path '.tools\toolchain\bin\cargo.exe'){
     $env:Path="$PSScriptRoot\.tools\toolchain\bin;$env:Path"
@@ -38,4 +40,7 @@ $out=if(Get-Process StudyReader -ErrorAction SilentlyContinue){'StudyReader-next
 Copy-Item -LiteralPath 'src-tauri\target\debug\study-desktop.exe' -Destination $out -Force
 Write-Output $out
 Write-Output 'Desktop build complete.'
+} finally {
+    Set-Location $origLocation
+}
 

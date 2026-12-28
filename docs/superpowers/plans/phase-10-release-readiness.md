@@ -18,7 +18,7 @@
 1. [x] **首个开发任务**。参照 [PDF 往返用例](../../../desktop/tests/pdf-roundtrip.cjs)，新增 `desktop/tests/epub-roundtrip.cjs`，复用 [EPUB 用例](../../../desktop/tests/epub-compat.cjs) 和两端的导入导出开关。接入 [统一回归](../../../app/regression.cjs)。网页到桌面、桌面到网页各测默认不带原件和显式携带原件，核对原件有无及摘要、目录、插图、脚注、检索、批注和续读。仅用合成样本，失败时清理临时包。
 2. [x] 建立同一隔离库的格式验收表。逐项登记五卷和 TXT、Markdown、HTML、EPUB、PDF 的打开、检索、批注定位、双向迁移、备份恢复结果。扫描页用框选区域代替文字检索。已有证据能复用的标注测试路径，缺项补用例。
 3. [x] 统一记录提交、程序版本及哈希、系统、运行时、用例、退出码和脱敏失败摘要。确保指定 `STUDY_EXE` 不存在时直接失败，避免其他构建代跑。分离每次改动的 `npm run test:quick`、定期 `npm test` 和 `npm run benchmark:library`。发布前检查一次从头到尾退出 0，保留首次失败和修复后结果。
-4. [ ] 复测恢复后旧标签页写入、锁定图层、删除后再导入、连续两次同步、错误包与恢复取消。核对未受影响书籍、批注、链接和外部文件，确认失败提示给出恢复范围与备份位置。出现静默覆盖、不可恢复丢失或错误关联即暂停发布。
+4. [x] 复测恢复后旧标签页写入、锁定图层、删除后再导入、连续两次同步、错误包与恢复取消。核对未受影响书籍、批注、链接和外部文件，确认失败提示给出恢复范围与备份位置。出现静默覆盖、不可恢复丢失或错误关联即暂停发布。
 
 ### B. 并行确认分发范围，决定候选包内容
 
@@ -39,7 +39,7 @@
 
 ## 三、范围控制
 
-本轮不扩展 OCR、固定版式 EPUB、移动端、书目导出或多端并发同步。若发现新数据安全问题，优先处理并补回归。阶段 10.1 已完成本轮回归与格式验收；后续在 `961b8ed` 合入双端标签页原地跳转与 HTML 语义分章修复（网页剪藏插件作为第 3 项延期，设计见下文）。第 4 项的数据安全复核留给 10.2，尚未正式发布。
+本轮不扩展 OCR、固定版式 EPUB、移动端、书目导出或多端并发同步。若发现新数据安全问题，优先处理并补回归。阶段 10.1 已完成回归与格式验收；后续在 `961b8ed`–`96f0616` 合入双端标签页、HTML 语义分章与右侧边栏视觉优化（网页剪藏插件作为第 3 项延期，设计见下文）；阶段 10.2 已完成第 4 项数据安全复核及完整 32 步 Release 回归（见第六节），尚未正式发布。
 
 ## 四、阶段 10.1 验收记录
 
@@ -136,4 +136,62 @@
   - `desktop/StudyReader.exe`（与 `desktop/src-tauri/target/release/study-desktop.exe` 一致）：SHA-256 `D1820A43E3B35B56BDE270657DA2180801CDAABFCB5085E8F14B464968351E91`
   - `StudyReader-0.2.0-internal-1D179BE60E4D.zip`（15,493,563 字节，313 项依赖 / 6 个 vendor 文件，无缺失声明或协议文件）：SHA-256 `1D179BE60E4DDDDEA9B1469D40A6E8D874A32416E6FE646F2DE436C7B931AB44`
   - 前序已被替代的构建记录：`89c154b`（`385BB383...` / `StudyReader-0.2.0-internal-1A6A985CD095.zip`）、`a62a014`（`92B89D6F...` / `StudyReader-0.2.0-internal-78584E3D6AA9.zip`）。
-- **待办提醒**：完整 32 步 `npm test` 尚未针对最新 `StudyReader.exe`（`D1820A43...`）从头重跑；阶段 10.2 / B / C / D 发布前事项仍按上表推进。
+- **待办提醒**：阶段 10.2 数据安全复核与完整 32 步回归见第六节；B / C / D 发布前事项仍按上表推进。
+
+## 六、阶段 10.2 数据安全复核与完整 32 步回归
+
+在 `phase-10-release-readiness@96f0616` 基础上推进 A.4 数据安全复核，并在 Windows 10.0.26300（x64）、Node `v24.14.0`、Python `3.14.0`、Rust `1.100.1` 环境下完成全量 32 步 Release 回归：
+
+### 复核发现与修复
+
+1. **双端失败提示补齐恢复范围与实际备份目录**：[server.py](../../../app/server.py) 的 `_raise_recovery_error` / `_backup_listing` 与桌面端 [recovery.rs](../../../desktop/src-tauri/src/recovery.rs)（`format_error_with_dir` / `list_backups`）、[main.rs](../../../desktop/src-tauri/src/main.rs)、[portable.rs](../../../desktop/src-tauri/src/portable.rs)、[store.rs](../../../desktop/src-tauri/src/store.rs)、[import.rs](../../../desktop/src-tauri/src/import.rs) 统一补齐失败提示中的**恢复范围**（数据库快照仅替换数据库并保留当前知识库文件 / 整库迁移包替换数据库和知识库并在导入前自动备份二者 / 删除前需在备份目录生成整库快照，恢复备份会回滚整个书库）及**当前备份目录实际路径**；同步修复桌面端默认备份路径在 Windows 上混用正斜杠（`data/backups` → `data\backups`），并补充删除前备份失败的错误包装（保留 `原书库未受影响` 与 `删除未执行` 提示）。
+2. **双端 10.2 端到端数据安全演练**：扩展 [recovery-drill.cjs](../../../desktop/tests/recovery-drill.cjs)（及 [test_books.py](../../../app/test_books.py)、[recovery.rs](../../../desktop/src-tauri/src/recovery.rs) 单测），在网页端与桌面端逐项实测并核对 A.4 全部六类场景，未发现静默覆盖、不可恢复丢失或错误关联：
+   - **恢复后旧标签页写入**：恢复删前快照后，旧网页标签页与旧桌面 `epoch` 发起的 `state_set`、`save`、`sync`、`delete_book` 全部被拒绝，未受影响书籍、批注、链接与收藏保持完整。
+   - **锁定图层**：阻止写入锁定图层、阻止删除本书锁定图层、阻止删除被他书锁定图层关联的图书；外部修改锁定图层笔记正文后同步仅报告锁定问题，不覆盖数据库并保留外部文件。
+   - **删除后再导入**：删书 A 后未受影响书 B 的正文、批注与非 A 链接完好，指向 A 的跨书链接以 `rev + 1` 清理，A 的外部 Markdown 文件字节级保留；重新导入同源书 A 获得新书 ID，不复活旧笔记或产生错误关联；恢复删前快照完整找回书 A、A 笔记及 B 指向 A 的原链接。
+   - **连续两次同步**：删书后连续两次同步均为 0 issues / 0 conflicts、第二次 `changed === 0` 且脱离文件原样保留；放入真正陌生的 `ism-id` 文件仍触发未知笔记提示。
+   - **错误包与坏备份目录**：损坏 `.db` 校验/恢复、损坏 `.zip`（备份目录与上传）导入、知识库内非法路径、不可用备份目录降级、删除时备份目录失败均提示 `原书库未受影响`、恢复范围与实际备份目录路径，原库与上次校验记录完好。
+   - **恢复取消**：取消数据库恢复与取消迁移包导入后，备份目录文件列表、`epoch`、收藏与知识库文件均未变化。
+3. **修复 PDF 工具栏换行触发框选竞态**：首轮 32 步回归（报告 `full-1798460810751-16052.json`）在第 19 步 `desktop/tests/pdf-roundtrip.cjs` 桌面端第 2 页框选时超时。根因为切换至无文字层第 2 页后 `.pdfBar` 显示提示换行触发 `ResizeObserver`，120 ms 后重绘销毁 `.pdfSurface` 与点击「框选笔记」后的鼠标按下竞态。在 [pdf-view.js](../../../app/modules/pdf-view.js) 中改为：非 `fit` / 非连续模式下仅工具栏或高度变化时原地更新 `visibleHeight`，同时在 `boxing` 框选激活期间延迟 `resize()` 至退出框选后执行。
+
+### 完整 32 步回归结果（修复后）
+
+- **Release 可执行文件**：`desktop/src-tauri/target/release/study-desktop.exe`（0.2.0，零编译警告），SHA-256 `4025AC60A7154B521FDA27F3420CD9A9A1EA4C543CA6E37C34C795504C9F7714`
+- **完整回归报告**：`test-results/full-1798461640374-40948.json`（保留首次失败报告 `full-1798460810751-16052.json` 供追溯）
+- **结果**：**32 / 32 步全部退出 0**（总耗时约 9 分 42 秒），覆盖版本与 PDF 离线资源、`vue-tsc`、Python 45 项、Rust 50 项、双端首用/阅读/键盘与显示/删除/故障恢复与 10.2 数据安全演练、双端进程中断恢复、EPUB 与 PDF 双向往返、百兆双向整库迁移（网页→桌面 111.7 MiB / 桌面→网页 139.7 MiB）、混合库 66 项核对及标签页/HTML 语义分章回归。
+- **剩余发布前事项**：B（五卷内容授权与第三方声明确认）、C（独立干净提交与干净构建机复验、低内存/长时/缺字体补充检查）、D（无开发工具 Windows 实机与辅助技术人工验收）。
+
+## 七、阶段 10.3 正式打包入口、干净环境网页验证与性能复测
+
+在阶段 10.2 基础上补齐 C 节所需的正式发布打包工具链与自动化验证（仍保持版本 `0.2.0`，待提交后可在干净构建环境直接复现正式候选包）：
+
+### 工程实现
+
+1. **独立正式打包入口 [package-release.ps1](../../../desktop/package-release.ps1)**（`npm run package:release`），完整保留原有内部试装脚本 [package-internal.ps1](../../../desktop/package-internal.ps1)：
+   - 默认强制要求 Git 工作区干净且五卷子模块全部已初始化、无未提交或冲突状态（仅显式传 `-AllowDirty` 允许本地预演）；记录 `HEAD` 提交、五卷子模块提交与 HTML SHA-256。
+   - 清理独立输出目录 `desktop/src-tauri/target/release-package/staging` 并在默认构建模式先删除旧 `study-desktop.exe` 再调用 [build.ps1](../../../desktop/build.ps1) `-Release`（同时修复 `build.ps1` 退出后未还原工作目录的问题），确保任何构建失败都立即终止、绝不混入历史产物；`-SkipBuild` 模式亦校验 `.exe` 不早于版本清单与 `catalog.json`。
+   - 扩展 [check-version.cjs](../../../app/check-version.cjs) 支持 `--release` / `--exe` / `--root`，校验 `desktop/package.json`、`package-lock.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock`、`CHANGELOG.md` 当前版本标题与条目、`desktop/README.md` / 根 `README.md` 关键引导、`desktop/third-party/README.md` 及 EXE 的 PE `ProductVersion` / `FileVersion`。
+   - 扩展 [release-inventory.cjs](../../../app/release-inventory.cjs) 支持 `--channel release --out <staging>`，生成正式公告头（不再标记 `Internal review only`）且保持缺失声明或文本即退出 1。
+   - 严格按八项白名单生成 `StudyReader-<version>-win-x64-<shortHash>.zip`、`.sha256` 与无 BOM 的 `.manifest.json`（置于 ZIP 外以免污染白名单），并自动调用 [verify-package.ps1](../../../desktop/tests/verify-package.ps1) 完成最终包校验；`package-release.ps1` 与 `verify-package.ps1` 均改用 `.NET` `SHA256` 原生计算，规避跨 PowerShell 5.1/7 的 `Get-FileHash` 模块路径问题，并在 `verify-package.ps1` 增加条目名唯一性断言。
+2. **自动化验证 [release-package.cjs](../../../desktop/tests/release-package.cjs)**（`npm run test:release-pack`）：
+   - 覆盖 `check-version.cjs --release` 正向与三类反向用例（版本不匹配、`CHANGELOG.md` 缺当前版本、`desktop/README.md` 缺回退说明）。
+   - **干净环境网页源码验证**：仅复制 Git 跟踪网页运行文件、`requirements.txt` 与五卷 HTML 至隔离临时目录，在 `python -S`（禁用全部全局与用户 `site-packages`）下先确认未安装依赖时准确报 `缺少 Markdown 解析依赖`，再按根 `README.md` 执行 `python -m pip install -r requirements.txt --target app/python_lib`，验证 `mistune` 仅从 `app/python_lib` 加载；以 `python -S` 启动服务，验证五卷 386 章加载、导入合成 Markdown 拆分为 2 章且正确渲染 `<strong>`/`<em>`、全文检索命中及保存批注。
+   - 覆盖正式打包脚本脏工作区拦截、正式 ZIP 命名（无 `internal`）、`.sha256`/`.manifest.json`/八项白名单/正式许可头/无隐私泄漏、`verify-package.ps1` 通过与篡改哈希拒绝，以及解压至空父目录后限 `PATH` 断网首启五卷与 SQLite v2 完整性检查。
+
+### 性能预算复测（Release `4025AC60...`）
+
+在无并发测试干扰下执行 `npm run benchmark:library`（报告 `test-results/benchmark-1798463368530-12248.json`，退出 0，每组 20 次，检索取四组查询最大中位数 / P95，时间单位毫秒，内存单位 MiB）：
+
+| 端 | 书数 | 书架 | 开书 P95 | 检索中位 / P95 | 备份 | 校验 | 峰值私有内存 | 对照 1.0 预算 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 网页 | 10 | 2690 | 58 | 40.5 / 50.0 | 50 | 34 | 508 | 参考 |
+| 桌面 | 10 | 1775 | 122 | 12.7 / 16.1 | 28 | 11 | 639 | 参考 |
+| 网页 | 100 | 1702 | 126 | 81.3 / 106.4 | 228 | 66 | 629 | 全部达标 |
+| 桌面 | 100 | 1718 | 192 | 45.3 / 56.9 | 154 | 47 | 894 | 全部达标 |
+| 网页 | 500 | 2268 | 326 | 228.1 / 307.0 | 876 | 236 | 1081 | 全部达标 |
+| 桌面 | 500 | 2135 | 232 | 161.3 / 227.3 | 699 | 186 | 1663 | 全部达标 |
+
+- **尚未关闭的 C / B / D 项**：
+  - B：项目维护者确认五卷正文与插图分发授权及项目自身对外开源许可。
+  - C：提交本轮代码后，在独立干净 Windows 构建目录以同一干净提交运行 `npm run package:release` 产出正式候选包并完成整套回归/升级演练，同时补充低内存、长时间连续翻页及缺少 `STSong-Light` 时的视觉人工检查。
+  - D：无开发工具 Windows 实机验收与实际读屏/高对比度/200% 缩放人工核验。

@@ -38,7 +38,7 @@ PDF.js、Worker、字符映射、字体、WASM 和许可证位于 `app/public/pd
 
 ## 开发与验证
 
-在仓库根目录和 `desktop` 分别执行 `npm ci` 后，可从根目录运行 `npm run test:quick`。执行 `./desktop/build.ps1 -Release` 生成优化版，再执行 `./desktop/package-internal.ps1` 在 `desktop/src-tauri/target/internal/` 下生成带校验文件的内部 ZIP。保留开发目录中已有的 `StudyReader.exe`。构建和打包命令应分别运行，构建失败时停止，避免误用旧产物。
+在仓库根目录和 `desktop` 分别执行 `npm ci` 后，可从根目录运行 `npm run test:quick`。执行 `./desktop/build.ps1 -Release` 生成优化版，再执行 `./desktop/package-internal.ps1` 在 `desktop/src-tauri/target/internal/` 下生成带校验文件的内部 ZIP。保留开发目录中已有的 `StudyReader.exe`。正式候选包请从干净 Git 提交运行 `npm run package:release`（即 `./desktop/package-release.ps1`，在 `desktop/src-tauri/target/release-package/` 下生成不带 `internal` 的八项白名单 ZIP、`.sha256` 与 `.manifest.json`，并自动执行 `verify-package.ps1`）；可运行 `npm run test:release-pack` 校验版本文档、干净环境网页安装导入 Markdown 及正式打包流程。构建和打包命令均在失败时终止，避免误用旧产物。
 
 开发环境需要 Node.js 22.12+、npm、Rust MSVC、Visual Studio C++ 工具链及 Windows SDK。网页版和网页版回归另外需要 Python 3.10+。在仓库根目录运行 `git submodule update --init` 准备原五卷，再进入 `desktop` 运行 `./build.ps1`。脚本会通过 `catalog.mjs` 生成五卷目录、检查 Vue 类型、构建前端，并输出桌面程序。`src/` 是 Vue 3 / TypeScript 界面，`src-tauri/src/` 实现 Rust 后端。双端样式位于仓库根目录的 `app/styles/`。
 

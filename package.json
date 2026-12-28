@@ -5,6 +5,8 @@
     "test": "node app/regression.cjs",
     "test:quick": "node app/regression.cjs --quick",
     "release:inventory": "node app/release-inventory.cjs",
+    "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/package-release.ps1",
+    "test:release-pack": "node desktop/tests/release-package.cjs",
     "benchmark:library": "node app/regression.cjs --benchmark",
     "test:mixed": "node desktop/tests/mixed.cjs",
     "test:epub": "node desktop/tests/epub-roundtrip.cjs",

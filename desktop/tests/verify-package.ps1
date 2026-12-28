@@ -5,14 +5,24 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-Sha256Stream {
+    param([IO.Stream]$Stream)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Stream)) -replace '-', '') }
+    finally { $sha.Dispose() }
+}
 $file = (Get-Item -LiteralPath $Archive).FullName
-$hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+$fs = [IO.File]::OpenRead($file)
+try { $hash = Get-Sha256Stream -Stream $fs }
+finally { $fs.Dispose() }
 if ($hash -ne $ExpectedHash) { throw 'Package SHA-256 mismatch. Do not open this archive.' }
 $required = @('StudyReader.exe','study-root','README.md','PDF.js-LICENSE',
               'CHANGELOG.md','THIRD-PARTY.md','THIRD-PARTY-NOTICES.txt','dependencies.json')
 $zip = [IO.Compression.ZipFile]::OpenRead($file)
 try {
     if ($zip.Entries.Count -ne $required.Count) { throw 'Unexpected entry count' }
+    $uniqueNames = @($zip.Entries | Select-Object -ExpandProperty FullName -Unique)
+    if ($uniqueNames.Count -ne $required.Count) { throw 'Duplicate or malformed archive entries' }
     foreach ($name in $required) {
         $entry = $zip.GetEntry($name)
         if (!$entry -or $entry.Length -eq 0) { throw "Missing or empty entry: $name" }
@@ -25,7 +35,7 @@ try {
         throw 'Missing dependency notice'
     }
     $stream = $zip.GetEntry('StudyReader.exe').Open()
-    try { $exeHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+    try { $exeHash = Get-Sha256Stream -Stream $stream }
     finally { $stream.Dispose() }
 } finally { $zip.Dispose() }
 $wv = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'

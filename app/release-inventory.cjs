@@ -5,6 +5,16 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const desktop = path.join(root, "desktop");
+function argValue(flag) {
+  const index = process.argv.indexOf(flag);
+  if (index === -1) return null;
+  const val = process.argv[index + 1];
+  assert(val && !val.startsWith("--"), flag + " requires a value");
+  return val;
+}
+const channel = argValue("--channel") || "internal";
+assert(channel === "internal" || channel === "release", "Unsupported --channel: " + channel);
+const outDir = path.resolve(argValue("--out") || path.join(desktop, "src-tauri/target/internal"));
 const records = new Map();
 const texts = new Map();
 const cargoHome = process.env.CARGO_HOME || path.join(require("node:os").homedir(),".cargo");
@@ -76,7 +86,7 @@ const python=fs.readFileSync(path.join(root,"requirements.txt"),"utf8").split(/\
     return {name:"mistune",version:"3.3.4",license:"BSD-3-Clause"};
   });
 const inventory = {version:require("../desktop/package.json").version,dependencies,vendor,python};
-const dir = path.join(desktop,"src-tauri/target/internal");
+const dir = outDir;
 fs.mkdirSync(dir,{recursive:true});
 const output = path.join(dir,"dependencies.json");
 fs.writeFileSync(output,JSON.stringify(inventory,null,2)+"\n");
@@ -86,8 +96,11 @@ for (const file of fs.readdirSync(pdf,{recursive:true}).sort()) {
 }
 const missing=dependencies.filter(d=>!d.notices.length || !d.license);
 const labels=missing.map(d=>d.name+" "+d.version+" ("+d.license+")");
+const noticeHeader = channel === "release"
+  ? "ReadingForAll "+inventory.version+" — Third-party licenses and notices"
+  : "ReadingForAll "+inventory.version+" — Internal review only";
 fs.writeFileSync(path.join(dir,"THIRD-PARTY-NOTICES.txt"),[
-  "ReadingForAll "+inventory.version+" — Internal review only",
+  noticeHeader,
   "See dependencies.json for declared licenses. Missing declarations or standalone texts: "+missing.length,
   ...labels,...Array.from(texts,([text,files])=>files.join("\n")+"\n\n"+text),
 ].join("\n\n========================================\n\n")+"\n");
