@@ -138,26 +138,26 @@ impl App {
                         &self.db,
                         req["path"]
                             .as_str()
-                            .ok_or_else(|| recovery::format_error("path", "请提供备份目录"))?,
+                            .ok_or_else(|| recovery::format_error_with_dir("path", "请提供备份目录", Some(&backups)))?,
                     )?
                 } else {
                     backups.clone()
                 };
                 if op == "backup" {
                     fs::create_dir_all(&active_backups)
-                        .map_err(|e| recovery::format_error("backup", e))?;
+                        .map_err(|e| recovery::format_error_with_dir("backup", e, Some(&active_backups)))?;
                     store::snapshot(
                         &self.db,
                         &active_backups.join(format!("manual-{}.db", store::now())),
                     )
-                    .map_err(|e| recovery::format_error("backup", e))?;
+                    .map_err(|e| recovery::format_error_with_dir("backup", e, Some(&active_backups)))?;
                 }
                 if op == "restore" || op == "verify" {
                     let name = req["name"]
                         .as_str()
-                        .ok_or_else(|| recovery::format_error(op, "未指定备份"))?;
+                        .ok_or_else(|| recovery::format_error_with_dir(op, "未指定备份", Some(&active_backups)))?;
                     if !name.to_ascii_lowercase().ends_with(".db") || name.contains(['/', '\\', ':']) {
-                        return Err(recovery::format_error(op, "无效备份"));
+                        return Err(recovery::format_error_with_dir(op, "无效备份", Some(&active_backups)));
                     }
                     let source = active_backups.join(name);
                     if op == "restore" {
@@ -185,15 +185,15 @@ impl App {
                 let target = if let Some(raw_path) = req["path"].as_str().filter(|s| !s.is_empty()) {
                     let p = PathBuf::from(raw_path);
                     if !p.is_absolute() || p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) != Some("zip".to_string()) {
-                        return Err(recovery::format_error("import_portable", "请选择有效的 .zip 迁移包"));
+                        return Err(recovery::format_error_with_dir("import_portable", "请选择有效的 .zip 迁移包", Some(&backups)));
                     }
                     p
                 } else {
                     let name = req["name"]
                         .as_str()
-                        .ok_or_else(|| recovery::format_error("import_portable", "未指定迁移包"))?;
+                        .ok_or_else(|| recovery::format_error_with_dir("import_portable", "未指定迁移包", Some(&backups)))?;
                     if !name.to_ascii_lowercase().ends_with(".zip") || name.contains(['/', '\\', ':']) {
-                        return Err(recovery::format_error("import_portable", "无效迁移包"));
+                        return Err(recovery::format_error_with_dir("import_portable", "无效迁移包", Some(&backups)));
                     }
                     backups.join(name)
                 };

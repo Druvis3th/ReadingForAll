@@ -173,9 +173,11 @@ pub fn delete_book(db: &mut Connection, r: &V, source: &std::path::Path, backups
             updates.push(next);
         }
     }
-    std::fs::create_dir_all(backups)?;
+    std::fs::create_dir_all(backups)
+        .map_err(|e| crate::recovery::format_error_with_dir("delete_book", e, Some(backups)))?;
     let name = format!("before-delete-{}.db", store::now());
-    store::snapshot(source, &backups.join(&name))?;
+    store::snapshot(source, &backups.join(&name))
+        .map_err(|e| crate::recovery::format_error_with_dir("delete_book", e, Some(backups)))?;
     tx.execute_batch("create table if not exists detached_notes(id text primary key)")?;
     for k in removed.difference(&layers) {
         tx.execute("insert or ignore into detached_notes select id from files where id=?", [k])?;

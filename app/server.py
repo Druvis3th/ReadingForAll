@@ -1215,18 +1215,27 @@ def _install_restore(path, incoming=None, token=None):
             pass
 
 
-def _raise_recovery_error(action, err):
+def _raise_recovery_error(action, err, backup_dir=None):
     msg = str(err).strip() or "操作失败"
     if "原书库未受影响" in msg or "原目录在" in msg:
         raise err
     guidance = {
         "path": "原书库未受影响，请点击「更改目录」检查磁盘空间并选择知识库外可写的本地目录后重试。",
-        "backup": "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
-        "portable": "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
-        "verify": "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
-        "restore": "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
-        "import_portable": "原书库未受影响，请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+        "backup": "原书库未受影响（数据库快照仅替换数据库并保留当前知识库文件），请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "portable": "原书库未受影响（整库迁移包包含数据库和知识库），请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "verify": "原书库未受影响（数据库快照仅替换数据库并保留当前知识库文件），请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "restore": "原书库未受影响（数据库快照仅替换数据库并保留当前知识库文件），请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "import_portable": "原书库未受影响（整库迁移包会替换数据库和知识库，导入前自动备份二者），请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+        "delete_book": "删除未执行，原书库未受影响（删除前需在备份目录生成整库快照，恢复备份会回滚整个书库），请检查磁盘空间或在「设置与备份」更改备份目录后重试。",
     }.get(action, "原书库未受影响，请检查备份目录与磁盘空间后重试。")
+    if backup_dir is None:
+        try:
+            backup_dir = config()
+        except OSError:
+            backup_dir = None
+    loc = str(backup_dir) if backup_dir else ""
+    if loc and loc not in msg:
+        guidance = f"{guidance}当前备份目录：{loc}。"
     sep = "" if msg.endswith(("。", "！", "!", ".", "；", ";")) else "。"
     formatted = msg + sep + guidance
     cls = type(err)
@@ -1257,7 +1266,7 @@ def _backup_listing(verified=None):
             "lastVerified": None,
             "vault": str(VAULT),
             "pathError": (
-                f"当前备份目录不可用（{e}）。原书库未受影响，"
+                f"当前备份目录不可用（{base}：{e}）。原书库未受影响，"
                 "请在「设置与备份」点击「更改目录」选择知识库外可写的本地目录。"
             ),
         }
@@ -1424,7 +1433,10 @@ def delete_book(a):
                 if docs.get(doc.get("layer"), {}).get("locked"):
                     raise ValueError("其他书籍的锁定图层关联了本书，请先解锁关联图层")
                 updates.append(dict(doc, links=kept))
-        snapshot = backup("before-delete-" + str(time.time_ns()))
+        try:
+            snapshot = backup("before-delete-" + str(time.time_ns()))
+        except (ValueError, OSError, sqlite3.Error) as e:
+            _raise_recovery_error("delete_book", e)
         for doc in updates:
             add(db, doc)
         # Retain only the identities of previously exported notes, never their content.

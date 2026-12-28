@@ -10,9 +10,10 @@ use std::{fs, path::Path, time::Duration};
 
 const PENDING: &str = "data/vault-restore.pending";
 
-pub fn format_error(
+pub fn format_error_with_dir(
     action: &str,
     err: impl std::fmt::Display,
+    backups: Option<&Path>,
 ) -> Box<dyn std::error::Error + Send + Sync> {
     let raw = err.to_string();
     let msg = raw.trim();
@@ -22,17 +23,25 @@ pub fn format_error(
     }
     let guidance = match action {
         "path" => "原书库未受影响，请点击「更改目录」检查磁盘空间并选择知识库外可写的本地目录后重试。",
-        "backup" | "portable" => "原书库未受影响，请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
-        "verify" | "restore" => "原书库未受影响，请改选其他已校验的数据库备份，或确认备份目录后重试。",
-        "import_portable" => "原书库未受影响，请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+        "backup" => "原书库未受影响（数据库快照仅替换数据库并保留当前知识库文件），请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "portable" => "原书库未受影响（整库迁移包包含数据库和知识库），请检查磁盘空间，或在「设置与备份」点击「更改目录」选择可写目录后重试。",
+        "verify" | "restore" => "原书库未受影响（数据库快照仅替换数据库并保留当前知识库文件），请改选其他已校验的数据库备份，或确认备份目录后重试。",
+        "import_portable" => "原书库未受影响（整库迁移包会替换数据库和知识库，导入前自动备份二者），请确认迁移包完整有效、重新导出后再试，或使用数据库快照恢复。",
+        "delete_book" => "删除未执行，原书库未受影响（删除前需在备份目录生成整库快照，恢复备份会回滚整个书库），请检查磁盘空间或在「设置与备份」更改备份目录后重试。",
         _ => "原书库未受影响，请检查备份目录与磁盘空间后重试。",
     };
+    let loc = backups
+        .map(|p| p.display().to_string())
+        .filter(|s| !s.is_empty() && !msg.contains(s.as_str()));
     let sep = if msg.ends_with(['。', '！', '!', '.', '；', ';']) {
         ""
     } else {
         "。"
     };
-    format!("{msg}{sep}{guidance}").into()
+    match loc {
+        Some(dir) => format!("{msg}{sep}{guidance}当前备份目录：{dir}。").into(),
+        None => format!("{msg}{sep}{guidance}").into(),
+    }
 }
 
 pub fn list_backups(profile: &Path, backups: &Path) -> V {
@@ -48,7 +57,8 @@ pub fn list_backups(profile: &Path, backups: &Path) -> V {
             "lastVerified": V::Null,
             "vault": vault,
             "pathError": format!(
-                "当前备份目录不可用（{detail}）。原书库未受影响，请在「设置与备份」点击「更改目录」选择知识库外可写的本地目录。"
+                "当前备份目录不可用（{}：{detail}）。原书库未受影响，请在「设置与备份」点击「更改目录」选择知识库外可写的本地目录。",
+                backups.display()
             )
         });
     };
@@ -119,7 +129,8 @@ pub fn verify_and_record(profile: &Path, source: &Path) -> Result<()> {
         store::write_atomic(&profile.join("data/last-verified.json"), &proof.to_string())?;
         Ok(())
     })();
-    run.map_err(|e| format_error("verify", e))
+    let backups = store::backup_dir(profile);
+    run.map_err(|e| format_error_with_dir("verify", e, Some(&backups)))
 }
 
 pub fn modified(stat: &fs::Metadata) -> u128 {
@@ -183,7 +194,7 @@ pub fn restore(
         let _ = fs::remove_file(staged);
         result
     })();
-    run.map_err(|e| format_error("restore", e))
+    run.map_err(|e| format_error_with_dir("restore", e, Some(backups)))
 }
 
 pub fn install(
@@ -413,15 +424,42 @@ mod tests {
         let path_err = listed["pathError"].as_str().unwrap_or("");
         assert!(path_err.contains("备份目录"), "unexpected pathError: {path_err}");
         assert!(path_err.contains("更改目录"), "unexpected pathError: {path_err}");
+        assert!(path_err.contains(&blocker.display().to_string()), "missing path in pathError: {path_err}");
 
+        let current_backups = store::backup_dir(&profile).display().to_string();
         let set_err = store::set_backup_dir(&profile, &db, blocker.to_str().unwrap())
             .unwrap_err()
             .to_string();
         assert!(set_err.contains("原书库未受影响"), "unexpected set_err: {set_err}");
+        assert!(set_err.contains(&current_backups), "missing backup dir in set_err: {set_err}");
         let snap_err = restore(&blocker, &profile, &db, &blocker, &mut jobs)
             .unwrap_err()
             .to_string();
         assert!(snap_err.contains("原书库未受影响"), "unexpected snap_err: {snap_err}");
+        assert!(snap_err.contains("仅替换数据库"), "missing scope in snap_err: {snap_err}");
+        assert!(snap_err.contains(&blocker.display().to_string()), "missing backup dir in snap_err: {snap_err}");
+
+        // Delete-book backup failure must also explain scope & backup path without deleting book.
+        let mut conn = Connection::open(&db)?;
+        let book = json!({"op":"import","meta":{"name":"protected"},"stamp":"p1",
+            "parts":[{"title":"One","body":"body","text":"body"}]});
+        let book_id = crate::import::change(&mut conn, &book)?["id"].as_str().unwrap().to_string();
+        let del_err = crate::import::delete_book(
+            &mut conn,
+            &json!({"id": book_id, "previous": "p1"}),
+            &db,
+            &blocker,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(del_err.contains("删除未执行"), "unexpected del_err: {del_err}");
+        assert!(del_err.contains("原书库未受影响"), "unexpected del_err: {del_err}");
+        assert!(del_err.contains("回滚整个书库"), "missing scope in del_err: {del_err}");
+        assert!(del_err.contains(&blocker.display().to_string()), "missing backup dir in del_err: {del_err}");
+        assert_eq!(
+            conn.query_row("select count(*) from books where id=?", [&book_id], |r| r.get::<_, i64>(0))?,
+            1
+        );
 
         assert_eq!(
             store::read_state(&store::readonly(&db)?)?["favorites"],
@@ -461,6 +499,8 @@ mod tests {
         fs::write(&bad, b"not a valid sqlite database")?;
         let err = verify_and_record(&profile, &bad).unwrap_err().to_string();
         assert!(err.contains("原书库未受影响"), "unexpected verify err: {err}");
+        assert!(err.contains("仅替换数据库"), "missing scope in verify err: {err}");
+        assert!(err.contains(&backups.display().to_string()), "missing backup dir in verify err: {err}");
         assert_eq!(list_backups(&profile, &backups)["lastVerified"]["name"], "good.db");
         Ok(())
     }

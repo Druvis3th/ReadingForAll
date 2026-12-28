@@ -116,7 +116,7 @@ globalThis.pdfReader = (() => {
       box?.remove();
       view.dragging=false;
       view.cancelDrag=null;
-      if (view.deferredResize) view.resize();
+      if (view.deferredResize && !view.boxing) view.resize();
     };
     surface.onpointercancel = surface.onlostpointercapture = () => {
       if (from) releasePointer();
@@ -288,7 +288,10 @@ globalThis.pdfReader = (() => {
     toggleBox(value) {
       this.boxing=value;
       this.root.classList.toggle("pdfBoxing",value);
-      if (!value) this.cancelDrag?.();
+      if (!value) {
+        this.cancelDrag?.();
+        if (!this.dragging && this.deferredResize) this.resize();
+      }
       this.controls.refresh();
     }
 
@@ -413,7 +416,7 @@ globalThis.pdfReader = (() => {
 
     resize() {
       if (!this.doc || !this.layout || this.stopped) return;
-      if (this.dragging) {
+      if (this.dragging || this.boxing) {
         this.deferredResize=true;
         return;
       }
@@ -614,10 +617,16 @@ globalThis.pdfReader = (() => {
         if (this.stopped) return;
         let width=this.pane.clientWidth,height=this.pane.clientHeight,barHeight=this.bar.offsetHeight;
         this.observer=new ResizeObserver(()=>{
-          if (width===this.pane.clientWidth && height===this.pane.clientHeight && barHeight===this.bar.offsetHeight) return;
-          width=this.pane.clientWidth;
-          height=this.pane.clientHeight;
-          barHeight=this.bar.offsetHeight;
+          const nextW=this.pane.clientWidth,nextH=this.pane.clientHeight,nextBar=this.bar.offsetHeight;
+          if (width===nextW && height===nextH && barHeight===nextBar) return;
+          const widthChanged=width!==nextW;
+          width=nextW;
+          height=nextH;
+          barHeight=nextBar;
+          if (!widthChanged && this.prefs.mode!=="fit" && !this.prefs.flow) {
+            this.visibleHeight=Math.max(96,height-barHeight-24);
+            return;
+          }
           clearTimeout(this.resizeTimer);
           this.resizeTimer=setTimeout(()=>this.resize(),120);
         });

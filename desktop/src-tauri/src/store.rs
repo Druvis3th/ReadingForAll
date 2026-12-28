@@ -40,7 +40,7 @@ pub fn backup_dir(profile: &Path) -> PathBuf {
             }
         }
     }
-    profile.join("data/backups")
+    profile.join("data").join("backups")
 }
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
     let tmp = path.with_extension(format!("{}.tmp", key()));
@@ -72,7 +72,8 @@ pub fn set_backup_dir(profile: &Path, db: &Path, raw: &str) -> Result<PathBuf> {
         write_atomic(&profile.join("data/backup-path.txt"), trimmed)?;
         Ok(p)
     })();
-    run.map_err(|e| crate::recovery::format_error("path", e))
+    let current = backup_dir(profile);
+    run.map_err(|e| crate::recovery::format_error_with_dir("path", e, Some(&current)))
 }
 pub const STATE_KEYS: [&str; 6] = [
     "progress",

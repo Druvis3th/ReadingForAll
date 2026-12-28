@@ -720,7 +720,7 @@ pub fn export_portable(
     include_originals: bool,
 ) -> Result<V> {
     export_portable_inner(app_root, profile, db, backups, include_originals)
-        .map_err(|e| recovery::format_error("portable", e))
+        .map_err(|e| recovery::format_error_with_dir("portable", e, Some(backups)))
 }
 
 fn export_portable_inner(
@@ -830,7 +830,7 @@ pub fn import_portable(
     jobs: &mut Maintenance,
 ) -> Result<V> {
     import_portable_inner(zip_path, profile, db, backups, jobs)
-        .map_err(|e| recovery::format_error("import_portable", e))
+        .map_err(|e| recovery::format_error_with_dir("import_portable", e, Some(backups)))
 }
 
 fn import_portable_inner(

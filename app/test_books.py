@@ -155,9 +155,14 @@ class Library(unittest.TestCase):
         for bad in [dict(req, id="ismism"), dict(req, previous="old")]:
             with self.assertRaises(ValueError):
                 r.api(bad)
-        with patch.object(r, "backup", side_effect=OSError):
-            with self.assertRaises(OSError):
+        with patch.object(r, "backup", side_effect=OSError("模拟磁盘已满")):
+            with self.assertRaises(OSError) as ctx:
                 r.api(req)
+        msg = str(ctx.exception)
+        self.assertIn("删除未执行", msg)
+        self.assertIn("原书库未受影响", msg)
+        self.assertIn("回滚整个书库", msg)
+        self.assertIn(str(r.config()), msg)
         self.assertEqual(self.catalog(), [book])
         r.api(dict(op="archive", id=key, archive=True))
         snap = r.api(req)["backup"]
@@ -485,6 +490,7 @@ class Library(unittest.TestCase):
         self.assertEqual(listing["portables"], [])
         self.assertIn("备份目录", listing["pathError"])
         self.assertIn("更改目录", listing["pathError"])
+        self.assertIn(str(blocker), listing["pathError"])
 
         for req in (
             dict(op="backup"),
@@ -493,8 +499,10 @@ class Library(unittest.TestCase):
         ):
             with self.assertRaises((OSError, ValueError)) as ctx:
                 r.api(req)
-            self.assertIn("原书库未受影响", str(ctx.exception))
-            self.assertIn("更改目录", str(ctx.exception))
+            msg = str(ctx.exception)
+            self.assertIn("原书库未受影响", msg)
+            self.assertIn("更改目录", msg)
+            self.assertIn(str(blocker), msg)
         self.assertEqual(r.api(dict(op="load"))["state"]["favorites"], ["keep"])
         self.assertEqual((r.VAULT / "keep.md").read_text(), "original")
 
@@ -528,19 +536,21 @@ class Library(unittest.TestCase):
             raw_zip[idx] ^= 0xFF
         bad_deflate.write_bytes(bytes(raw_zip))
 
-        for req in (
-            dict(op="verify", name="bad.db"),
-            dict(op="restore", name="bad.db"),
-            dict(op="verify", name="future.db"),
-            dict(op="restore", name="future.db"),
-            dict(op="import_portable", name="bad.zip"),
-            dict(op="import_portable", name="bad-db.zip"),
-            dict(op="import_portable", name="bad-deflate.zip"),
+        for req, scope_hint in (
+            (dict(op="verify", name="bad.db"), "仅替换数据库"),
+            (dict(op="restore", name="bad.db"), "仅替换数据库"),
+            (dict(op="verify", name="future.db"), "仅替换数据库"),
+            (dict(op="restore", name="future.db"), "仅替换数据库"),
+            (dict(op="import_portable", name="bad.zip"), "替换数据库和知识库"),
+            (dict(op="import_portable", name="bad-db.zip"), "替换数据库和知识库"),
+            (dict(op="import_portable", name="bad-deflate.zip"), "替换数据库和知识库"),
         ):
             with self.assertRaises((ValueError, sqlite3.Error, zipfile.BadZipFile, OSError)) as ctx:
                 r.api(req)
             msg = str(ctx.exception)
             self.assertIn("原书库未受影响", msg, f"{req}: {msg}")
+            self.assertIn(scope_hint, msg, f"{req}: {msg}")
+            self.assertIn(str(backups), msg, f"{req}: {msg}")
 
         self.assertEqual(r.EPOCH, before_epoch)
         self.assertEqual(r.api(dict(op="list"))["lastVerified"]["name"], good)
