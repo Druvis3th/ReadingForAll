@@ -238,11 +238,11 @@
   .inlineTabs > div {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 0;
     height: 28px;
-    flex: 0 1 168px;
+    flex: 0 1 196px;
     min-width: 72px;
-    max-width: 168px;
+    max-width: 196px;
     padding: 0 6px;
     border-radius: var(--radius-xs);
     color: var(--ink-muted);
@@ -272,82 +272,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 0 2px;
-  }
-
-  .tabs .tool,
-  .inlineTabs .tool {
-    width: 19px;
-    height: 19px;
-    padding: 0;
-    opacity: 0.65;
-  }
-
-  .tabs > div .tabAction,
-  .inlineTabs > div .tabAction {
-    width: 0;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
-    transition: width 100ms ease, opacity 100ms ease;
-  }
-
-  .tabs > div:hover .tabAction,
-  .inlineTabs > div:hover .tabAction,
-  .tabs > div:focus-within .tabAction,
-  .inlineTabs > div:focus-within .tabAction,
-  .tabs > div .tabAction.active,
-  .inlineTabs > div .tabAction.active,
-  .tabs > div.here .tabClose,
-  .inlineTabs > div.here .tabClose {
-    width: 19px;
-    opacity: 0.72;
-    pointer-events: auto;
-  }
-
-  .tabs .tool:hover,
-  .inlineTabs .tool:hover,
-  .tabs .tool.active,
-  .inlineTabs .tool.active {
-    opacity: 1;
-    color: var(--accent);
-  }
-
-  .tabs .tool svg,
-  .inlineTabs .tool svg {
-    width: 13px;
-    height: 13px;
-  }
-
-  .tabs .addTab,
-  .inlineTabs .addTab {
-    position: sticky;
-    inset-inline-end: 0;
-    z-index: 2;
-    flex: 0 0 28px;
-    width: 28px;
-    height: 26px;
-    margin-left: 2px;
-    border-radius: var(--radius-xs);
-    opacity: 0.92;
-    color: var(--ink-muted);
-  }
-
-  .inlineTabs .addTab {
-    background: var(--bg-canvas);
-    box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--ink-primary) 22%, transparent);
-  }
-
-  .tabs .addTab {
-    background: var(--bg-rail);
-    box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--ink-primary) 22%, transparent);
-  }
-
-  .tabs .addTab:hover,
-  .inlineTabs .addTab:hover {
-    opacity: 1;
-    background: var(--bg-hover);
-    color: var(--ink-primary);
+    padding: 0 4px;
   }
 
   /* Sidebar filter & compact highlight cards */

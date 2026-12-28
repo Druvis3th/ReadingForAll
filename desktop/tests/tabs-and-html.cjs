@@ -73,9 +73,13 @@ runWeb(async (browser, base) => {
   assert.deepEqual(tabKeysAfterNav, [thirdId, "v1_01-sec-1"]);
 
   // 3. Pinned tab stays intact when clicking another chapter (opens adjacent new tab)
-  await p.locator(".inlineTabs > div").nth(0).locator("a").click();
+  const firstTab = p.locator(".inlineTabs > div").nth(0);
+  await firstTab.locator("a").click();
   await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, thirdId);
-  await p.locator(".inlineTabs > div").nth(0).locator('button[title="固定"]').click({ force: true });
+  const titleW = await firstTab.locator("a").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  assert.ok(titleW >= 140, "active tab title has enough room for 8-10+ CJK chars: " + titleW);
+  await firstTab.hover();
+  await firstTab.locator('button[title="固定"]').click();
   await p.waitForSelector('.inlineTabs > div button[title="取消固定"]');
   await tocLinks.nth(1).click();
   await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, secondId);
