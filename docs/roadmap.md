@@ -76,7 +76,7 @@
 
 ## 发布判断
 
-截至 `main@574f53a`，四项条件均有部分证据，尚未全部满足。按[1.0 正式发布前工作计划](superpowers/plans/phase-10-release-readiness.md)补齐证据，验收通过后再逐项勾选。
+截至 `phase-10-release-readiness@961b8ed`，已完成标签页原地跳转、`+` 复制与双端 HTML 语义分章/内嵌图保留，并重新打包 0.2.0 内部试装包（详见[1.0 正式发布前工作计划](superpowers/plans/phase-10-release-readiness.md)第五节；网页剪藏插件方案已锁定并延期）；`main@574f53a` 起的四项发布条件均有部分证据，尚未全部满足，验收通过后再逐项勾选。
 
 - [ ] 第一轮五项验收均有可重复结果，阻塞问题已关闭。
 - [ ] 内置五卷及 HTML、Markdown、TXT、EPUB、PDF 样本完成双端导入或打开、阅读、批注、检索、迁移与恢复，扫描页按其能力验收。

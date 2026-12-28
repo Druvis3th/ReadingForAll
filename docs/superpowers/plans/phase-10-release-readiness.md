@@ -39,7 +39,7 @@
 
 ## 三、范围控制
 
-本轮不扩展 OCR、固定版式 EPUB、移动端、书目导出或多端并发同步。若发现新数据安全问题，优先处理并补回归。阶段 10.1 已完成本轮回归与格式验收。第 4 项的数据安全复核留给 10.2，尚未正式发布。
+本轮不扩展 OCR、固定版式 EPUB、移动端、书目导出或多端并发同步。若发现新数据安全问题，优先处理并补回归。阶段 10.1 已完成本轮回归与格式验收；后续在 `961b8ed` 合入双端标签页原地跳转与 HTML 语义分章修复（网页剪藏插件作为第 3 项延期，设计见下文）。第 4 项的数据安全复核留给 10.2，尚未正式发布。
 
 ## 四、阶段 10.1 验收记录
 
@@ -92,3 +92,26 @@
 | 2 | 桌面 | 500 | 2576 | 306.7 / 429.3 | 879 | 通过 |
 
 两次独立运行均退出 0，报告依次为 `benchmark-1798426269117-17184.json`、`benchmark-1798426485960-13228.json`。首轮桌面 100 本、网页 500 本的书架与备份超标，第二轮全部达到 100、500 本预算。两次均未修改程序。每轮书架与备份各测一次，波动原因待查，正式候选包应在参考机重复验证。
+
+## 五、阶段 10.1 后体验与导入修复（`961b8ed`）
+
+在 `phase-10-release-readiness` 分支按顺序完成前两项功能偏差修复并提交至 `961b8ed`，第 3 项（网页剪藏插件）已完成方案对齐但暂缓实施：
+
+1. **双端标签页浏览器化改造**：常规点击章节在当前活动标签页原地替换，不再无节制新开标签；已固定标签页受保护，改为在其右侧新开标签；标签栏右侧新增 `+` 按钮（默认复制当前页），支持 `Ctrl/Meta`+点击与中键新开标签，允许同章多开并按标签实例独立记录滚动位置；悬停/聚焦时再展示辅助操作以精简视觉噪音，同时保持 `work.tabs` / `work.pins` 向后兼容镜像（涉及 `app/reader.js`、`app/modules/{books,navigation}.js`、`desktop/src/{study.ts,Workspace.vue,Pane.vue}`、`app/styles/layout.css`）。
+2. **双端 HTML 语义分章与内嵌图保留**：优先按顶层 `<article>` / `<section class="chapter*">` 分章，过滤 `<aside>` / `<nav>` / `<footer>` / `#search-empty` / `.brand-title` 等噪声节点，剥离章节开头重复标题并保留正文内 `<h2>` / `<h3>` 层级；安全保留内嵌 `data:image/(png|jpeg|jpg|gif|webp);base64,...`（单图上限 3 MiB、整书上限 40 MiB），普通 HTML 保留保守兜底；双端导入表单新增 `singleChapter` 单章导入开关（涉及 `app/imports.py`、`app/modules/books.js`、`desktop/src/{ingest.ts,BookForm.vue}`）。
+
+### 验证与内部构建结果
+
+- **快速与单元测试**：`node app/regression.cjs --quick`（报告 `quick-1798441418474-11716.json`，退出 0，Node v24.22.3 / Python 3.12.14 / Rust 1.100.1，版本 `0.2.0`、PDF 离线资源、`vue-tsc` 零错误、Python 45 项（含新增 `test_html_semantic_chapter_splitting`）及 Rust 50 项通过；注：报告内 `commit` 记录为执行时工作区基线 `b064993` + `dirty: true`，随后原样提交为 `961b8ed`）。
+- **端到端与专项回归**：网页端 `smoke`、`features`、`interaction`、`test_state_web`、`books` 全部通过；新增 [tabs-and-html.cjs](../../../desktop/tests/tabs-and-html.cjs) 覆盖原地跳转、固定保护、`+` 复制、`Ctrl`+点击新开、关闭标签、HTML 语义分章/内嵌图保留及 `singleChapter` 开关，并已接入 [统一回归](../../../app/regression.cjs)（全量增至 32 步）。
+- **真实样本双端对照**：使用外部样本 `agentic-engineering-patterns-zh.html`（未入库）验证，网页端与桌面端 `ingest.ts` 输出完全一致：共 **20 章**（1 篇导言 + 19 个 `<article>` 章节）、保留 **5 张**内嵌图/GIF、开头重复标题已剥离；勾选 `singleChapter` 后正确合并为 **1 章**。
+- **尚未重跑项**：完整 32 步 `npm test` 尚未针对 `961b8ed` 新生成的 Release 可执行文件从头重跑，正式验收前需以 `STUDY_EXE` 指向该构建完整执行一次。
+- **重新构建的 0.2.0 内部试装包（基于 `961b8ed`）**：
+  - `desktop/StudyReader.exe`（与 `desktop/src-tauri/target/release/study-desktop.exe` 一致）：SHA-256 `6D6538D20FC3BA2CA1304F6EF84EFF72F457C910145D424915D326D460AB5C9F`
+  - `StudyReader-0.2.0-internal-847FB8FFA7E4.zip`（15,490,219 字节，313 项依赖 / 6 个 vendor 文件，八项白名单与许可校验通过）：SHA-256 `847FB8FFA7E452928B11A712128AB6E6F930150ECEBACE8C82E0C9EC6EE60AA2`
+
+### 延期项：第 3 项网页剪藏插件（方案已锁定，待实现）
+
+- **形态**：`extension/` 目录下的 Chrome/Edge MV3 扩展，支持「单页抓取」与「系列多页链接发现 + 预览勾选列表」，仅提取正文并过滤无关导航/页脚，图片转 Base64 内嵌，统一输出 `<article><header><h2 class="chapter-title">` 语义 HTML 以直接复用上述双端解析器；同时提供本地 HTML 下载兜底。
+- **双端本地导入端点**：网页端 `127.0.0.1:8765`、桌面端 `127.0.0.1:8766`（设置 `STUDY_NO_SINGLE_INSTANCE=1` 时禁用桌面端点），默认关闭；设置页提供开关、端口与 Bearer Token 的生成/复制/重置卡片。
+- **剩余发布前事项**：A.4（10.2 数据安全人工复核）、B（五卷与第三方授权确认）、C（干净环境正式候选包构建）及 D（独立 Windows 与辅助技术验收）仍保持未完成状态。

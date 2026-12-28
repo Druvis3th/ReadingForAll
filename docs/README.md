@@ -2,7 +2,7 @@
 
 本文档是 `ReadingForAll` 全部开发文档的统一入口，汇总双端架构、数据契约、接口清单、专题规范、测试命令与 1.0 路线图。面向普通读者的操作手册见根目录 [使用说明.md](../使用说明.md)。
 
-> 第 10 阶段基于 `12dfd8e` 独立检出构建。当前为内部试装版本，见[发布验收记录](superpowers/plans/phase-10-validation.md)。
+> 第 10 阶段当前为 0.2.0 内部试装版本，最新构建与 `961b8ed` 体验/导入修复记录见[1.0 正式发布前工作计划](superpowers/plans/phase-10-release-readiness.md)与[发布验收记录](superpowers/plans/phase-10-validation.md)。
 
 ---
 
