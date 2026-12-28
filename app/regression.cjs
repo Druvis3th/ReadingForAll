@@ -16,9 +16,15 @@ function run(command, args, flags = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
+run(process.execPath, ["app/check-version.cjs"]);
 run(process.execPath, ["app/pdf-assets.cjs"]);
+run(process.execPath, ["desktop/node_modules/vue-tsc/bin/vue-tsc.js", "--noEmit", "-p", "desktop/tsconfig.json"]);
 run(env.ISM_TEST_PYTHON || "python", ["-B", "-m", "unittest", "discover", "-s", "app", "-p", "test_*.py"]);
 run("cargo", ["test", "--locked", "--features", "custom-protocol", "--manifest-path", "desktop/src-tauri/Cargo.toml"]);
+if (process.argv.includes("--quick")) {
+  console.log("Quick checks passed. UI and migration suites excluded.");
+  process.exit(0);
+}
 for (const target of ["app/books.cjs", "desktop/tests/native.cjs"]) {
   run(process.execPath, [target], {STUDY_TEST_GUIDE: "1"});
   run(process.execPath, [target], {STUDY_TEST_READING: "1"});

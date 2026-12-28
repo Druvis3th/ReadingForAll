@@ -1,5 +1,11 @@
 # ReadingForAll Windows 桌面版
 
+## 内部试装与回退
+
+文件名含 `internal` 的 ZIP 仅供本地验证。解压至独立空目录，确认上一级没有 `data/ismism.db` 或 `vault/`，以免首次启动自动复制现有资料。双击解压目录中的 `StudyReader.exe`，保留旁边的 `study-root`。试装书库保存在程序旁的 `profile/`，WebView2 界面偏好还可能位于系统用户目录。
+
+升级演练前关闭程序，另存旧程序、`study-root` 和完整的 `profile/`，并导出整库迁移包和界面配置。只在副本上试装。回退前先保存试装期间的新数据，退出试装版，再从旧程序和对应的旧资料副本启动。不要让旧版直接打开已升级的数据库。
+
 在 `desktop` 目录双击 `StudyReader.exe`。运行需要 Windows 和 WebView2，桌面版直接读取本机书库。保留同目录的 `study-root` 文件。构建时会把原五卷编入程序，更新这些正文后需重新构建。后来导入的图书存放于书库数据库。
 
 ## 书库与旧版本兼容
@@ -31,6 +37,8 @@ PDF.js、Worker、字符映射、字体、WASM 和许可证位于 `app/public/pd
 从仓库根目录执行 `npm ci`，构建桌面端后运行 `npm run test:pdf`。该命令会检查离线资源、在独立临时库运行双端交互，并完成网页到桌面再返回网页的迁移。测试使用自制样本，`tests/fixtures/protected.pdf` 为只有一张空白页的加密测试文件，只用于验证导入器拒绝需要密码的文件。性能测试命令和测量范围见 [PDF 验收记录](../docs/superpowers/specs/pdf-reading-and-import-design.md)。
 
 ## 开发与验证
+
+在仓库根目录和 `desktop` 分别执行 `npm ci` 后，可从根目录运行 `npm run test:quick`。执行 `./desktop/build.ps1 -Release` 生成优化版，再执行 `./desktop/package-internal.ps1` 在 `desktop/src-tauri/target/internal/` 下生成带校验文件的内部 ZIP。保留开发目录中已有的 `StudyReader.exe`。构建和打包命令应分别运行，构建失败时停止，避免误用旧产物。
 
 开发环境需要 Node.js 22.12+、npm、Rust MSVC、Visual Studio C++ 工具链及 Windows SDK。网页版和网页版回归另外需要 Python 3.10+。在仓库根目录运行 `git submodule update --init` 准备原五卷，再进入 `desktop` 运行 `./build.ps1`。脚本会通过 `catalog.mjs` 生成五卷目录、检查 Vue 类型、构建前端，并输出桌面程序。`src/` 是 Vue 3 / TypeScript 界面，`src-tauri/src/` 实现 Rust 后端。双端样式位于仓库根目录的 `app/styles/`。
 

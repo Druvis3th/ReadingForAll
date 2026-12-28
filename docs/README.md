@@ -2,7 +2,7 @@
 
 本文档是 `ReadingForAll` 全部开发文档的统一入口，汇总双端架构、数据契约、接口清单、专题规范、测试命令与 1.0 路线图。面向普通读者的操作手册见根目录 [使用说明.md](../使用说明.md)。
 
-> 维护基线：`phase-8-large-library-recovery`（2026-12-27，已完成第 1–8 阶段）。
+> 维护基线为 `main` 的 `2dcbe62`。第 9 阶段自动化验收已通过，第 10 阶段已启动。
 
 ---
 
@@ -116,7 +116,9 @@ npm ci
 
 | 命令 | 覆盖范围 |
 | --- | --- |
-| `npm test` | 串联 `app/pdf-assets.cjs`、Python 单元测试、Rust `cargo test`、删除/EPUB/PDF 专项测试、双端全部 Playwright E2E 与大包迁移（`app/regression.cjs`） |
+| `npm run test:quick` | 版本一致性、PDF 离线资源、Vue 类型、Python 和 Rust 单元测试 |
+| `npm test` | 快速检查、首次使用、五种格式阅读、键盘与恢复、双端界面回归及大包迁移（`app/regression.cjs`） |
+| `npm run release:inventory` | 生成本机依赖与网页静态库清单，供发布前复核 |
 | `npm run test:pdf` | 校验 `app/public/pdfjs`（201 个文件）并运行双端 PDF 往返迁移用例 |
 | `npm run pdf:assets` | 按根目录锁定的 `pdfjs-dist` 刷新 `app/public/pdfjs` |
 | `npm run benchmark:library` | 测量 10 / 100 / 500 本混合书库的冷启动、开书、检索、备份与内存 |
@@ -161,7 +163,7 @@ npm ci
 | 第 6.5 阶段 | 旧 `epoch` 写回保护、跨书关联清理、脱离笔记追踪、测试依赖锁定 | ✅ 基线回归已通过 |
 | 第 7 阶段 | PDF 导入、离线原版阅读、批注框选、双向迁移 | ✅ 首版完成（待补真实书与低内存/干净机器验收） |
 | 第 8 阶段 | 10 / 100 / 500 本大书库性能测量与瓶颈优化、故障恢复演练 | ✅ 已完成（单书恢复延期至 1.0 后，详见 [第 8 阶段方案](superpowers/specs/2026-12-27-large-library-and-recovery-design.md)） |
-| 第 9 阶段 | 空书库首用引导、全键盘/读屏/200% 缩放双端一致性核验 | ⏳ 下一步（详见 [roadmap.md](roadmap.md#第-9-阶段--体验与双端一致性)） |
-| 第 10 阶段 | 正式版打包、依赖与许可声明、干净 Windows 升级/回退演练 | ⏳ 待开始 |
+| 第 9 阶段 | 空书库首用引导、键盘及显示体验 | [双端自动化通过](superpowers/plans/phase-9-user-experience.md) |
+| 第 10 阶段 | 正式版打包、依赖与许可声明、干净 Windows 升级/回退演练 | [进行中](superpowers/plans/phase-10-release-candidate.md) |
 
 > **文档更新约定**：以后新增阶段设计稿放入 `docs/superpowers/specs/`；调整状态、数据表、接口或测试命令时，同步更新本文档与 [roadmap.md](roadmap.md)。
