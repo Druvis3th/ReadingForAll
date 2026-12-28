@@ -31,6 +31,13 @@ export const themeList:ThemeMeta[]=[
 export const themes=themeList.map(t=>[t.name,t.paper,t.ink,t.tone,t.rail] as const)
 export const defaults:Prefs={theme:read('dark',false)?4:1,skin:read('dark',false)?'workspace':'editorial',mode:'manual',daytime:'07:00',night:'19:00',font:'SimSun',heading:'SimSun',ui:'Microsoft YaHei',size:read('size',20),weight:400,line:1.95,space:0,gap:1.2,width:780,indent:false,justify:true,fade:60,strength:65,tints:{},paints:{}}
 export const date=(n?:number)=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'暂无'
+export const shortDate=(n?:number)=>{
+ if(!n)return ''
+ const d=new Date(n),now=new Date(),p=(v:number)=>String(v).padStart(2,'0')
+ if(d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate())return `${p(d.getHours())}:${p(d.getMinutes())}`
+ if(d.getFullYear()===now.getFullYear())return `${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+ return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}`
+}
 export const day=(n:number)=>new Date(n-new Date(n).getTimezoneOffset()*60000).toISOString().slice(0,10)
 export const put=(key:string,v:unknown)=>localStorage.setItem(key,JSON.stringify(v))
 export const uid=()=>crypto.randomUUID()

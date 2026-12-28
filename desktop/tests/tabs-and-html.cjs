@@ -143,6 +143,21 @@ runWeb(async (browser, base) => {
     });
   });
   await p.waitForSelector('.annotations .card.inkCard[data-id="test-ink-1"]');
+  const inkCardCheck = await p.evaluate(() => {
+    const c = document.querySelector('.annotations .card.inkCard[data-id="test-ink-1"]');
+    const cs = getComputedStyle(c);
+    const activeFilter = document.querySelector(".annotations .sidebarFilter button.active");
+    return {
+      btns: [...c.querySelectorAll("button")].map((b) => b.textContent.trim()),
+      borderLeftWidth: cs.borderLeftWidth,
+      boxShadow: cs.boxShadow,
+      activeBg: activeFilter ? getComputedStyle(activeFilter).backgroundColor : "",
+    };
+  });
+  assert.deepEqual(inkCardCheck.btns, ["转为注释", "删除"], "inkCard omits redundant 定位 button");
+  assert.equal(inkCardCheck.borderLeftWidth, "1px", "inkCard has no thick left color stripe");
+  assert.equal(inkCardCheck.boxShadow, "none", "inkCard is flat without shadow");
+  assert.notEqual(inkCardCheck.activeBg, "rgba(0, 0, 0, 0)", "active filter button shows highlight background");
   await p.locator(".annotations .sidebarFilter button", { hasText: /^高亮 / }).click();
   assert.equal(await p.locator('.annotations .card.inkCard[data-id="test-ink-1"]').count(), 1, "highlight filter shows inkCard");
   await p.locator(".annotations .sidebarFilter button", { hasText: /^注释 / }).click();

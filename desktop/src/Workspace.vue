@@ -5,9 +5,9 @@ import EpubToc from './EpubToc.vue'
 import Note from './Note.vue'
 import Picker from './Picker.vue'
 import {useLibrary,read} from './bridge'
-import {useStudy,uid,put,date,scope,type Doc} from './study'
+import {useStudy,uid,put,date,shortDate,scope,type Doc} from './study'
 import {pen,undo} from './marks'
-import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,PinOff,X} from 'lucide-vue-next'
+import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,PinOff,X,History} from 'lucide-vue-next'
 const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
 const splitBtn=ref<HTMLElement>(),splitMenuStyle=ref<Record<string,string>>({})
 async function toggleSplitMenu(){
@@ -152,7 +152,7 @@ function dropSingleTab(e:DragEvent,targetIdx?:number){
    app.moveTab(parsed[0],parsed[1],0,targetIdx)
  }catch{}
 }
-function outside(e:Event){if(!(e.target as HTMLElement).closest('.combo,.splitOptions'))menu.value=false}
+function outside(e:Event){const el=e.target as HTMLElement;if(!el.closest('.combo,.splitOptions'))menu.value=false;if(!el.closest('.layerCard,.layerMenu'))more.value=''}
 onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside)})
 onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.removeEventListener('pointerdown',outside)})
 </script>
@@ -204,19 +204,19 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <Pane :i="0"/><template v-if="ws.side"><div class="divider" @pointerdown="drag($event,'ratio')"></div><Pane :i="1"/></template></div>
 <template v-if="ws.focus?peek==='right':ws.right"><div class="grip" @pointerdown="drag($event,'rightWidth')"></div>
 <aside class="annotations">
-<div class="actions modes"><button :class="{chip:!ws.layers}" @click="ws.layers=false">{{app.by[app.key()]?.book.pdf?'本页':'本章'}}</button><button :class="{chip:ws.layers}" @click="ws.layers=true">图层</button><button @click="app.open('timeline')">时间轴</button></div>
-<template v-if="ws.layers">
-<div class="actions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button></div>
-<small>拖动排列 · 数字表示阅读顺序</small>
-<div class="layerRows"><template v-for="l in layers" :key="l.id">
+<div class="modes"><div class="modesSeg"><button :class="{active:!ws.layers}" @click="ws.layers=false">{{app.by[app.key()]?.book.pdf?'本页':'本章'}}</button><button :class="{active:ws.layers}" @click="ws.layers=true">图层</button></div><button class="modeAction" @click="app.open('timeline')"><History/>时间轴</button></div>
+<template v-if="ws.layers"><div class="sidebarBody">
+<div class="actions layerActions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button></div>
+<small class="layerHint">拖动排列 · 数字表示阅读顺序</small>
+<div class="layerRows"><div v-for="l in layers" :key="l.id" class="layerRowWrap">
 <section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="more=l.id" @click="app.switchLayer(l.id)">
 <button class="tool" @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
 <button class="layerName"><i :style="{background:app.badge(l.id)}"></i><span>{{app.group().indexOf(l)+1}} · {{l.title}}</span></button>
 <small>{{app.notes.filter(n=>n.layer===l.id).length}}</small><Lock v-if="l.locked"/><Check v-else-if="l.id===app.active?.id"/>
 <button class="tool" title="更多操作" @click.stop="more=more===l.id?'':l.id"><MoreHorizontal/></button>
 </section>
-<div v-if="more===l.id" class="actions chip" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="openMerge(l,'move')">移至其他图层…</button><button @click="openMerge(l,'merge')">合并至其他图层…</button><button @click="remove(l)">删除</button></div>
-</template></div>
+<div v-if="more===l.id" class="actions chip layerMenu" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="openMerge(l,'move')">移至其他图层…</button><button @click="openMerge(l,'merge')">合并至其他图层…</button><hr class="flyDivider"><button class="dangerAction" @click="remove(l)">删除</button></div>
+</div></div>
 <div class="layerMerge card" v-if="mergeSource" role="dialog" aria-label="移动或合并图层">
  <b>{{mergeMode==='merge'?'合并':'移动'}}图层「{{mergeSource.title}}」</b>
  <p class="dim">共 {{app.notes.filter(n=>n.layer===mergeSource?.id).length}} 条标记{{mergeMode==='merge'?'，操作后源图层归档至回收站':'，源图层保留'}}。</p>
@@ -225,25 +225,30 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
  <p class="dim" v-if="!mergeTargets.length">没有其他可写的目标图层，请先解锁或新建图层。</p>
 </div>
 <div class="layerOptions" v-if="app.active"><b>{{app.active.title}}</b>
-<label>标识颜色<input type="color" :value="app.badge(app.active.id)" @change="app.save({...app.active,badge:($event.target as HTMLInputElement).value})"></label>
-<label>透明度<input type="range" :value="app.active.opacity" @change="app.save({...app.active,opacity:+($event.target as HTMLInputElement).value})">{{app.active.opacity}}%</label>
-<label>历史层<input type="range" min="10" v-model.number="app.prefs.fade">{{app.prefs.fade}}%</label>
+<label>标识颜色<input type="color" :value="app.badge(app.active.id)" @change="app.save({...app.active,badge:($event.target as HTMLInputElement).value})"><span></span></label>
+<label>透明度<input type="range" :value="app.active.opacity" @change="app.save({...app.active,opacity:+($event.target as HTMLInputElement).value})"><span>{{app.active.opacity}}%</span></label>
+<label>历史层<input type="range" min="10" v-model.number="app.prefs.fade"><span>{{app.prefs.fade}}%</span></label>
 <div class="actions"><button @click="ws.panes[ws.active].solo=!ws.panes[ws.active].solo">{{ws.panes[ws.active].solo?'显示全部':'独显'}}</button>
 <button @click="app.save({...app.active,locked:!app.active.locked})">{{app.active.locked?'解锁':'锁定'}}</button>
 <button class="removeLayer" :disabled="app.active.locked||layers.length===1" @click="remove(app.active)">删除</button></div></div>
 <details class="layerBin" v-if="bin.length"><summary>图层回收站 · {{bin.length}}</summary><div v-for="l in bin" :key="l.id" class="row">{{l.title}} <button @click="app.save({...l,inBin:false,deleted:false}).then(()=>app.switchLayer(l.id))">恢复</button></div></details>
-</template>
-<template v-else><div class="railTitle">{{app.title(app.key())}}</div>
-<div class="actions sidebarFilter"><button :class="{chip:noteFilter==='all'}" @click="noteFilter='all'">全部 {{allMarks.length}}</button><button :class="{chip:noteFilter==='note'}" @click="noteFilter='note'">注释 {{noteCount}}</button><button :class="{chip:noteFilter==='highlight'}" @click="noteFilter='highlight'">高亮 {{inkCount}}</button></div>
-<small>{{app.active?.title}} · {{noteCount}} 条注释 · {{inkCount}} 处高亮</small>
+</div></template>
+<template v-else><div class="sidebarHeader">
+<div class="railTitle" :title="app.title(app.key())">{{app.title(app.key())}}</div>
+<div class="sidebarFilterRow">
+ <div class="sidebarFilter"><button :class="{active:noteFilter==='all'}" @click="noteFilter='all'">全部 {{allMarks.length}}</button><button :class="{active:noteFilter==='note'}" @click="noteFilter='note'">注释 {{noteCount}}</button><button :class="{active:noteFilter==='highlight'}" @click="noteFilter='highlight'">高亮 {{inkCount}}</button></div>
+ <span class="sidebarLayerTag" :title="app.active?.title">{{app.active?.title}}</span>
+</div></div>
+<div class="sidebarBody">
 <template v-for="n in list" :key="n.id">
-<section v-if="app.ink(n)" :data-id="n.id" class="card inkCard" :class="{chosen:app.selected===n.id}" :style="{'--color':app.colors[n.color||0]?.[1]||'#888'}" @click="!($event.target as HTMLElement).closest('button') && app.jump(n)">
- <small class="inkMeta"><i class="inkDot" :style="{background:app.colors[n.color||0]?.[1]||'#888'}"></i><span>{{app.colors[n.color||0]?.[0]||'高亮'}} · {{app.docs[n.layer!]?.title||''}} · {{date(n.at)}}</span></small>
+<section v-if="app.ink(n)" :data-id="n.id" class="card inkCard" :class="{chosen:app.selected===n.id}" @click="!($event.target as HTMLElement).closest('button') && app.jump(n)">
+ <small class="inkMeta"><span class="metaLead"><i class="inkDot" :style="{background:app.colors[n.color||0]?.[1]||'#888'}"></i><span>{{app.colors[n.color||0]?.[0]||'高亮'}} · {{app.docs[n.layer!]?.title||''}}</span></span><time class="metaTime" :title="date(n.at)">{{shortDate(n.at)}}</time></small>
  <blockquote>{{n.quote}}</blockquote>
- <div class="actions"><button v-if="n.chapter" @click="app.jump(n)">定位</button><button v-if="app.editable(n)" @click="convertHighlight(n)">转为注释</button><button v-if="app.editable(n)" @click="removeHighlight(n)">删除</button></div>
+ <div v-if="app.editable(n)" class="actions"><button @click="convertHighlight(n)">转为注释</button><button class="dangerAction" @click="removeHighlight(n)">删除</button></div>
 </section>
 <Note v-else :item="n" full/>
 </template>
-<p v-if="!list.length" class="empty dim">{{noteFilter==='note'?'暂无注释，选中文字可添加注释。':noteFilter==='highlight'?'暂无高亮，选中文字选择颜色即可高亮。':'选中文字添加注释或高亮，双击选择整段。'}}</p></template>
+<p v-if="!list.length" class="empty dim">{{noteFilter==='note'?'暂无注释，选中文字可添加注释。':noteFilter==='highlight'?'暂无高亮，选中文字选择颜色即可高亮。':'选中文字添加注释或高亮，双击选择整段。'}}</p>
+</div></template>
 </aside></template></div>
 </main></template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {useStudy, date,type Doc} from './study'
+import {useStudy, date, shortDate, type Doc} from './study'
 import {md} from './marks'
 const {item,full=false}=defineProps<{item:Doc;full?:boolean}>()
 const app=useStudy()
@@ -19,8 +19,8 @@ function follow(){
 }
 </script>
 <template>
-<section :data-id="item.id" class="card" :class="{chosen:app.selected===item.id}" :style="{'--color':app.colors[item.color||0]?.[1]}" @click="!($event.target as HTMLElement).closest('a,button,details') && app.jump(item)">
-<small>{{item.book}} {{app.docs[item.layer!]?.title||'概念'}} · {{date(item.at)}}</small>
+<section :data-id="item.id" class="card" :class="{chosen:app.selected===item.id}" @click="!($event.target as HTMLElement).closest('a,button,details') && app.jump(item)">
+<small class="cardMeta"><span class="metaLead"><i class="inkDot" :style="{background:app.colors[item.color||0]?.[1]||'var(--accent)'}"></i><span>{{item.book}} · {{app.docs[item.layer!]?.title||'概念'}}</span></span><time class="metaTime" :title="date(item.at)">{{shortDate(item.at)}}</time></small>
 <h3>{{item.title}}</h3><small>{{item.chapterTitle?.slice(0,50)}}</small>
 <blockquote v-if="item.quote">{{full?item.quote:item.quote.slice(0,130)}}</blockquote>
 <div v-if="full" class="prose" v-html="md(item.text||'')"></div><p v-else>{{item.text?.slice(0,160)}}</p>

@@ -275,55 +275,6 @@
     padding: 0 4px;
   }
 
-  /* Sidebar filter & compact highlight cards */
-  .annotations .sidebarFilter {
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-
-  .annotations .sidebarFilter button {
-    min-height: 24px;
-    padding: 0 8px;
-    font-size: 12px;
-  }
-
-  .card.inkCard {
-    padding: 8px 10px;
-    gap: 5px;
-    cursor: pointer;
-  }
-
-  .card.inkCard .inkMeta {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .card.inkCard .inkMeta span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .card.inkCard .inkDot {
-    width: 8px;
-    height: 8px;
-    border-radius: 99px;
-    flex: none;
-  }
-
-  .card.inkCard blockquote {
-    margin: 0;
-    padding: 4px 8px;
-    font-size: 12.5px;
-    line-height: 1.5;
-    display: -webkit-box;
-    -webkit-line-clamp: 4;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
   /* Layer 2: Slim pane header (34px) */
   .toolbar.panehead {
     height: var(--panehead-h);
@@ -407,7 +358,9 @@
     border-inline-start: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
   }
 
   .grip {

@@ -116,14 +116,24 @@
 - **双端本地导入端点**：网页端 `127.0.0.1:8765`、桌面端 `127.0.0.1:8766`（设置 `STUDY_NO_SINGLE_INSTANCE=1` 时禁用桌面端点），默认关闭；设置页提供开关、端口与 Bearer Token 的生成/复制/重置卡片。
 - **剩余发布前事项**：A.4（10.2 数据安全人工复核）、B（五卷与第三方授权确认）、C（干净环境正式候选包构建）及 D（独立 Windows 与辅助技术验收）仍保持未完成状态。
 
-### 后续体验打磨（标签等宽、常驻 `+`、侧栏高亮、去重时间入口）
+### 后续体验打磨（`a62a014`、`89c154b` 及侧栏视觉统一）
 
-在 `964f6b0` 之后完成四项双端界面打磨（不改 SQLite schema、接口或 `work.tabs` 格式）：
+在 `964f6b0` 之后陆续完成以下双端界面打磨（不改 SQLite schema、接口或 `work.tabs` 格式）：
 
-1. **标签页等宽与压缩**：[layout.css](../../../app/styles/layout.css) 将 `.tabs > div` / `.inlineTabs > div` 改为 `flex: 0 1 168px; min-width: 72px; max-width: 168px`，标题 `<a>` 使用 `flex: 1; min-width: 0`，不再随标题长度伸缩，数量过多时统一等比压缩至 `72px` 后横向滚动。
-2. **`+` 按钮右端常驻可见**：保留现有 `.inlineTabs > div` / `.tabs > div` DOM 结构，将 `.addTab` 改为 `position: sticky; inset-inline-end: 0` 并配所属容器不透明底色与左侧微阴影，标签少时紧贴末个标签，溢出时停靠最右端不滑出视野。
-3. **右侧边栏展示文章高亮**：双端「本页 / 本章」面板（[reader.js](../../../app/reader.js)、[Workspace.vue](../../../desktop/src/Workspace.vue)）改为同时展示注释与纯高亮，按原文 `start` 升序排列；新增 `全部 / 注释 / 高亮` 筛选（默认 `全部`），计数改为 `X 条注释 · Y 处高亮`。纯高亮渲染为紧凑色条卡片 `.card.inkCard`（无 `<h3>`），点击定位，当前图层可写时支持「转为注释」与「删除」；网页端 `refreshMarks` 补改为始终刷新 `.annotations`，确保划线/擦除/撤销即时同步。
-4. **移除重复「时间」入口**：保留顶部模式条 `时间轴`，移除双端「图层」面板内打开同一弹窗的 `时间` 按钮（[experience.js](../../../app/modules/experience.js)、[Workspace.vue](../../../desktop/src/Workspace.vue)）。
+1. **标签页等宽与压缩及 `@layer` 宽度修复（`a62a014` / `89c154b`）**：[layout.css](../../../app/styles/layout.css) 与 [components.css](../../../app/styles/components.css) 将 `.tabs > div` / `.inlineTabs > div` 改为 `flex: 0 1 196px; min-width: 72px; max-width: 196px`（数量过多时统一压缩至 `72px`），并将标签按钮覆写迁入 `@layer components` 修正 `.tool` 宽度覆盖问题（常态标题 `<a>` `163px`，悬停 `125px`）。
+2. **`+` 按钮右端常驻可见（`a62a014`）**：保留现有 `.inlineTabs > div` / `.tabs > div` DOM 结构，将 `.addTab` 改为 `position: sticky; inset-inline-end: 0` 并配所属容器不透明底色与左侧微阴影，标签少时紧贴末个标签，溢出时停靠最右端不滑出视野。
+3. **右侧边栏展示文章高亮与去重时间入口（`a62a014`）**：双端「本页 / 本章」面板（[reader.js](../../../app/reader.js)、[Workspace.vue](../../../desktop/src/Workspace.vue)）改为同时展示注释与纯高亮，按原文 `start` 升序排列；新增 `全部 / 注释 / 高亮` 筛选（默认 `全部`）；网页端 `refreshMarks` 始终刷新 `.annotations` 即时同步；移除「图层」面板内重复的 `时间` 按钮，统一保留顶部 `时间轴`。
+4. **右侧边栏视觉统一与图层面板去臃肿（本次提交）**：
+   - **吸顶分区与低噪音工具条**：[layout.css](../../../app/styles/layout.css) 将 `.desk aside.annotations` 改为固定头部 + `.sidebarBody` 独立滚动；[components.css](../../../app/styles/components.css)（`@layer components` 内）采用 `.modesSeg` 分段切换（`本章 / 图层`）+ 右侧幽灵 `时间轴` 按钮（带 `History` 图标）以及紧凑 `.sidebarHeader`（`--ui` 600 单行标题、无边框轻筛选条 `全部 / 注释 / 高亮` 与 `:not(.active)` 修正后的高亮态、右侧图层名、`tabular-nums`）。
+   - **极简扁平卡片**：`.annotations .card` 与 `.inkCard` 统一为 `1px solid var(--border-subtle)`、零左色条、零阴影，顶部统一为 `7px` 彩色圆点 + 右侧 `shortDate()` 短时间（`title` 保留完整时间）；高亮卡去除重复「定位」按钮（整卡点击即定位）和 `blockquote` 盒中盒，仅保留 `转为注释` 与 `删除` 两个无边框轻按钮；注释卡保留 `<h3>` 与既有文案并收拢为幽灵按钮，Web 端将「局部图谱」合并入底部同一操作栏（涉及 [Note.vue](../../../desktop/src/Note.vue)、[study.ts](../../../desktop/src/study.ts)、[reader.js](../../../app/reader.js)）。
+   - **图层面板与菜单收紧**：Desktop 端将原本 3 行内联 `.actions.chip` 绿框药丸菜单改为 `.layerRowWrap` 内的右对齐竖排浮层下拉菜单（保留 `.layerRows .actions.chip` 类名兼容 `desktop/tests/phase2.cjs`，并补外部点击关闭）；收紧 `.layerCard`（`32px` 高、柔和选中边框）与 `.layerOptions`（三列 `grid` 对齐、底部 `独显 / 锁定 / 删除` 改为轻文字按钮），同步为 [experience.js](../../../app/modules/experience.js) 补 `.layerHint`。
 
-- **本轮验证**：`vue-tsc --noEmit` 与桌面 `vite build` 通过；网页端 [tabs-and-html.cjs](../../../desktop/tests/tabs-and-html.cjs)（已扩充等宽、14 标签溢出压缩及 `+` 常驻可见、单「时间轴」入口、高亮即时显示/筛选/转注释/删除）、`smoke.cjs`、`features.cjs`、`interaction.cjs`、`test_state_web.cjs` 全部退出 0。
-- **待办提醒**：现有 `StudyReader.exe` 与内部 ZIP 仍基于 `961b8ed`，本次界面打磨尚未重编桌面 Release 包或重跑完整 32 步 `npm test`。
+- **本轮验证**：
+  - `vue-tsc --noEmit` 与桌面 `vite build`：通过（0 错误）。
+  - 网页端 [tabs-and-html.cjs](../../../desktop/tests/tabs-and-html.cjs)（含标签等宽、`titleW >= 140`、14 标签溢出与 `+` 常驻可见、单「时间轴」入口、高亮即时显示/筛选/转注释/删除、`inkCard` 仅 `["转为注释", "删除"]`、`1px` 左边框、零阴影与筛选选中态高亮）、`smoke.cjs`、`interaction.cjs`：全部退出 0。
+  - Playwright 截图已核验浅色 `editorial`（本章/图层收起态/菜单展开态）、暗色 `workspace`（Linear Midnight）及纯黑白 `E-Ink` 四种状态。
+- **最新内部试装包（0.2.0，基于本次侧栏优化构建）**：
+  - `desktop/StudyReader.exe`（与 `desktop/src-tauri/target/release/study-desktop.exe` 一致）：SHA-256 `D1820A43E3B35B56BDE270657DA2180801CDAABFCB5085E8F14B464968351E91`
+  - `StudyReader-0.2.0-internal-1D179BE60E4D.zip`（15,493,563 字节，313 项依赖 / 6 个 vendor 文件，无缺失声明或协议文件）：SHA-256 `1D179BE60E4DDDDEA9B1469D40A6E8D874A32416E6FE646F2DE436C7B931AB44`
+  - 前序已被替代的构建记录：`89c154b`（`385BB383...` / `StudyReader-0.2.0-internal-1A6A985CD095.zip`）、`a62a014`（`92B89D6F...` / `StudyReader-0.2.0-internal-78584E3D6AA9.zip`）。
+- **待办提醒**：完整 32 步 `npm test` 尚未针对最新 `StudyReader.exe`（`D1820A43...`）从头重跑；阶段 10.2 / B / C / D 发布前事项仍按上表推进。

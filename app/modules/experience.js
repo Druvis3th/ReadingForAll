@@ -58,8 +58,8 @@ function compactLayers() {
       (order.indexOf(a.id) < 0 ? 999 : order.indexOf(a.id)) -
       (order.indexOf(b.id) < 0 ? 999 : order.indexOf(b.id)),
   );
-  return `<div class="actions">${btn("＋ 图层", "newLayer()")}${btn("管理颜色", "manageColors()")}</div>
- <small>拖动排列 · 数字表示阅读顺序</small>
+  return `<div class="actions layerActions">${btn("＋ 图层", "newLayer()")}${btn("管理颜色", "manageColors()")}</div>
+ <small class="layerHint">拖动排列 · 数字表示阅读顺序</small>
  <div class="layerRows">${display
    .map((l) => {
      const k = l.id,
@@ -72,9 +72,9 @@ function compactLayers() {
    })
    .join("")}</div>
  <div class="layerOptions"><b>${esc(layer.title)}</b>
- <label>标识颜色 <input type="color" value="${layerColor(activeLayer)}" onchange="persist({...all[activeLayer],badge:this.value})"></label>
- <label>透明度 <input type="range" value="${layer.opacity}" min="0" max="100" oninput="this.nextElementSibling.value=this.value+'%'" onchange="persist({...all[activeLayer],opacity:+this.value})"><output>${layer.opacity}%</output></label>
- <label>历史层 <input type="range" min="10" max="100" value="${prefs.fade}" oninput="this.nextElementSibling.value=this.value+'%'" onchange="changePref('fade',+this.value)"><output>${prefs.fade}%</output></label>
+ <label>标识颜色<input type="color" value="${layerColor(activeLayer)}" onchange="persist({...all[activeLayer],badge:this.value})"><span></span></label>
+ <label>透明度<input type="range" value="${layer.opacity}" min="0" max="100" oninput="this.nextElementSibling.value=this.value+'%'" onchange="persist({...all[activeLayer],opacity:+this.value})"><output>${layer.opacity}%</output></label>
+ <label>历史层<input type="range" min="10" max="100" value="${prefs.fade}" oninput="this.nextElementSibling.value=this.value+'%'" onchange="changePref('fade',+this.value)"><output>${prefs.fade}%</output></label>
  <div class="actions">${btn(slot().solo ? "显示全部" : "独显", `solo('${activeLayer}')`)}${btn(layer.locked ? "解锁" : "锁定", `layerChange('${activeLayer}','locked')`)}<button class="removeLayer" onclick="removeLayer(activeLayer)" ${layers.length < 2 || layer.locked || cut ? "disabled" : ""}>删除</button></div></div>
  ${removed.length ? `<details class="layerBin"><summary>图层回收站 · ${removed.length}</summary>${removed.map((l) => `<div class="row"><span>${esc(l.title)}</span>${cut ? "" : btn("恢复", `restoreLayer('${l.id}')`, "chip")}</div>`).join("")}</details>` : ""}`;
 }

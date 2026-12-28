@@ -3,6 +3,21 @@ const md = markdownit({ breaks: true }),
   esc = (s) => md.utils.escapeHtml(String(s ?? "")),
   by = (id) => chaptersById.get(id);
 const date = (t) => new Date(t).toLocaleString("zh-CN", { hour12: false }),
+  shortDate = (t) => {
+    if (!t) return "";
+    const d = new Date(t),
+      now = new Date(),
+      p = (v) => String(v).padStart(2, "0");
+    if (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    )
+      return `${p(d.getHours())}:${p(d.getMinutes())}`;
+    if (d.getFullYear() === now.getFullYear())
+      return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+  },
   day = (t) =>
     new Date(t - new Date(t).getTimezoneOffset() * 60000)
       .toISOString()
@@ -672,18 +687,20 @@ function chain(x) {
         )
         .join("")}</details>`;
 }
-function docHtml(x) {
-  return `<div class="prose">${md.render(x.text || "")}</div><div class="actions">${refs(x)}${btn("局部图谱", `graph('${x.id}')`)}${x.kind === "concept" ? btn("全书出现位置", `conceptSearch('${x.id}')`) : ""}</div>${chain(x)}${evolution(x)}`;
+function docHtml(x, inlineActions = false) {
+  const rels = refs(x);
+  return `<div class="prose">${md.render(x.text || "")}</div>${inlineActions ? (rels ? `<div class="actions">${rels}</div>` : "") : `<div class="actions">${rels}${btn("局部图谱", `graph('${x.id}')`)}${x.kind === "concept" ? btn("全书出现位置", `conceptSearch('${x.id}')`) : ""}</div>`}${chain(x)}${evolution(x)}`;
 }
 function card(x, full = false) {
   let c = by(x.chapter);
-  return `<section class="card ${selected === x.id ? "chosen" : ""}" data-id="${x.id}" style="--color:${colors[x.color || 0]?.[1] || "#888"}" onclick="if(!event.target.closest('button,a,summary,details'))jump('${x.id}')">
- <small>${esc(displayName(x))} ${esc(all[x.layer]?.title || "概念")} · ${date(x.at)}</small>
+  const dotColor = colors[x.color || 0]?.[1] || "var(--accent)";
+  return `<section class="card ${selected === x.id ? "chosen" : ""}" data-id="${x.id}" onclick="if(!event.target.closest('button,a,summary,details'))jump('${x.id}')">
+ <small class="cardMeta"><span class="metaLead"><i class="inkDot" style="background:${dotColor}"></i><span>${esc(displayName(x))} · ${esc(all[x.layer]?.title || "概念")}</span></span><time class="metaTime" title="${date(x.at)}">${shortDate(x.at)}</time></small>
  <h3>${esc(x.title)}</h3>
  ${c ? `<small>${esc(c.title.slice(0, 42))}</small>` : ""}
  ${x.quote ? `<blockquote>${esc(full ? x.quote : x.quote.slice(0, 120))}</blockquote>` : ""}
- ${full ? (x.text.length > 220 && by(sideIndex ? ws.side : current?.id) ? `<details><summary>展开长注释 · ${x.text.length} 字</summary>${docHtml(x)}</details>` : docHtml(x)) : `<div class="brief">${esc(x.text)}</div>`}
- <div class="actions">${c ? btn("定位", `jump('${x.id}')`) + btn("对照", `jump('${x.id}',!sideIndex,true)`) : ""}${btn("打开", `openDoc('${x.id}')`)}${editable(x) && !inkOnly(x) ? btn("编辑", `edit('${x.id}')`) + btn("追加", `follow('${x.id}')`) : ""}${btn("历史", `versions('${x.id}')`)}${x.pending ? btn("待关联", `rematch('${x.id}')`) : ""}</div></section>`;
+ ${full ? (x.text.length > 220 && by(sideIndex ? ws.side : current?.id) ? `<details><summary>展开长注释 · ${x.text.length} 字</summary>${docHtml(x, true)}</details>` : docHtml(x, true)) : `<div class="brief">${esc(x.text)}</div>`}
+ <div class="actions">${c ? btn("定位", `jump('${x.id}')`) + btn("对照", `jump('${x.id}',!sideIndex,true)`) : ""}${btn("打开", `openDoc('${x.id}')`)}${editable(x) && !inkOnly(x) ? btn("编辑", `edit('${x.id}')`) + btn("追加", `follow('${x.id}')`) : ""}${btn("历史", `versions('${x.id}')`)}${full ? btn("局部图谱", `graph('${x.id}')`) + (x.kind === "concept" ? btn("全书出现位置", `conceptSearch('${x.id}')`) : "") : ""}${x.pending ? btn("待关联", `rematch('${x.id}')`) : ""}</div></section>`;
 }
 function openDoc(id) {
   panel.close();
@@ -2103,6 +2120,8 @@ const glyphs = {
   List: '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>',
   Pencil:
     '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  History:
+    '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   MoreHorizontal:
     '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 };
@@ -2530,13 +2549,12 @@ async function removeHighlight(id) {
   await trash(id);
 }
 function inkCard(x) {
-  const c = by(x.chapter);
   const [colName, colHex] = colors[x.color || 0] || ["高亮", "#888"];
   const canEdit = editable(x);
-  return `<section class="card inkCard ${selected === x.id ? "chosen" : ""}" data-id="${x.id}" style="--color:${colHex}" onclick="if(!event.target.closest('button'))jump('${x.id}')">
- <small class="inkMeta"><i class="inkDot" style="background:${colHex}"></i><span>${esc(colName)} · ${esc(all[x.layer]?.title || "")} · ${date(x.at)}</span></small>
+  return `<section class="card inkCard ${selected === x.id ? "chosen" : ""}" data-id="${x.id}" onclick="if(!event.target.closest('button'))jump('${x.id}')">
+ <small class="inkMeta"><span class="metaLead"><i class="inkDot" style="background:${colHex}"></i><span>${esc(colName)} · ${esc(all[x.layer]?.title || "")}</span></span><time class="metaTime" title="${date(x.at)}">${shortDate(x.at)}</time></small>
  <blockquote>${esc(x.quote || "")}</blockquote>
- <div class="actions">${c ? btn("定位", `jump('${x.id}')`) : ""}${canEdit ? btn("转为注释", `convertHighlight('${x.id}')`) + btn("删除", `removeHighlight('${x.id}')`) : ""}</div></section>`;
+ ${canEdit ? `<div class="actions">${btn("转为注释", `convertHighlight('${x.id}')`)}${btn("删除", `removeHighlight('${x.id}')`, "dangerAction")}</div>` : ""}</section>`;
 }
 function sidebar() {
   const k = sideIndex ? ws.side : current.id;
@@ -2561,8 +2579,8 @@ function sidebar() {
       : sidebarFilter === "highlight"
         ? "暂无高亮，选中文字选择颜色即可高亮。"
         : "选中文字添加注释或高亮。";
-  return `<div class="actions modes">${btn(bookFor(k)?.pdf ? "本页" : "本章", "ws.layers=false;render(true)", ws.layers ? "" : "chip")}${btn("图层", "ws.layers=true;render(true)", ws.layers ? "chip" : "")}${btn("时间轴", "timeline()")}</div>
- ${ws.layers ? layerHtml() : `<div class="railTitle">${esc(tabName(k).slice(0, 28))}</div><div class="actions sidebarFilter">${btn(`全部 ${allMarks.length}`, "setSidebarFilter('all')", sidebarFilter === "all" ? "chip" : "")}${btn(`注释 ${noteCount}`, "setSidebarFilter('note')", sidebarFilter === "note" ? "chip" : "")}${btn(`高亮 ${inkCount}`, "setSidebarFilter('highlight')", sidebarFilter === "highlight" ? "chip" : "")}</div><small>${esc(all[activeLayer]?.title)} · ${noteCount} 条注释 · ${inkCount} 处高亮</small>${list.map((x) => (inkOnly(x) ? inkCard(x) : card(x, true))).join("") || `<p class="dim empty">${emptyText}</p>`}`}`;
+  return `<div class="modes"><div class="modesSeg">${btn(bookFor(k)?.pdf ? "本页" : "本章", "ws.layers=false;render(true)", ws.layers ? "" : "active")}${btn("图层", "ws.layers=true;render(true)", ws.layers ? "active" : "")}</div><button type="button" class="modeAction" onclick="timeline()">${svg("History")}时间轴</button></div>
+ ${ws.layers ? `<div class="sidebarBody">${layerHtml()}</div>` : `<div class="sidebarHeader"><div class="railTitle" title="${esc(tabName(k))}">${esc(tabName(k))}</div><div class="sidebarFilterRow"><div class="sidebarFilter">${btn(`全部 ${allMarks.length}`, "setSidebarFilter('all')", sidebarFilter === "all" ? "active" : "")}${btn(`注释 ${noteCount}`, "setSidebarFilter('note')", sidebarFilter === "note" ? "active" : "")}${btn(`高亮 ${inkCount}`, "setSidebarFilter('highlight')", sidebarFilter === "highlight" ? "active" : "")}</div><span class="sidebarLayerTag" title="${esc(all[activeLayer]?.title || "")}">${esc(all[activeLayer]?.title || "")}</span></div></div><div class="sidebarBody">${list.map((x) => (inkOnly(x) ? inkCard(x) : card(x, true))).join("") || `<p class="dim empty">${emptyText}</p>`}</div>`}`;
 }
 function chooseLayer(el, i) {
   if (sideIndex !== i) activate(i);
