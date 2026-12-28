@@ -2935,7 +2935,7 @@ async function initFonts() {
       [document.createElement("canvas").getContext("2d")].some((ctx) => {
         const measure = (q) => {
           ctx.font = "32px " + q;
-          return ctx.measureText("主义主义 Aa 123").width;
+          return ctx.measureText("书房正文 Aa 123").width;
         };
         return ["serif", "monospace"].some(
           (base) => measure('"' + f + '",' + base) !== measure(base),
@@ -2945,9 +2945,9 @@ async function initFonts() {
   for (const font of ["楷体", "仿宋", "黑体", "等线", "Microsoft JhengHei"]) {
     const ctx = document.createElement("canvas").getContext("2d");
     ctx.font = "32px monospace";
-    const w = ctx.measureText("主义主义 ABC").width;
+    const w = ctx.measureText("书房正文 ABC").width;
     ctx.font = '32px "' + font + '",monospace';
-    if (ctx.measureText("主义主义 ABC").width !== w) available.push(font);
+    if (ctx.measureText("书房正文 ABC").width !== w) available.push(font);
   }
   const probes = fonts.slice(0, 12).filter((f) => !available.includes(f));
   await Promise.allSettled(

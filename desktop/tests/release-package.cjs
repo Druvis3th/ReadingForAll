@@ -19,6 +19,7 @@ const ps = "powershell.exe";
 const expectedEntries = [
   "StudyReader.exe",
   "study-root",
+  "LICENSE",
   "README.md",
   "PDF.js-LICENSE",
   "CHANGELOG.md",
@@ -55,8 +56,13 @@ function testVersionAndDocsChecks(tmp) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(root, rel), dest);
   };
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "books/manifest.json"), "utf8"));
   for (const rel of [
+    "LICENSE",
+    "package.json",
     "README.md",
+    "books/manifest.json",
+    ...manifest.books.map(b => b.file),
     "desktop/package.json",
     "desktop/package-lock.json",
     "desktop/CHANGELOG.md",
@@ -94,7 +100,23 @@ function testVersionAndDocsChecks(tmp) {
   const badReadme = runSync(process.execPath, ["app/check-version.cjs", "--release", "--root", fakeRoot]);
   assert.notEqual(badReadme.status, 0, "Missing rollback guidance in desktop/README.md must be rejected");
   fs.writeFileSync(readmePath, origReadme);
-  console.log("1. Release version & docs checks (positive + negative) passed");
+
+  // 4) Non-MIT LICENSE must be rejected
+  const licPath = path.join(fakeRoot, "LICENSE");
+  const origLic = fs.readFileSync(licPath, "utf8");
+  fs.writeFileSync(licPath, "Proprietary License\n");
+  const badLic = runSync(process.execPath, ["app/check-version.cjs", "--release", "--root", fakeRoot]);
+  assert.notEqual(badLic.status, 0, "Non-MIT LICENSE must be rejected");
+  fs.writeFileSync(licPath, origLic);
+
+  // 5) Tampered built-in book HTML (SHA-256 mismatch) must be rejected
+  const firstHtml = path.join(fakeRoot, manifest.books[0].file);
+  const origHtml = fs.readFileSync(firstHtml);
+  fs.writeFileSync(firstHtml, Buffer.concat([origHtml, Buffer.from("\n<!-- tampered -->")]));
+  const badHtml = runSync(process.execPath, ["app/check-version.cjs", "--release", "--root", fakeRoot]);
+  assert.notEqual(badHtml.status, 0, "Tampered built-in book HTML must be rejected");
+  fs.writeFileSync(firstHtml, origHtml);
+  console.log("1. Release version, MIT license, manifest hash & docs checks (positive + negative) passed");
 }
 
 async function testCleanWebMarkdownImport(tmp) {
@@ -111,14 +133,8 @@ async function testCleanWebMarkdownImport(tmp) {
     const dest = path.join(webRoot, "app", name);
     fs.cpSync(src, dest, { recursive: true, filter: p => path.basename(p) !== "__pycache__" });
   }
-  for (const slug of ["realism", "metaphysics", "idealism", "praxis", "modernity"]) {
-    const dirName = "ismism-" + slug;
-    const srcDir = path.join(root, dirName);
-    const htmlFile = fs.readdirSync(srcDir).find(f => f.endsWith(".html"));
-    assert(htmlFile, "Missing built-in HTML in " + dirName);
-    fs.mkdirSync(path.join(webRoot, dirName), { recursive: true });
-    fs.copyFileSync(path.join(srcDir, htmlFile), path.join(webRoot, dirName, htmlFile));
-  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "books/manifest.json"), "utf8"));
+  fs.cpSync(path.join(root, "books"), path.join(webRoot, "books"), { recursive: true });
 
   // Confirm isolated Python (-S: no site-packages at all) fails with the exact dependency message before installing requirements.txt.
   const preCheck = runSync(
@@ -196,8 +212,9 @@ async function testCleanWebMarkdownImport(tmp) {
 
     const initialBooks = await fetchBooks();
     assert.equal(initialBooks.length, 5, "Expected 5 built-in volumes in clean web server");
+    const expectedChapters = manifest.books.reduce((n, b) => n + b.chaptersCount, 0);
     const builtInChapters = initialBooks.reduce((n, b) => n + b.chapters.length, 0);
-    assert.equal(builtInChapters, 386, "Expected 386 built-in chapters");
+    assert.equal(builtInChapters, expectedChapters, "Expected " + expectedChapters + " built-in chapters");
 
     const mdContent = [
       "# 干净环境导言",
@@ -372,8 +389,10 @@ async function testFormalReleasePackaging(tmp, providedArchive) {
   assert.equal(manifest.sha256, actualHash);
   assert.equal(manifest.volumes.length, 5);
   for (const vol of manifest.volumes) {
-    assert.match(vol.commit, /^[0-9a-f]{40}$/);
+    assert(vol.slug && vol.name && vol.author, "Incomplete volume metadata in manifest");
+    assert(vol.deathYear <= 1946, "Volume author/translator deathYear must be <= 1946: " + vol.slug);
     assert.match(vol.htmlSha256, /^[A-F0-9]{64}$/);
+    assert(Array.isArray(vol.sources) && vol.sources.length >= 1 && vol.sources.every(s => s.revid > 0));
   }
   assert.deepEqual(manifest.entries.map(e => e.name), expectedEntries);
 
@@ -388,7 +407,7 @@ async function testFormalReleasePackaging(tmp, providedArchive) {
   assert.equal(verified.version, pkgVersion);
   assert.equal(verified.sha256, actualHash);
   assert.equal(verified.executableSha256, manifest.executableSha256);
-  assert.equal(verified.entries, 8);
+  assert.equal(verified.entries, 9);
 
   const wrongHash = (actualHash[0] === "0" ? "1" : "0") + actualHash.slice(1);
   const verifyBad = runSync(ps, [
@@ -407,6 +426,8 @@ async function testFormalReleasePackaging(tmp, providedArchive) {
 with zipfile.ZipFile(sys.argv[1]) as z:
     names = z.namelist()
     assert names == json.loads(sys.argv[3]), f"Unexpected entries: {names}"
+    lic = z.read("LICENSE").decode("utf-8")
+    assert "MIT License" in lic
     notices = z.read("THIRD-PARTY-NOTICES.txt").decode("utf-8")
     assert "Third-party licenses and notices" in notices.splitlines()[0], notices.splitlines()[0]
     assert "Internal review only" not in notices.splitlines()[0]

@@ -81,38 +81,35 @@ try {
         throw "Working tree has uncommitted changes. Commit first for a reproducible release build, or pass -AllowDirty for a dry run.`n$porcelain"
     }
 
-    # 2. Verify all 5 built-in volume submodules are initialized and clean, and record HTML hashes.
-    $expectedVolumes = @('realism', 'metaphysics', 'idealism', 'praxis', 'modernity')
-    $subStatusRaw = Capture-Command 'git' @('submodule', 'status')
-    if (!$subStatusRaw) { throw 'git submodule status failed or returned empty output.' }
-    $subLines = @($subStatusRaw -split "`r?`n" | Where-Object { $_ -and $_.Trim().Length -gt 0 })
-    $subMap = @{}
-    foreach ($line in $subLines) {
-        if ($line -match '^([ +U-])([0-9a-f]{40})\s+(\S+)') {
-            $subMap[$Matches[3]] = @{ prefix = $Matches[1]; commit = $Matches[2] }
-        } else {
-            throw "Unexpected git submodule status line: $line"
+    # 2. Verify all 5 public-domain built-in volumes in books/manifest.json and reject legacy ismism-* book dirs.
+    foreach ($legacyDir in @('ismism-realism', 'ismism-metaphysics', 'ismism-idealism', 'ismism-praxis', 'ismism-modernity')) {
+        if (Test-Path -LiteralPath (Join-Path $repoRoot $legacyDir)) {
+            throw "Legacy unlicensed volume directory must not exist: $legacyDir"
         }
     }
+    $manifestFile = Join-Path $repoRoot 'books\manifest.json'
+    if (!(Test-Path -LiteralPath $manifestFile)) { throw 'Missing books/manifest.json' }
+    $bookManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestFile | ConvertFrom-Json
+    if (!$bookManifest.books -or $bookManifest.books.Count -ne 5) {
+        throw "Expected 5 built-in volumes in books/manifest.json, found $($bookManifest.books.Count)"
+    }
     $volumes = @()
-    foreach ($slug in $expectedVolumes) {
-        $dirName = "ismism-$slug"
-        if (!$subMap.ContainsKey($dirName)) { throw "Missing required submodule: $dirName" }
-        $entry = $subMap[$dirName]
-        if ($entry.prefix -eq '-') { throw "Submodule not initialized: $dirName (run git submodule update --init --recursive)" }
-        if ($entry.prefix -eq 'U') { throw "Submodule has merge conflict: $dirName" }
-        if ($entry.prefix -eq '+' -and !$AllowDirty) {
-            throw "Submodule $dirName does not match index commit (prefix '+')."
+    foreach ($vol in $bookManifest.books) {
+        $htmlPath = Join-Path $repoRoot ($vol.file -replace '/', '\')
+        if (!(Test-Path -LiteralPath $htmlPath)) { throw "Missing built-in volume HTML: $($vol.file)" }
+        $htmlHash = Get-Sha256File -LiteralPath $htmlPath
+        if ($vol.htmlSha256 -and $htmlHash -ne $vol.htmlSha256.ToUpperInvariant()) {
+            throw "Built-in volume SHA-256 mismatch for $($vol.file): expected $($vol.htmlSha256), got $htmlHash"
         }
-        $htmlFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot $dirName) -Filter '*.html' -File)
-        if ($htmlFiles.Count -ne 1) { throw "Expected exactly 1 HTML file in $dirName, found $($htmlFiles.Count)" }
-        $htmlHash = Get-Sha256File -LiteralPath $htmlFiles[0].FullName
         $volumes += [ordered]@{
-            slug = $slug
-            submodule = $dirName
-            commit = $entry.commit
-            htmlFile = "$dirName/$($htmlFiles[0].Name)"
+            slug = $vol.slug
+            name = $vol.name
+            label = $vol.label
+            author = $vol.author
+            deathYear = $vol.deathYear
+            htmlFile = $vol.file
             htmlSha256 = $htmlHash
+            sources = $vol.sources
         }
     }
 
@@ -173,10 +170,11 @@ try {
         '--out', $staging
     ) 'Third-party inventory generation'
 
-    # 8. Assemble strict 8-entry release ZIP and verify every entry hash.
+    # 8. Assemble strict 9-entry release ZIP (including MIT LICENSE) and verify every entry hash.
     $files = [ordered]@{
         'StudyReader.exe'         = $exe
         'study-root'              = (Join-Path $PSScriptRoot 'study-root')
+        'LICENSE'                 = (Join-Path $repoRoot 'LICENSE')
         'README.md'               = (Join-Path $PSScriptRoot 'README.md')
         'PDF.js-LICENSE'          = (Join-Path $repoRoot 'app\public\pdfjs\LICENSE')
         'CHANGELOG.md'            = (Join-Path $PSScriptRoot 'CHANGELOG.md')

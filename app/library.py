@@ -1,25 +1,61 @@
-"""In-memory chapter catalog. Rebuild when source file metadata changes."""
+"""In-memory chapter catalog. Rebuild when manifest or source file metadata changes."""
 
 from functools import lru_cache
-import re, html, json, sqlite3
+import hashlib, re, html, json, sqlite3
 
-SLUGS = ["realism", "metaphysics", "idealism", "praxis", "modernity"]
+
+def load_manifest(root):
+    manifest_path = root / "books" / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"缺少内置书目清单：{manifest_path}")
+    data = json.loads(manifest_path.read_text("utf8"))
+    if not isinstance(data.get("books"), list) or not data["books"]:
+        raise ValueError("books/manifest.json 缺少有效的 books 列表")
+    return data
+
+
+def series_meta(root):
+    data = load_manifest(root)
+    series = data.get("series") or "红色经典"
+    default_scope = data.get("defaultScope") or "ismism"
+    aliases = set(data.get("legacySeriesAliases") or [])
+    aliases.update({default_scope, series, "ismism", "主义主义"})
+    return {
+        "series": series,
+        "category": data.get("category") or "马克思主义与革命文献",
+        "defaultScope": default_scope,
+        "legacySeriesAliases": sorted(aliases),
+    }
 
 
 def library(root):
-    files = [next((root / ("ismism-" + s)).glob("*.html")) for s in SLUGS]
-    return parse(
-        root, tuple((p, p.stat().st_mtime_ns, p.stat().st_size) for p in files)
-    )
+    manifest_path = root / "books" / "manifest.json"
+    manifest = load_manifest(root)
+    m_stat = manifest_path.stat()
+    entries = []
+    for entry in manifest["books"]:
+        p = root / entry["file"]
+        st = p.stat()
+        entries.append((p, st.st_mtime_ns, st.st_size))
+    return parse(root, m_stat.st_mtime_ns, m_stat.st_size, tuple(entries))
 
 
 @lru_cache(maxsize=1)
-def parse(root, files):
+def parse(root, _manifest_mtime_ns, _manifest_size, files):
+    manifest = load_manifest(root)
+    series = manifest.get("series") or "红色经典"
+    category = manifest.get("category") or "马克思主义与革命文献"
     books = []
     bodies = {}
     texts = {}
-    for i, (p, _, _) in enumerate(files):
-        s = p.read_text("utf8")
+    for i, (entry, (p, _, _)) in enumerate(zip(manifest["books"], files)):
+        raw_bytes = p.read_bytes()
+        expected_sha = (entry.get("htmlSha256") or "").upper()
+        if expected_sha:
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest().upper()
+            if actual_sha != expected_sha:
+                raise ValueError(f"内置书目校验失败：{entry['file']} 摘要不匹配")
+        s = raw_bytes.decode("utf8")
         chapters = []
         for body in re.split(
             '(?=<section id="chap-)', s[: s.rindex("</section>") + 10]
@@ -36,11 +72,15 @@ def parse(root, files):
             raise ValueError(p)
         books.append(
             dict(
-                slug=SLUGS[i],
+                slug=entry["slug"],
                 file=p.relative_to(root).as_posix(),
                 chapters=chapters,
-                name=["实在论", "形而上学", "观念论", "实践", "现代性"][i],
-                label="番外篇" if i == 4 else "第" + "一二三四"[i] + "卷",
+                name=entry["name"],
+                label=entry["label"],
+                author=entry.get("author", ""),
+                series=series,
+                category=category,
+                order=i + 1,
             )
         )
     return books, bodies, texts

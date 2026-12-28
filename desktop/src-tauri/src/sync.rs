@@ -355,7 +355,7 @@ impl Env<'_> {
             return t.clone();
         }
         if scope == "ismism" {
-            "主义主义".into()
+            "红色经典".into()
         } else if !scope.is_empty() {
             scope.into()
         } else {
@@ -557,7 +557,7 @@ fn book_titles(catalog: &[BookEntry]) -> HashMap<String, String> {
             } else if !b.name.is_empty() {
                 b.name.clone()
             } else {
-                "主义主义".into()
+                "红色经典".into()
             }
         } else {
             b.name.clone()
@@ -569,7 +569,7 @@ fn book_titles(catalog: &[BookEntry]) -> HashMap<String, String> {
     out
 }
 
-/// Resolve `book:` (name or slug, plus `ismism` / `主义主义` aliases) to a
+/// Resolve `book:` (name or slug, plus `ismism` / built-in series / legacy `主义主义` aliases) to a
 /// layer scope. Multiple different scopes => ambiguous; unknown => error.
 fn resolve_book(catalog: &[BookEntry], spec: &str) -> std::result::Result<String, String> {
     let spec = spec.trim();
@@ -578,11 +578,11 @@ fn resolve_book(catalog: &[BookEntry], spec: &str) -> std::result::Result<String
     }
     let mut scopes: Vec<String> = Vec::new();
     for b in catalog {
-        if b.slug == spec || b.name == spec {
+        if b.slug == spec || b.name == spec || (b.scope == "ismism" && !b.series.is_empty() && b.series == spec) {
             scopes.push(b.scope.clone());
         }
     }
-    if spec == "ismism" || spec == "主义主义" {
+    if spec == "ismism" || spec == "红色经典" || spec == "主义主义" {
         scopes.push("ismism".into());
     }
     scopes.sort();
@@ -1364,7 +1364,7 @@ mod tests {
         assert!(!a.contains("127.0.0.1:8765"));
         // No doc.book -> fall back to the layer scope's library/book name.
         let b = get(&root, "02-阅读笔记/乙-n2.md")?;
-        assert!(b.contains("原文出处：主义主义 · 第二章（v1_02-sec-1）"), "{b}");
+        assert!(b.contains("原文出处：红色经典 · 第二章（v1_02-sec-1）"), "{b}");
         let d = get(&root, "02-阅读笔记/丁-n4.md")?;
         assert!(d.contains("原文出处：自定义书名 · 第三章（v1_03-sec-1）"), "{d}");
         // Imported book scope -> DB meta.name.
@@ -1554,13 +1554,18 @@ mod tests {
         put(
             &root,
             "02-阅读笔记/五卷名.md",
-            "---\nbook: 实在论\nlayer: 第二遍阅读\n---\n五卷正文\n",
+            "---\nbook: 共产党宣言（博古译本）\nlayer: 第二遍阅读\n---\n五卷正文\n",
         )?;
-        // 5) Series alias maps to ismism, first writable layer in that scope.
+        // 5) Series alias (current + legacy) maps to ismism, first writable layer in that scope.
         put(
             &root,
             "02-阅读笔记/系列名.md",
-            "---\nbook: 主义主义\n---\n系列正文\n",
+            "---\nbook: 红色经典\n---\n系列正文\n",
+        )?;
+        put(
+            &root,
+            "02-阅读笔记/旧系列名.md",
+            "---\nbook: 主义主义\n---\n旧系列兼容正文\n",
         )?;
         // 6) Imported book name only -> first writable layer of that book.
         put(
@@ -1600,6 +1605,7 @@ mod tests {
         assert_eq!(layer_of(&c, "按ID")?, "l_imp_b");
         assert_eq!(layer_of(&c, "五卷名")?, "l_ism_second");
         assert_eq!(layer_of(&c, "系列名")?, "l_ism_a");
+        assert_eq!(layer_of(&c, "旧系列名")?, "l_ism_a");
         assert_eq!(layer_of(&c, "仅书名")?, "l_imp_a");
         assert_eq!(layer_of(&c, "按slug")?, "l_imp_b");
         assert_eq!(layer_of(&c, "显式隐身层")?, "l_hidden");

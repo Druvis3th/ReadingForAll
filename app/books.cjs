@@ -169,12 +169,14 @@ await runWeb(async (b, base, dir, serverPid) => {
       console.log("Web EPUB 2/3 compatibility passed");
       return;
     }
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../books/manifest.json"), "utf8"));
+    const builtinChapters = manifest.books.reduce((n, b) => n + b.chaptersCount, 0);
     const legacy = await ev(() => JSON.stringify(historyData));
     const original = await ev(() => chapters.map((c) => c.id));
-    assert.equal(original.length, 386);
+    assert.equal(original.length, builtinChapters);
     await ev(() => {
       toggleFavorite(null, chapters[1].id);
-      save("scroll-0" + chapters[0].id, 600);
+      save("scroll-0" + chapters[0].id, 120);
     });
     await shot("shelf4");
     await click(".importBtn");
@@ -194,7 +196,7 @@ await runWeb(async (b, base, dir, serverPid) => {
     );
     assert.deepEqual(
       original,
-      await ev(() => chapters.slice(0, 386).map((c) => c.id)),
+      await p.evaluate((n) => chapters.slice(0, n).map((c) => c.id), builtinChapters),
     );
     assert.equal(
       legacy,
@@ -206,7 +208,7 @@ await runWeb(async (b, base, dir, serverPid) => {
     await shot("shelf4b");
     await click(".pill");
     await wait("article");
-    assert.equal(await ev(() => $(".pane").scrollTop), 600);
+    assert.equal(await ev(() => $(".pane").scrollTop), 120);
     const oldLayer = await ev(() => activeLayer);
     await click(".chooseCompare");
     await click('#compareBooks button:has-text("我的阅读手记")');

@@ -607,9 +607,11 @@ class Library(unittest.TestCase):
                 self.assertIn(key, z.namelist())
             self.assertIn("app/python_lib/mistune/__init__.py", z.namelist())
             self.assertNotIn("app/python_lib/bin/mistune.exe", z.namelist())
+            self.assertIn("books/manifest.json", z.namelist())
+            self.assertFalse(any(p.startswith("ismism-") for p in z.namelist()))
             with tempfile.TemporaryDirectory() as offline:
                 z.extractall(offline, [p for p in z.namelist()
-                                       if p.startswith(("app/", "data/", "ismism-"))])
+                                       if p.startswith(("app/", "data/", "books/"))])
                 subprocess.run(
                     [sys.executable, "-I", "-S", "-B", "-c",
                      "import sys; sys.path.insert(0, 'app'); import server as r; r.init(); "

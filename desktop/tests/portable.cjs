@@ -12,7 +12,7 @@ const desktop = path.resolve(__dirname, '..');
 const root = path.dirname(desktop);
 const sourceExe = process.env.STUDY_EXE || path.join(desktop, 'src-tauri', 'target', 'debug', 'study-desktop.exe');
 const python = process.env.ISM_TEST_PYTHON || 'python';
-const chapter = 'v1_01-sec-1';
+const chapter = 'chap-manifesto-05';
 const attachment = 'attachments/迁移校验.bin';
 const MiB = 1024 * 1024;
 
@@ -162,7 +162,7 @@ async function run() {
       name: '阶段五测试书', files: [{ path: 'test.md', data: Buffer.from('# 合成章节\n\n仅用于迁移测试。').toString('base64') }],
     });
     const layer = { id: 'phase-five-layer', kind: 'layer', title: '迁移图层', visible: true, opacity: 67 };
-    const book = (await deskApi('catalog')).books.find(entry => entry.slug === 'realism');
+    const book = (await deskApi('catalog')).books[0];
     const chapterTitle = book.chapters.find(entry => entry.id === chapter).title;
     const note = { id: 'phase-five-note', kind: 'note', layer: layer.id, chapter,
       book: book.name, chapterTitle, title: '迁移注释', text: '原始注释 [[迁移概念]] #验收' };
@@ -171,7 +171,7 @@ async function run() {
     ] });
     const state = {
       progress: { [chapter]: 63 }, favorites: [chapter], reading_log: { '2025-01-03': { [chapter]: 42 } },
-      last_read: { global: chapter, byBook: { realism: chapter } }, layer_orders: { ismism: ['first', layer.id] },
+      last_read: { global: chapter, byBook: { [book.slug]: chapter } }, layer_orders: { ismism: ['first', layer.id] },
       graph_layouts: { 'graph-v3-test': { [note.id]: { x: 12, y: 4 } } },
     };
     await webApi('state_set', { mode: 'replace', patch: state });

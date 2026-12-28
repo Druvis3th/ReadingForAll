@@ -604,10 +604,10 @@ class Consistency(unittest.TestCase):
         disk = p.read_text("utf8")
         self.assertNotIn("book:", disk)
         self.assertIn("tags: [路由]\ncustom: keep\n---\n# OnlyBook", disk)
-        # Original volume name + explicit layer title.
+        # Built-in volume name + explicit layer title.
         p2 = self.raw_file(
             "Explicit.md",
-            "---\nbook: 实在论\nlayer: 第二层\ncustom: keep\n---\n明确路由正文",
+            "---\nbook: 共产党宣言（博古译本）\nlayer: 第二层\ncustom: keep\n---\n明确路由正文",
         )
         out = r.api(dict(op="sync"))
         self.assertEqual(out["issues"], [])

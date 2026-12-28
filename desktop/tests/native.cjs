@@ -184,7 +184,7 @@ async function run(resume = false) {
     await delay(600);console.log('undo',await p.locator('#toast').allTextContents())
     await p.locator('.annotations .modes').getByRole('button', { name: '图层', exact: true }).click()
     await p.waitForSelector('.layerRows .layerCard')
-    await p.click('.search');await p.fill('#find','主体性');await p.waitForSelector('#matches .match')
+    await p.click('.search');await p.fill('#find','革命');await p.waitForSelector('#matches .match')
     console.log('search',await p.locator('#matches .dim').first().textContent())
     await p.keyboard.press('Escape')
     await p.locator('.combo button').first().click()

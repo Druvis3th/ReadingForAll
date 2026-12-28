@@ -33,12 +33,12 @@ runWeb(async (browser, base, HOME) => {
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
     p.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE ' + m.text()); });
-    await p.goto(BASE + '/#v1_01-sec-1');
+    await p.goto(BASE + '/#chap-manifesto-05');
     await p.waitForSelector('article p.body-p');
     await p.waitForTimeout(700);
     const setup = await p.evaluate(async () => {
-      await loadChapters(['v1_01-sec-1']);
-      const c = by('v1_01-sec-1');
+      await loadChapters(['chap-manifesto-05']);
+      const c = by('chap-manifesto-05');
       const el = document.createElement('article'); el.innerHTML = c.body;
       const text = el.textContent;
       const a = anchor(text, 10, 30, c);
@@ -137,7 +137,7 @@ runWeb(async (browser, base, HOME) => {
     console.log('PASS 摘录 search: highlight + annotation, quote-only, click locates mark, filters apply, text search retained');
 
     // 3) Exact scope hint for full-text search with layer/date filter.
-    r = await search('主体性', '原文');
+    r = await search('革命', '原文');
     assert.match(r.text, /处原文/);
     assert.equal(r.text.includes('已按图层/日期限定在有匹配标记的章节内检索全文'), false, 'no scope hint without layer/date filter');
     await p.evaluate(async () => { $('#findLayer').value = 'first'; await lookup(); });
@@ -194,7 +194,7 @@ runWeb(async (browser, base, HOME) => {
     const pc = await ctx.newPage();
     const assocErrors = [];
     pc.on('pageerror', e => assocErrors.push(e.message));
-    await pc.goto(BASE + '/#v1_01-sec-1');
+    await pc.goto(BASE + '/#chap-manifesto-05');
     await pc.waitForSelector('article p.body-p');
     await pc.waitForTimeout(800);
     async function selectRange(a, b) {
@@ -289,13 +289,13 @@ runWeb(async (browser, base, HOME) => {
     await pd.keyboard.press('Control+k');
     await pd.waitForSelector('#findLayer', { state: 'attached' });
     let opts = await pd.evaluate(() => [...$('#findLayer').options].map(o => o.textContent));
-    assert.ok(opts.includes('主义主义 · 第一遍阅读'), 'base volumes show 主义主义 prefix: ' + JSON.stringify(opts));
+    assert.ok(opts.includes('红色经典 · 第一遍阅读'), 'base volumes show 红色经典 prefix: ' + JSON.stringify(opts));
     assert.equal(opts.includes('第一遍阅读'), false, 'no ambiguous bare layer label');
     await pd.evaluate(() => panel.close());
     await pd.locator('.activityRail button[aria-label="关系图谱"]').click();
     await pd.waitForSelector('#gl', { state: 'attached' });
     opts = await pd.evaluate(() => [...$('#gl').options].map(o => o.textContent));
-    assert.ok(opts.includes('主义主义 · 第一遍阅读'), 'graph layer filter uses labelled layer too');
+    assert.ok(opts.includes('红色经典 · 第一遍阅读'), 'graph layer filter uses labelled layer too');
     await pd.evaluate(() => panel.close());
 
     const importedChapter = await pd.evaluate(id => books.find(b => b.scope === id).chapters[0].id, importedId);
@@ -306,7 +306,7 @@ runWeb(async (browser, base, HOME) => {
     await pd.waitForSelector('#findLayer', { state: 'attached' });
     opts = await pd.evaluate(() => [...$('#findLayer').options].map(o => o.textContent));
     assert.ok(opts.includes('阶段二测试书 · 第一遍阅读'), 'imported book layer shows its own book name: ' + JSON.stringify(opts));
-    assert.equal(opts.some(x => x.startsWith('主义主义 ·')), false, 'imported scope options are not mislabeled as base volumes');
+    assert.equal(opts.some(x => x.startsWith('红色经典 ·')), false, 'imported scope options are not mislabeled as base volumes');
     await pd.evaluate(() => panel.close());
     await pd.locator('.activityRail button[aria-label="关系图谱"]').click();
     await pd.waitForSelector('#gl', { state: 'attached' });
@@ -330,7 +330,7 @@ runWeb(async (browser, base, HOME) => {
     assert.equal(graphBooks.some(x => x.includes('阶段二测试书')), false, 'archived book excluded from graph book dropdown');
     assert.deepEqual(labelErrors, []);
     await ctxD.close();
-    console.log('PASS layer filter labels (base = 主义主义 · 层名, imported = 书名 · 层名) and archived book exclusion');
+    console.log('PASS layer filter labels (base = 红色经典 · 层名, imported = 书名 · 层名) and archived book exclusion');
 
     assert.deepEqual(errors, []);
     await ctx.close();

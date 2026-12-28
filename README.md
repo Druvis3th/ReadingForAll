@@ -1,12 +1,11 @@
 # ReadingForAll
-本地阅读、批注与整理工具，提供网页版和 Windows 桌面版。
+本地阅读、批注与整理工具，采用 MIT 开源许可（见 [LICENSE](LICENSE)），提供网页版和 Windows 桌面版，内置 5 卷公有领域马克思主义与红色经典书目（`books/`）。
 
 ## 首次运行网页版
 
 使用 Python 3.10 或更高版本，在仓库根目录运行以下命令。依赖安装到项目内，生成网页版迁移包时会一并打包，解压后可离线使用。
 
 ```powershell
-git submodule update --init
 python -m pip install -r requirements.txt --target app/python_lib
 python app/server.py
 ```

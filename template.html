@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>主义主义 · 在线书架</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>/*SERIES*/ · 在线书架</title>
 <style>
 *{box-sizing:border-box}body{--paper:#f8f7f2;--ink:#232b28;--dim:#686d68;--line:#deded5;--tone:#226454;--soft:#e5eee7;margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "Microsoft YaHei",sans-serif}
 body.dark{--paper:#1b211f;--ink:#edece5;--dim:#afb9b3;--line:#38433e;--tone:#94d2bf;--soft:#2a4039}
@@ -7,7 +7,7 @@ dialog{width:min(680px,94%);border:1px solid var(--line);border-radius:14px;back
 .read{max-width:780px;margin:auto;font-size:var(--size,20px);line-height:1.95;overflow-wrap:anywhere}.read p,.read h2,.read h3{margin:1.2em 0}.read h1{line-height:1.5;margin-top:30px}.chapter-subtitle{color:var(--dim);font-size:.85em}.read blockquote,.commentary-card{border-left:3px solid var(--tone);background:var(--soft);margin:1em 0;padding:.1em 1em}.table-wrap{overflow:auto}table{border-collapse:collapse;font-size:.86em}td,th{border:1px solid var(--line);padding:8px}footer{justify-content:space-between;border-top:1px solid var(--line);padding-top:24px;color:var(--tone)}
 @media(max-width:760px){nav,.flex{gap:10px}nav{height:60px}.search{width:auto;border:0;padding:5px}.search svg{margin:0}kbd,nav span,.wide{display:none}.shelf{grid-template-columns:repeat(5,155px);overflow:auto;gap:16px;margin:10px -5.55% 22px;padding:10px 5.55%}.cover em{font-size:10px}.cover i{font-size:11px}main{padding-top:24px}.row{gap:6px;font-size:14px}.num{width:54px;font-size:13px}h1{font-size:25px}h2{font-size:21px}.logo{font-size:20px}.pill{padding:7px 12px}.read{font-size:var(--size,18px)}.read h2{font-size:1.2em}.meta{font-size:12px}}
 </style>
-<div id="bar"><nav><a class="logo" href="#home"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 5Q8 4 14 9V27Q8 22 1 23M29 5Q22 4 16 9V27Q22 22 29 23M6 1Q12 2 15 5Q18 2 24 1V3Q19 4 15 7Q11 4 6 3"/></svg>主义主义</a>
+<div id="bar"><nav><a class="logo" href="#home"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 5Q8 4 14 9V27Q8 22 1 23M29 5Q22 4 16 9V27Q22 22 29 23M6 1Q12 2 15 5Q18 2 24 1V3Q19 4 15 7Q11 4 6 3"/></svg>/*SERIES*/</a>
 <button class="push search" aria-label="搜索章节" onclick="show('search')"></button><button id="marks" aria-label="我的收藏" onclick="show('marks')"></button><button class="icon" id="theme" aria-label="切换夜间模式"></button></nav></div>
 <main></main><dialog><div class="flex"><input placeholder="搜索全书章节标题或编号"><b id="caption"></b><button class="push icon" aria-label="关闭" onclick="dlg.close()">✕</button></div><div id="results"></div></dialog>
 <script>
@@ -69,7 +69,7 @@ function render(){
  dlg.close()
  const n=chapters.findIndex(c=>c.id===location.hash.slice(1))
  current=chapters[n]
- document.title=current?current.title+' · 主义主义':'主义主义 · 在线书架'
+ document.title=current?current.title+' · /*SERIES*/':'/*SERIES*/ · 在线书架'
  if(!current){shelf();scrollTo(0,0);return}
  const c=current,b=books[c.v]
  vol=c.v;save('volume',vol);save('last',c.id)

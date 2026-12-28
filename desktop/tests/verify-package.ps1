@@ -16,7 +16,7 @@ $fs = [IO.File]::OpenRead($file)
 try { $hash = Get-Sha256Stream -Stream $fs }
 finally { $fs.Dispose() }
 if ($hash -ne $ExpectedHash) { throw 'Package SHA-256 mismatch. Do not open this archive.' }
-$required = @('StudyReader.exe','study-root','README.md','PDF.js-LICENSE',
+$required = @('StudyReader.exe','study-root','LICENSE','README.md','PDF.js-LICENSE',
               'CHANGELOG.md','THIRD-PARTY.md','THIRD-PARTY-NOTICES.txt','dependencies.json')
 $zip = [IO.Compression.ZipFile]::OpenRead($file)
 try {

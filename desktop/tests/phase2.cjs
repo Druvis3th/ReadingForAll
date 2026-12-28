@@ -18,7 +18,7 @@ if (!sourceExe || !fs.statSync(sourceExe, { throwIfNoEntry: false })?.isFile()) 
   console.error("phase2.cjs: no built desktop exe found");
   process.exit(2);
 }
-const COLD_KEY = "v1_01-sec-1";
+const COLD_KEY = "chap-manifesto-01";
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -181,19 +181,19 @@ async function main() {
       { kind: "concept", id: "concept-ext", title: "外部概念", text: "" },
       { kind: "concept", id: "concept-isolated", title: "孤立概念", text: "" },
       { id: "palette", kind: "colors", title: "高亮类型", colors: [["全局重点", "#aaaaaa"], ["概念定义", "#3991ef"], ["个人理解", "#46b66a"], ["疑问与批判", "#f15757"], ["跨章节关联", "#ab71eb"], ["待深入研究", "#e88730"]] },
-      note("tag-ai", "AI标签笔记", "#哲学/本体论 #AI #AI/应用 讨论 [[核心理念]]", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
-      note("tag-air", "AIR标签笔记", "#AIR #哲学 总论 #哲学/伦理学", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
-      note("tag-fake", "伪标签笔记", "x#AI 不构成边界标签", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
-      note("quote-hit", "摘录命中条目", "#摘录测试 仅正文标记", "first", { quote: qA, chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论", start: 0, prefix: "", suffix: "" }),
-      note("text-only", "仅正文命中的笔记", "这里正文也提到" + qA + "但引文不包含查询词", "first", { quote: qB, chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论", start: 0, prefix: "", suffix: "" }),
-      note("relation-target", "关系目标笔记", "用于验证添加关系去重", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
+      note("tag-ai", "AI标签笔记", "#哲学/本体论 #AI #AI/应用 讨论 [[核心理念]]", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
+      note("tag-air", "AIR标签笔记", "#AIR #哲学 总论 #哲学/伦理学", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
+      note("tag-fake", "伪标签笔记", "x#AI 不构成边界标签", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
+      note("quote-hit", "摘录命中条目", "#摘录测试 仅正文标记", "first", { quote: qA, chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name, start: 0, prefix: "", suffix: "" }),
+      note("text-only", "仅正文命中的笔记", "这里正文也提到" + qA + "但引文不包含查询词", "first", { quote: qB, chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name, start: 0, prefix: "", suffix: "" }),
+      note("relation-target", "关系目标笔记", "用于验证添加关系去重", "first", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
       note("imported-note", "导入书笔记", "跨书引用 [[外部概念]]", impLayer.id, { chapter: impChapter, chapterTitle: "Other Chapter", book: "Other Book" }),
       { kind: "layer", id: "lock-layer", title: "锁定测试层", order: 5, visible: true, opacity: 80 },
-      note("locked-note", "锁定层笔记", "这条笔记在锁定层", "lock-layer", { chapter: c2, chapterTitle: builtin.chapters[1].title, book: "实在论" }),
+      note("locked-note", "锁定层笔记", "这条笔记在锁定层", "lock-layer", { chapter: c2, chapterTitle: builtin.chapters[1].title, book: builtin.name }),
       { kind: "layer", id: "merge-src", title: "待移动源层", order: 6, visible: true, opacity: 80 },
-      note("merge-note1", "移动测试标记", "move me", "merge-src", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
+      note("merge-note1", "移动测试标记", "move me", "merge-src", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
       { kind: "layer", id: "merge-src2", title: "待合并源层", order: 7, visible: true, opacity: 80 },
-      note("merge-note2", "合并测试标记", "merge me", "merge-src2", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: "实在论" }),
+      note("merge-note2", "合并测试标记", "merge me", "merge-src2", { chapter: c1, chapterTitle: builtin.chapters[0].title, book: builtin.name }),
       { kind: "layer", id: "merge-dst", title: "目标可写层", order: 8, visible: true, opacity: 80 },
       { kind: "layer", id: "merge-dst2", title: "另一可写层", order: 9, visible: true, opacity: 80 },
     ];
@@ -266,14 +266,14 @@ async function main() {
       return options;
     };
     const labels = await choices("图层");
-    assert.ok(labels.includes("主义主义 · 第一遍阅读"));
+    assert.ok(labels.includes("红色经典 · 第一遍阅读"));
     assert.ok(labels.includes("Other Book · 第一遍阅读"));
     const vols = await choices("图书");
     assert.ok(vols.includes("Other Book"));
     assert.equal(vols.includes("Archived Book"), false, "archived book must be excluded from book dropdown");
     const pickedLayer = await setSelect('#panel[open] .picker[aria-label="图层"]', "first");
     assert.equal(pickedLayer, true);
-    await setInput("#panel[open] #find", "主体性");
+    await setInput("#panel[open] #find", "革命");
     await waitFor(async () => (await evaluate("document.querySelector('#panel[open] #matches')?.innerText||''")).includes("已按图层/日期限定在有匹配标记的章节内检索全文"), "exact original search hint");
     await waitFor(() => evaluate("document.querySelectorAll('#panel[open] #matches .match').length>0"), "original hits remain");
     ok("book dropdown excludes archived; layers labelled 书名 · 图层名; exact filter hint shown");
@@ -414,7 +414,7 @@ async function main() {
       assert.deepEqual([...ns].sort(), filtered, label + " filter should only expose imported note + its referenced concept");
       await gset(label, "");
     }
-    ns = await gset("系列", "主义主义");
+    ns = await gset("系列", "红色经典");
     assert.ok(ns.includes("tag-ai") && ns.includes("concept-core"));
     assert.equal(ns.includes("imported-note") || ns.includes("concept-ext"), false, "built-in series cannot leak imported graph");
     await gset("系列", "");

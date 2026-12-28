@@ -85,7 +85,7 @@ async function main(){
 f=pathlib.Path(sys.argv[1])
 assert hashlib.sha256(f.read_bytes()).hexdigest()==pathlib.Path(str(f)+'.sha256').read_text().split()[0].lower()
 with zipfile.ZipFile(f) as z:
-    expected={'StudyReader.exe','study-root','README.md','PDF.js-LICENSE','CHANGELOG.md','THIRD-PARTY.md','THIRD-PARTY-NOTICES.txt','dependencies.json'}
+    expected={'StudyReader.exe','study-root','LICENSE','README.md','PDF.js-LICENSE','CHANGELOG.md','THIRD-PARTY.md','THIRD-PARTY-NOTICES.txt','dependencies.json'}
     assert set(z.namelist())==expected and len(z.namelist())==len(expected)
     z.extractall(sys.argv[2])`,archive,next]);
     const fresh=path.join(base,"empty-parent","fresh");

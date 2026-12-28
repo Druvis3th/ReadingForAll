@@ -1,5 +1,6 @@
 // Check the desktop package, lockfiles, and (in --release mode) docs and PE metadata.
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
@@ -18,23 +19,24 @@ const tauriDir = path.join(desktopDir, "src-tauri");
 const releaseMode = process.argv.includes("--release");
 const exeArg = argValue("--exe");
 
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 const pkg = JSON.parse(fs.readFileSync(path.join(desktopDir, "package.json"), "utf8"));
 const lock = JSON.parse(fs.readFileSync(path.join(desktopDir, "package-lock.json"), "utf8"));
 const config = JSON.parse(fs.readFileSync(path.join(tauriDir, "tauri.conf.json"), "utf8"));
 
-function version(file, section) {
+function cargoField(file, section, field) {
   const source = fs.readFileSync(path.join(tauriDir, file), "utf8");
   const pkgBlock = source.split(/^\[+/m).find(block => section.test(block));
   assert(pkgBlock, file + " missing desktop package");
-  return pkgBlock.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  return pkgBlock.match(new RegExp(`^${field}\\s*=\\s*"([^"]+)"`, "m"))?.[1];
 }
 
 const versions = {
   "package-lock.json": lock.version,
   "package-lock.json root": lock.packages[""].version,
   "tauri.conf.json": config.version,
-  "Cargo.toml": version("Cargo.toml", /^package\]/),
-  "Cargo.lock": version("Cargo.lock", /^package\]\]\s+name\s*=\s*"study-desktop"/),
+  "Cargo.toml": cargoField("Cargo.toml", /^package\]/, "version"),
+  "Cargo.lock": cargoField("Cargo.lock", /^package\]\]\s+name\s*=\s*"study-desktop"/, "version"),
 };
 
 assert(pkg.version, "desktop/package.json missing version");
@@ -42,6 +44,17 @@ for (const [name, value] of Object.entries(versions))
   assert.equal(value, pkg.version, name + " must match desktop/package.json");
 
 if (releaseMode) {
+  const licensePath = path.join(repoRoot, "LICENSE");
+  assert(fs.existsSync(licensePath), "LICENSE missing at repository root");
+  const licenseText = fs.readFileSync(licensePath, "utf8");
+  assert(
+    licenseText.includes("MIT License") && licenseText.includes("Permission is hereby granted, free of charge"),
+    "LICENSE must contain standard MIT License text"
+  );
+  assert.equal(rootPkg.license, "MIT", "package.json license must be MIT");
+  assert.equal(pkg.license, "MIT", "desktop/package.json license must be MIT");
+  assert.equal(cargoField("Cargo.toml", /^package\]/, "license"), "MIT", "Cargo.toml license must be MIT");
+
   const changelogPath = path.join(desktopDir, "CHANGELOG.md");
   assert(fs.existsSync(changelogPath), "desktop/CHANGELOG.md missing");
   const changelog = fs.readFileSync(changelogPath, "utf8");
@@ -69,6 +82,21 @@ if (releaseMode) {
   const thirdPartyPath = path.join(desktopDir, "third-party", "README.md");
   assert(fs.existsSync(thirdPartyPath), "desktop/third-party/README.md missing");
   assert(fs.readFileSync(thirdPartyPath, "utf8").trim().length > 0, "desktop/third-party/README.md is empty");
+
+  const manifestPath = path.join(repoRoot, "books", "manifest.json");
+  assert(fs.existsSync(manifestPath), "books/manifest.json missing");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  assert(Array.isArray(manifest.books) && manifest.books.length === 5, "books/manifest.json must declare 5 built-in volumes");
+  for (const entry of manifest.books) {
+    assert(entry.slug && entry.file && entry.name && entry.htmlSha256, "Incomplete volume entry in books/manifest.json");
+    const htmlPath = path.join(repoRoot, entry.file);
+    assert(fs.existsSync(htmlPath), "Built-in volume HTML missing: " + entry.file);
+    const actualSha = crypto.createHash("sha256").update(fs.readFileSync(htmlPath)).digest("hex").toUpperCase();
+    assert.equal(actualSha, String(entry.htmlSha256).toUpperCase(), "SHA-256 mismatch for " + entry.file);
+  }
+  for (const legacyDir of ["ismism-realism", "ismism-metaphysics", "ismism-idealism", "ismism-praxis", "ismism-modernity"]) {
+    assert(!fs.existsSync(path.join(repoRoot, legacyDir)), "Legacy unlicensed volume directory must not exist: " + legacyDir);
+  }
 }
 
 if (exeArg) {

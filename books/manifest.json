@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "series": "红色经典",
+  "category": "马克思主义与革命文献",
+  "defaultScope": "ismism",
+  "legacySeriesAliases": [
+    "ismism",
+    "红色经典",
+    "主义主义"
+  ],
+  "books": [
+    {
+      "slug": "manifesto",
+      "file": "books/manifesto.html",
+      "name": "共产党宣言（博古译本）",
+      "label": "第一卷",
+      "author": "马克思、恩格斯 著；博古 译",
+      "deathYear": 1946,
+      "publicDomainBasis": "原著作者马克思（1883）、恩格斯（1895）与译者博古（秦邦宪，1946）均逝世超过 80 年，按中国著作权法及国际通行期限均已进入公有领域",
+      "sources": [
+        {
+          "title": "共產黨宣言 (博古)",
+          "url": "https://zh.wikisource.org/wiki/%E5%85%B1%E7%94%A2%E9%BB%A8%E5%AE%A3%E8%A8%80_%28%E5%8D%9A%E5%8F%A4%29",
+          "revid": 14248183
+        }
+      ],
+      "chaptersCount": 8,
+      "htmlSha256": "4817FFF21211F0B40A5FB7E49E5CA71A43A90B66DC392971A5AD90E1B5086C95"
+    },
+    {
+      "slug": "lidazhao",
+      "file": "books/lidazhao.html",
+      "name": "李大钊文选",
+      "label": "第二卷",
+      "author": "李大钊 著",
+      "deathYear": 1927,
+      "publicDomainBasis": "作者李大钊逝世于 1927 年（超过 95 年），所收 1916–1919 年发表之原文已进入国内外公有领域",
+      "sources": [
+        {
+          "title": "青春 (李大釗)",
+          "url": "https://zh.wikisource.org/wiki/%E9%9D%92%E6%98%A5_%28%E6%9D%8E%E5%A4%A7%E9%87%97%29",
+          "revid": 2443947
+        },
+        {
+          "title": "庶民的勝利",
+          "url": "https://zh.wikisource.org/wiki/%E5%BA%B6%E6%B0%91%E7%9A%84%E5%8B%9D%E5%88%A9",
+          "revid": 2029482
+        },
+        {
+          "title": "Bolshevism的勝利",
+          "url": "https://zh.wikisource.org/wiki/Bolshevism%E7%9A%84%E5%8B%9D%E5%88%A9",
+          "revid": 2109652
+        },
+        {
+          "title": "我的馬克思主義觀",
+          "url": "https://zh.wikisource.org/wiki/%E6%88%91%E7%9A%84%E9%A6%AC%E5%85%8B%E6%80%9D%E4%B8%BB%E7%BE%A9%E8%A7%80",
+          "revid": 2293622
+        },
+        {
+          "title": "再論問題與主義",
+          "url": "https://zh.wikisource.org/wiki/%E5%86%8D%E8%AB%96%E5%95%8F%E9%A1%8C%E8%88%87%E4%B8%BB%E7%BE%A9",
+          "revid": 2413568
+        }
+      ],
+      "chaptersCount": 5,
+      "htmlSha256": "A183F88B6A9E5C48F3DD8034D807B2962A891151843492325F80E53202F34E32"
+    },
+    {
+      "slug": "fangzhimin",
+      "file": "books/fangzhimin.html",
+      "name": "方志敏文选",
+      "label": "第三卷",
+      "author": "方志敏 著",
+      "deathYear": 1935,
+      "publicDomainBasis": "作者方志敏逝世于 1935 年（超过 90 年），所收狱中遗著正文已进入国内外公有领域",
+      "sources": [
+        {
+          "title": "可愛的中國",
+          "url": "https://zh.wikisource.org/wiki/%E5%8F%AF%E6%84%9B%E7%9A%84%E4%B8%AD%E5%9C%8B",
+          "revid": 2422882
+        },
+        {
+          "title": "清貧",
+          "url": "https://zh.wikisource.org/wiki/%E6%B8%85%E8%B2%A7",
+          "revid": 2588566
+        }
+      ],
+      "chaptersCount": 2,
+      "htmlSha256": "CA1331BA2BA541AE4B1FD5B5D13B05E1C0FD3A55E2FA57DA640F77419796EA7A"
+    },
+    {
+      "slug": "quqiubai",
+      "file": "books/quqiubai.html",
+      "name": "瞿秋白文选",
+      "label": "第四卷",
+      "author": "瞿秋白 著",
+      "deathYear": 1935,
+      "publicDomainBasis": "作者瞿秋白逝世于 1935 年（超过 90 年），所收 1923–1925 年发表之革命论著与译词已进入国内外公有领域",
+      "sources": [
+        {
+          "title": "國際歌 (瞿秋白)",
+          "url": "https://zh.wikisource.org/wiki/%E5%9C%8B%E9%9A%9B%E6%AD%8C_%28%E7%9E%BF%E7%A7%8B%E7%99%BD%29",
+          "revid": 2439856
+        },
+        {
+          "title": "帝國主義侵略中國之各種方式",
+          "url": "https://zh.wikisource.org/wiki/%E5%B8%9D%E5%9C%8B%E4%B8%BB%E7%BE%A9%E4%BE%B5%E7%95%A5%E4%B8%AD%E5%9C%8B%E4%B9%8B%E5%90%84%E7%A8%AE%E6%96%B9%E5%BC%8F",
+          "revid": 2635143
+        },
+        {
+          "title": "中國資產階級的發展",
+          "url": "https://zh.wikisource.org/wiki/%E4%B8%AD%E5%9C%8B%E8%B3%87%E7%94%A2%E9%9A%8E%E7%B4%9A%E7%9A%84%E7%99%BC%E5%B1%95",
+          "revid": 2635149
+        },
+        {
+          "title": "實驗主義與革命哲學",
+          "url": "https://zh.wikisource.org/wiki/%E5%AF%A6%E9%A9%97%E4%B8%BB%E7%BE%A9%E8%88%87%E9%9D%A9%E5%91%BD%E5%93%B2%E5%AD%B8",
+          "revid": 2025265
+        },
+        {
+          "title": "中國國民革命與戴季陶主義",
+          "url": "https://zh.wikisource.org/wiki/%E4%B8%AD%E5%9C%8B%E5%9C%8B%E6%B0%91%E9%9D%A9%E5%91%BD%E8%88%87%E6%88%B4%E5%AD%A3%E9%99%B6%E4%B8%BB%E7%BE%A9",
+          "revid": 845279
+        }
+      ],
+      "chaptersCount": 5,
+      "htmlSha256": "B61796FF8EF9E936025CCDD6529ADF95AB5036715631143160CF80046455D306"
+    },
+    {
+      "slug": "pengpai",
+      "file": "books/pengpai.html",
+      "name": "海丰农民运动报告",
+      "label": "第五卷",
+      "author": "彭湃 著",
+      "deathYear": 1929,
+      "publicDomainBasis": "作者彭湃逝世于 1929 年（超过 95 年），1926 年出版之《海丰农民运动报告》与书信已进入国内外公有领域",
+      "sources": [
+        {
+          "title": "海豐農民運動報告",
+          "url": "https://zh.wikisource.org/wiki/%E6%B5%B7%E8%B1%90%E8%BE%B2%E6%B0%91%E9%81%8B%E5%8B%95%E5%A0%B1%E5%91%8A",
+          "revid": 14237985
+        },
+        {
+          "title": "關於海豐農民運動的一封信",
+          "url": "https://zh.wikisource.org/wiki/%E9%97%9C%E6%96%BC%E6%B5%B7%E8%B1%90%E8%BE%B2%E6%B0%91%E9%81%8B%E5%8B%95%E7%9A%84%E4%B8%80%E5%B0%81%E4%BF%A1",
+          "revid": 7916010
+        }
+      ],
+      "chaptersCount": 5,
+      "htmlSha256": "FA3A52AFE15CBB08CB22077DC64AAC5ECB6627BF10DB68A99675029E91FBB8A4"
+    }
+  ]
+}

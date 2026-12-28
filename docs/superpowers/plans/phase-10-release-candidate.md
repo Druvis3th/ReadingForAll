@@ -6,18 +6,14 @@
 
 ## 构建及检查
 
-在独立 Windows 工作目录检出指定提交及子模块。按[开发环境要求](../../../desktop/README.md#开发与验证)安装工具，确认 Node、Python、Cargo 可用。在根目录运行下列命令，每步检查退出码，失败时停止。
+在独立 Windows 工作目录检出指定提交。按[开发环境要求](../../../desktop/README.md#开发与验证)安装工具，确认 Node、Python、Cargo 可用。在根目录运行下列命令，每步检查退出码，失败时停止。
 
 ```powershell
-git submodule update --init --recursive
-git submodule status
 python -m pip install -r requirements.txt --target app/python_lib
 npm ci
 npm ci --prefix desktop
 npm run test:quick
-./desktop/build.ps1 -Release
-npm run release:inventory
-./desktop/package-internal.ps1
+npm run package:release
 ```
 
 | 频率 | 内容 | 证据 |
@@ -32,7 +28,7 @@ npm run release:inventory
 
 Release 构建只写入 Cargo 目标目录，不替换正在使用的桌面程序。打包前核对 npm 与 Rust 的清单、锁文件、Tauri 配置及 EXE 产品和文件版本。输出目录为 `desktop/src-tauri/target/internal/`。
 
-- 第二批 ZIP 限定为 `StudyReader.exe`、`study-root`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt` 和 `dependencies.json`。打包后逐项比较 SHA-256，另存 ZIP 校验值。
+- 发行 ZIP 限定为 `StudyReader.exe`、`study-root`、`LICENSE`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt` 和 `dependencies.json` 共九项。打包后逐项比较 SHA-256，另存 ZIP 校验值与外部清单。
 - 清单列出桌面非开发 npm 依赖、PDF.js、Cargo 普通依赖树、网页 Python 依赖和 vendor 文件摘要。打包脚本按版本收集许可原文，缺少文本时失败。清单可能包含构建用宏和未进入产物的包。详见[第三方来源](../../../desktop/third-party/README.md)和[更新记录](../../../desktop/CHANGELOG.md)。
 - 试装前检查父目录，避免误复制旧数据库和知识库。旧程序与原数据保持配对，升级、恢复和回退均在副本中演练。详见[内部试装与回退](../../../desktop/README.md#内部试装与回退)。
 

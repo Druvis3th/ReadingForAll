@@ -72,7 +72,7 @@ async function checkToc(p) {
 module.exports = async function checkLibrary(page, folder, desktop = false) {
   await checkBackups(page,folder,desktop);
   await checkToc(page);
-  await keyboardNote(page,"主体性",1);
+  await keyboardNote(page,"革命",1);
 };
 
 async function keyboardNote(p,term,index=0) {

@@ -11,7 +11,7 @@ function layerOptionLabel(layer) {
   const scope = scopeOf(layer),
     owner =
       scope === baseScope
-        ? "主义主义"
+        ? books.find((b) => !b.scope)?.series || "红色经典"
         : books.find((b) => b.scope === scope)?.name || scope;
   return owner + " · " + layer.title;
 }

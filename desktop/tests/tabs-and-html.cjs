@@ -37,12 +37,12 @@ runWeb(async (browser, base) => {
   const errors = [];
   p.on("pageerror", (e) => errors.push(String(e)));
 
-  await p.goto(base + "/#v1_01-sec-1");
+  await p.goto(base + "/#chap-manifesto-01");
   await p.waitForSelector(".inlineTabs > div");
 
   // 1. In-place chapter switch within the same book does NOT open a new tab
   assert.equal(await p.locator(".inlineTabs > div").count(), 1, "initial tab count = 1");
-  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-tab"), "v1_01-sec-1");
+  assert.equal(await p.locator(".inlineTabs > div.here").getAttribute("data-tab"), "chap-manifesto-01");
 
   const tocLinks = p.locator(".toc .treeRow a");
   const secondHref = await tocLinks.nth(1).getAttribute("href");
@@ -68,9 +68,9 @@ runWeb(async (browser, base) => {
 
   // Navigating in tab #2 leaves tab #1 untouched
   await tocLinks.nth(0).click();
-  await p.waitForFunction(() => document.querySelector(".pane")?.dataset.key === "v1_01-sec-1");
+  await p.waitForFunction(() => document.querySelector(".pane")?.dataset.key === "chap-manifesto-01");
   const tabKeysAfterNav = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => e.dataset.tab));
-  assert.deepEqual(tabKeysAfterNav, [thirdId, "v1_01-sec-1"]);
+  assert.deepEqual(tabKeysAfterNav, [thirdId, "chap-manifesto-01"]);
 
   // 3. Pinned tab stays intact when clicking another chapter (opens adjacent new tab)
   const firstTab = p.locator(".inlineTabs > div").nth(0);
@@ -84,7 +84,7 @@ runWeb(async (browser, base) => {
   await tocLinks.nth(1).click();
   await p.waitForFunction((k) => document.querySelector(".pane")?.dataset.key === k, secondId);
   const tabKeysAfterPinned = await p.locator(".inlineTabs > div").evaluateAll((els) => els.map((e) => e.dataset.tab));
-  assert.deepEqual(tabKeysAfterPinned, [thirdId, secondId, "v1_01-sec-1"]);
+  assert.deepEqual(tabKeysAfterPinned, [thirdId, secondId, "chap-manifesto-01"]);
 
   // 4. Ctrl+Click in TOC opens a new tab explicitly
   await tocLinks.nth(0).click({ modifiers: ["Control"] });

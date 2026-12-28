@@ -702,13 +702,15 @@ def writable_layer(docs):
 
 def _route_book(docs, db, value):
     scopes = set()
+    aliases = {"ismism", "红色经典", "主义主义"}
     try:
+        aliases.update(library.series_meta(ROOT)["legacySeriesAliases"])
         for book in library.library(ROOT)[0]:
             if value in (book.get("name"), book.get("slug")):
                 scopes.add("ismism")
     except Exception:
         pass
-    if value in ("ismism", "主义主义"):
+    if value in aliases:
         scopes.add("ismism")
     for book in imports.catalog(db):
         if value in (book.get("name"), book.get("slug")):
@@ -1619,7 +1621,8 @@ def api(a):
                         APP / "reader.js",
                         APP / "reader.css",
                         *APP.glob("vendor/*"),
-                        *ROOT.glob("ismism-*/*.html"),
+                        ROOT / "books/manifest.json",
+                        *(ROOT / "books").glob("*.html"),
                     ]:
                         if f.is_file():
                             z.write(f, f.relative_to(ROOT))
@@ -1741,10 +1744,7 @@ def api(a):
 
 def page():
     with closing(sqlite3.connect(DB)) as db:
-        books = [
-            dict(x, series="主义主义", category="哲学", order=i + 1)
-            for i, x in enumerate(library.library(ROOT)[0])
-        ] + imports.catalog(db)
+        books = list(library.library(ROOT)[0]) + imports.catalog(db)
     books_json = dump(books).replace("<", "\\u003c")
     return (
         """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>我的书房</title><link rel="stylesheet" href="/reader.css"></head><body><div id="shell"><aside id="rail" class="activityRail" aria-label="主导航"></aside><div class="appMain"><main></main></div></div><dialog id="dlg"><div class="flex heading"><input id="dlgInput" placeholder="搜索全书章节标题或编号"><b id="caption"></b><button class="push tool" aria-label="关闭" onclick="dlg.close()">×</button></div><div id="results"></div></dialog><script>
@@ -1904,7 +1904,7 @@ class Handler(BaseHTTPRequestHandler):
             *APP.glob("styles/*.css"),
             *APP.glob("vendor/*.js"),
             *APP.glob("modules/*.js"),
-            *ROOT.glob("ismism-*/*.html"),
+            *(ROOT / "books").glob("*.html"),
         ]:
             if path == "/" + (
                 f.relative_to(ROOT).as_posix() if f.suffix == ".html" else f.name

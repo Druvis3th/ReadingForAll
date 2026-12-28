@@ -176,7 +176,7 @@ const bookKeys=[['author','作者'],['series','系列'],['category','分类']] a
 const bookOptions=computed(()=>lib.books.map((n,i)=>({n,i})).filter(x=>!x.n.archived))
 function layerLabel(l:Doc){
  const s=scope(l)
- const name=s==='ismism'?'主义主义':lib.books.find(b=>b.slug===s||b.scope===s)?.name||s
+ const name=s==='ismism'?(lib.books.find(b=>!b.scope)?.series||'红色经典'):lib.books.find(b=>b.slug===s||b.scope===s)?.name||s
  return name+' · '+l.title
 }
 const allowed=computed(()=>lib.books.filter((n,i)=>!n.archived&&(!v.value||+v.value===i)&&bookKeys.every(([k])=>!filterBooks.value[k]||n[k]===filterBooks.value[k])).map(n=>n.slug))

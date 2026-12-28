@@ -1,6 +1,6 @@
-# 第三方组件与内容来源
+# 开源许可、第三方组件与内置内容来源
 
-本包限内部试装。程序包含五卷正文，公开分发前须核对并留存正文及素材的授权依据。以下清单不代替授权。
+ReadingForAll 项目本体采用 **MIT 开源许可协议**（全文见随包 `LICENSE`）。全部第三方依赖均为宽松许可或文件级弱传染 MPL-2.0（已附许可原文与源码获取地址），与 MIT 协议完全兼容。
 
 ## 组件及许可文本
 
@@ -20,6 +20,14 @@
 
 Rust 组件的对应源码可按清单版本在 [crates.io](https://crates.io/) 获取，例如 [cssparser](https://crates.io/crates/cssparser/0.38.0)、[cssparser-macros](https://crates.io/crates/cssparser-macros/0.7.1)、[selectors](https://crates.io/crates/selectors/0.41.0)、[dtoa-short](https://crates.io/crates/dtoa-short/0.3.5) 和 [option-ext](https://crates.io/crates/option-ext/0.2.0)。
 
-## 内置内容
+## 内置公有领域内容（红色经典五卷）
 
-五卷来自仓库 `.gitmodules` 中的 ismism-realism、ismism-metaphysics、ismism-idealism、ismism-praxis、ismism-modernity。包内只编入生成目录及阅读内容，用户导入的图书、书库、知识库和测试样本不属于发行内容。
+内置默认书目位于仓库 `books/` 目录，由 `books/manifest.json` 统一登记出处与 SHA-256 校验值。全部 5 卷所收作品的原作者及中文作者/译者均逝世于 1946 年及以前（距今超过 80 年），按中国《著作权法》及国际通行期限均已无争议进入公有领域；正文源自中文维基文库（`zh.wikisource.org`）对应历史底本，不附带现代出版社受保护注释：
+
+1. **第一卷《共产党宣言（博古译本）》**（`books/manifesto.html`）：卡尔·马克思（1883）、弗里德里希·恩格斯（1895）著，博古（秦邦宪，1946）译，依据 1949 年中原新华书店再版博古译本（维基文库 `共產黨宣言 (博古)`）。
+2. **第二卷《李大钊文选》**（`books/lidazhao.html`）：李大钊（1927）著，收录《青春》《庶民的胜利》《Bolshevism 的胜利》《我的马克思主义观》《再论问题与主义》（1916–1919 年原刊原文）。
+3. **第三卷《方志敏文选》**（`books/fangzhimin.html`）：方志敏（1935）著，收录《可爱的中国》《清贫》。
+4. **第四卷《瞿秋白文选》**（`books/quqiubai.html`）：瞿秋白（1935）著，收录《国际歌（中文译词）》《帝国主义侵略中国之各种方式》《中国资产阶级的发展》《实验主义与革命哲学》《中国国民革命与戴季陶主义》（1923–1925 年原文）。
+5. **第五卷《海丰农民运动报告》**（`books/pengpai.html`）：彭湃（1929）著，收录 1926 年《农民运动丛书》原版《海丰农民运动报告》及《关于海丰农民运动的一封信》。
+
+包内仅编入上述内置公有领域目录与阅读正文，用户导入的图书、书库、知识库和测试样本不属于发行内容。

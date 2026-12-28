@@ -1,14 +1,30 @@
-const fs=require('fs')
-const books=['realism','metaphysics','idealism','praxis','modernity'].map((slug,i)=>{
- const dir='ismism-'+slug+'/',file=dir+fs.readdirSync(dir).find(x=>x.endsWith('.html'))
- const html=fs.readFileSync(file,'utf8')
- const parts=html.slice(0,html.lastIndexOf('</section>')+10).split(/(?=<section id="chap-)/).slice(1)
- const chapters=parts.map(body=>{
- const [,id,title]=body.match(/<h1 id="([^"]+)" class="chapter-title">(.+?)<\/h1>/)
- return {id,title,body}
- })
- console.log(slug,parts.length,html.match(/class="chapter-title"/g).length,parts.filter(p=>/<script|<a |<img/.test(p)).length)
- if(!parts.length||parts.length!==html.match(/class="chapter-title"/g).length)throw Error(file)
- return {file,slug,name:['实在论','形而上学','观念论','实践','现代性'][i],label:i===4?'番外篇':'第'+'一二三四'[i]+'卷',chapters}
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const manifestPath = path.join(__dirname, 'books', 'manifest.json')
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+const series = manifest.series || '红色经典'
+const books = manifest.books.map(entry => {
+  const fullPath = path.join(__dirname, entry.file)
+  const bytes = fs.readFileSync(fullPath)
+  if (entry.htmlSha256) {
+    const actual = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase()
+    if (actual !== String(entry.htmlSha256).toUpperCase()) {
+      throw Error(`Built-in volume SHA-256 mismatch for ${entry.file}`)
+    }
+  }
+  const html = bytes.toString('utf8').replace(/\r\n?/g, '\n')
+  const parts = html.slice(0, html.lastIndexOf('</section>') + 10).split(/(?=<section id="chap-)/).slice(1)
+  const chapters = parts.map(body => {
+    const [, id, title] = body.match(/<h1 id="([^"]+)" class="chapter-title">(.+?)<\/h1>/)
+    return {id, title, body}
+  })
+  console.log(entry.slug, parts.length, html.match(/class="chapter-title"/g).length, parts.filter(p => /<script|<a |<img/.test(p)).length)
+  if (!parts.length || parts.length !== html.match(/class="chapter-title"/g).length) throw Error(entry.file)
+  return {file: entry.file, slug: entry.slug, name: entry.name, label: entry.label, chapters}
 })
-fs.writeFileSync('index.html',fs.readFileSync('template.html','utf8').replace('/*BOOKS*/',()=>JSON.stringify(books).replace(/</g,'\\u003c')))
+const rendered = fs.readFileSync(path.join(__dirname, 'template.html'), 'utf8')
+  .replaceAll('/*SERIES*/', series)
+  .replace('/*BOOKS*/', () => JSON.stringify(books).replace(/</g, '\\u003c'))
+fs.writeFileSync(path.join(__dirname, 'index.html'), rendered)

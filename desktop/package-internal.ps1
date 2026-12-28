@@ -1,6 +1,19 @@
 # Run after build.ps1 -Release. Never recurse into the development directory.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-Sha256File {
+    param([string]$LiteralPath)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($LiteralPath)
+    try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+function Get-Sha256Stream {
+    param([IO.Stream]$Stream)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Stream)) -replace '-', '') }
+    finally { $sha.Dispose() }
+}
 $target = Join-Path $PSScriptRoot 'src-tauri\target'
 $exe = Join-Path $target 'release\study-desktop.exe'
 $version = (Get-Content -Raw -LiteralPath "$PSScriptRoot\package.json" | ConvertFrom-Json).version
@@ -17,6 +30,7 @@ if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
 $files = [ordered]@{
     'StudyReader.exe' = $exe
     'study-root' = "$PSScriptRoot\study-root"
+    'LICENSE' = "$PSScriptRoot\..\LICENSE"
     'README.md' = "$PSScriptRoot\README.md"
     'PDF.js-LICENSE' = "$PSScriptRoot\..\app\public\pdfjs\LICENSE"
     'CHANGELOG.md' = "$PSScriptRoot\CHANGELOG.md"
@@ -39,18 +53,18 @@ try {
         if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected package entries' }
         foreach ($name in $files.Keys) {
             $stream = $zip.GetEntry($name).Open()
-            try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            try { $actual = Get-Sha256Stream -Stream $stream }
             finally { $stream.Dispose() }
-            if ($actual -ne (Get-FileHash -LiteralPath $files[$name] -Algorithm SHA256).Hash) {
+            if ($actual -ne (Get-Sha256File -LiteralPath $files[$name])) {
                 throw "Invalid package entry: $name"
             }
         }
     } finally { $zip.Dispose() }
-    $hash = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
+    $hash = Get-Sha256File -LiteralPath $temp
     $file = "StudyReader-$version-internal-$($hash.Substring(0,12)).zip"
     $dest = Join-Path $out $file
     if (!(Test-Path -LiteralPath $dest)) { [IO.File]::Move($temp, $dest) }
-    if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $hash) { throw 'ZIP hash mismatch' }
+    if ((Get-Sha256File -LiteralPath $dest) -ne $hash) { throw 'ZIP hash mismatch' }
     "$hash  $file" | Set-Content -Encoding Ascii -LiteralPath "$dest.sha256"
     Write-Output $dest
 } finally {

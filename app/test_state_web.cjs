@@ -40,20 +40,20 @@ const empty = {
   last_read: { global: '', byBook: {} }, graph_layouts: {},
 };
 const LEGACY = {
-  progress: { 'v1_01-sec-1': 37, 'v1_02-sec-1': 100 },
-  reading_log: { '2026-12-20': { 'v1_01-sec-1': 60 }, '2026-12-21': { 'v1_01-sec-1': 120, 'v1_02-sec-1': 5 } },
-  favorites: ['v1_01-sec-1', 'v1_02-sec-1'],
+  progress: { 'chap-manifesto-01': 37, 'chap-manifesto-02': 100 },
+  reading_log: { '2026-12-20': { 'chap-manifesto-01': 60 }, '2026-12-21': { 'chap-manifesto-01': 120, 'chap-manifesto-02': 5 } },
+  favorites: ['chap-manifesto-01', 'chap-manifesto-02'],
   layer_orders: { ismism: ['first'] },
-  last_read: { global: 'v1_01-sec-1', byBook: { realism: 'v1_01-sec-1' } },
+  last_read: { global: 'chap-manifesto-01', byBook: { manifesto: 'chap-manifesto-01' } },
   graph_layouts: { 'graph-v3-test': { a: { x: 1, y: 2 } } },
 };
 function legacySeed() {
-  localStorage.setItem('progressV3', JSON.stringify({ 'v1_01-sec-1': 37, 'v1_02-sec-1': 100 }));
-  localStorage.setItem('readingLog', JSON.stringify({ '2026-12-20': { 'v1_01-sec-1': 60 }, '2026-12-21': { 'v1_01-sec-1': 120, 'v1_02-sec-1': 5 } }));
-  localStorage.setItem('favorites', JSON.stringify(['v1_01-sec-1', 'v1_02-sec-1']));
+  localStorage.setItem('progressV3', JSON.stringify({ 'chap-manifesto-01': 37, 'chap-manifesto-02': 100 }));
+  localStorage.setItem('readingLog', JSON.stringify({ '2026-12-20': { 'chap-manifesto-01': 60 }, '2026-12-21': { 'chap-manifesto-01': 120, 'chap-manifesto-02': 5 } }));
+  localStorage.setItem('favorites', JSON.stringify(['chap-manifesto-01', 'chap-manifesto-02']));
   localStorage.setItem('work', JSON.stringify({ tabs: [], pins: [], left: true, right: true, axis: 'horizontal', side: '', width: 245, rightWidth: 310, orders: { ismism: ['first'] } }));
-  localStorage.setItem('last', JSON.stringify('v1_01-sec-1'));
-  localStorage.setItem('last-realism', JSON.stringify('v1_01-sec-1'));
+  localStorage.setItem('last', JSON.stringify('chap-manifesto-01'));
+  localStorage.setItem('last-manifesto', JSON.stringify('chap-manifesto-01'));
   localStorage.setItem('graph-v3-test', JSON.stringify({ a: { x: 1, y: 2 } }));
   localStorage.setItem('__legacy_seeded', '1');
 }
@@ -94,11 +94,11 @@ runWeb(async (browser, base, HOME) => {
       assert.ok(attempts >= 2, 'failed migration retried');
       assert.deepEqual((await p.evaluate(() => assetState)), LEGACY, 'memory adopts merged SQLite state after retry');
       assert.deepEqual(await getState(), LEGACY, 'SQLite state equals legacy assets after retry');
-      assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#v1_01-sec-1', 'home retry render reflects restored last read');
+      assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#chap-manifesto-01', 'home retry render reflects restored last read');
       const local = await p.evaluate(() => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
       assert.equal(local.stateMigratedV2, 'true');
       assert.equal('orders' in JSON.parse(local.work), false, 'work.orders is removed from UI prefs after successful migration');
-      assert.equal(local.progressV3, JSON.stringify({ 'v1_01-sec-1': 37, 'v1_02-sec-1': 100 }), 'old keys kept as read-only fallback');
+      assert.equal(local.progressV3, JSON.stringify({ 'chap-manifesto-01': 37, 'chap-manifesto-02': 100 }), 'old keys kept as read-only fallback');
       // Reloading with the legacy keys and marker still present must not merge again.
       await p.reload();
       await p.waitForSelector('.libBook');
@@ -120,29 +120,29 @@ runWeb(async (browser, base, HOME) => {
       await p.waitForTimeout(800);
       assert.deepEqual(await p.evaluate(() => assetState), LEGACY, 'state restored from SQLite after localStorage loss');
       assert.deepEqual(Object.keys(await p.evaluate(() => ({ ...localStorage }))).sort(), ['appearance', 'stateMigratedV2', 'work']);
-      assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#v1_01-sec-1', 'continue reading uses SQLite last_read');
-      assert.match(await p.locator('.libBook').first().innerText(), /2%/, 'home progress comes from SQLite progress');
+      assert.equal(await p.locator('a.pill').first().getAttribute('href'), '#chap-manifesto-01', 'continue reading uses SQLite last_read');
+      assert.match(await p.locator('.libBook').first().innerText(), /17%/, 'home progress comes from SQLite progress');
       await p.click('#marks');
       const marksText = await p.locator('dialog[open]').first().innerText();
-      assert.match(marksText, /实在论/);
-      assert.equal((marksText.match(/第一卷 · 实在论/g) || []).length, 2, 'legacy #marks popup reads SQLite favorites');
+      assert.match(marksText, /共产党宣言（博古译本）/);
+      assert.equal((marksText.match(/第一卷 · 共产党宣言（博古译本）/g) || []).length, 2, 'legacy #marks popup reads SQLite favorites');
       await p.keyboard.press('Escape');
 
       // Runtime progress + last_read + favorite toggles.
-      await p.goto(BASE + '/#v1_03-sec-1');
+      await p.goto(BASE + '/#chap-manifesto-05');
       await p.waitForSelector('article p.body-p');
       await p.waitForTimeout(500);
-      await until(async () => (await getState()).last_read.global === 'v1_03-sec-1', 3000, 'last_read persist');
-      assert.equal((await getState()).last_read.byBook.realism, 'v1_03-sec-1');
+      await until(async () => (await getState()).last_read.global === 'chap-manifesto-05', 3000, 'last_read persist');
+      assert.equal((await getState()).last_read.byBook.manifesto, 'chap-manifesto-05');
       assert.equal(await p.locator('.panehead button[title="收藏章节"].active').count(), 0, 'new chapter starts unfavorited');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => (await getState()).favorites.includes('v1_03-sec-1'), 3000, 'favorite add replace');
+      await until(async () => (await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite add replace');
       assert.equal(await p.evaluate(() => localStorage.getItem('favorites')), null, 'favorites not written to legacy localStorage');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => !(await getState()).favorites.includes('v1_03-sec-1'), 3000, 'favorite removal replace');
-      assert.deepEqual((await getState()).favorites, ['v1_01-sec-1', 'v1_02-sec-1'], 'favorite removal persisted, not just memory');
+      await until(async () => !(await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite removal replace');
+      assert.deepEqual((await getState()).favorites, ['chap-manifesto-01', 'chap-manifesto-02'], 'favorite removal persisted, not just memory');
       await p.locator('.panehead button[title="收藏章节"]').click();
-      await until(async () => (await getState()).favorites.includes('v1_03-sec-1'), 3000, 'favorite readd');
+      await until(async () => (await getState()).favorites.includes('chap-manifesto-05'), 3000, 'favorite readd');
 
       await p.evaluate(() => {
         const el = document.querySelector('.pane');
@@ -150,7 +150,7 @@ runWeb(async (browser, base, HOME) => {
         el.dispatchEvent(new Event('scroll'));
       });
       const progressed = await until(async () => {
-        const v = (await getState()).progress['v1_03-sec-1'];
+        const v = (await getState()).progress['chap-manifesto-05'];
         return v > 0 ? v : null;
       }, 4000, 'debounced progress persist');
       assert.equal(await p.evaluate(() => localStorage.getItem('progressV3')), null, 'progress not written to legacy key');

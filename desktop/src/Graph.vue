@@ -62,7 +62,7 @@ const openBooks=computed(()=>lib.books.filter(b=>!b.archived))
 const seriesOptions=computed(()=>optionsOf('series')),authorOptions=computed(()=>optionsOf('author')),categoryOptions=computed(()=>optionsOf('category'))
 function layerLabel(l:Doc){
  const s=scope(l)
- const name=s==='ismism'?'主义主义':lib.books.find(b=>b.slug===s||b.scope===s)?.name||s
+ const name=s==='ismism'?(lib.books.find(b=>!b.scope)?.series||'红色经典'):lib.books.find(b=>b.slug===s||b.scope===s)?.name||s
  return name+' · '+l.title
 }
 function nodeBook(n:any){return app.by[n.chapter!]?.book.name||n.book||''}

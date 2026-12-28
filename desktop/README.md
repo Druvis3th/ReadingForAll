@@ -38,9 +38,9 @@ PDF.js、Worker、字符映射、字体、WASM 和许可证位于 `app/public/pd
 
 ## 开发与验证
 
-在仓库根目录和 `desktop` 分别执行 `npm ci` 后，可从根目录运行 `npm run test:quick`。执行 `./desktop/build.ps1 -Release` 生成优化版，再执行 `./desktop/package-internal.ps1` 在 `desktop/src-tauri/target/internal/` 下生成带校验文件的内部 ZIP。保留开发目录中已有的 `StudyReader.exe`。正式候选包请从干净 Git 提交运行 `npm run package:release`（即 `./desktop/package-release.ps1`，在 `desktop/src-tauri/target/release-package/` 下生成不带 `internal` 的八项白名单 ZIP、`.sha256` 与 `.manifest.json`，并自动执行 `verify-package.ps1`）；可运行 `npm run test:release-pack` 校验版本文档、干净环境网页安装导入 Markdown 及正式打包流程。构建和打包命令均在失败时终止，避免误用旧产物。
+在仓库根目录和 `desktop` 分别执行 `npm ci` 后，可从根目录运行 `npm run test:quick`。执行 `./desktop/build.ps1 -Release` 生成优化版，再执行 `./desktop/package-internal.ps1` 在 `desktop/src-tauri/target/internal/` 下生成带校验文件的内部 ZIP。保留开发目录中已有的 `StudyReader.exe`。正式候选包请从干净 Git 提交运行 `npm run package:release`（即 `./desktop/package-release.ps1`，在 `desktop/src-tauri/target/release-package/` 下生成不带 `internal` 的九项白名单 ZIP（含 MIT `LICENSE`）、`.sha256` 与 `.manifest.json`，并自动执行 `verify-package.ps1`）；可运行 `npm run test:release-pack` 校验版本文档、MIT 许可、内置公有领域书目哈希、干净环境网页安装导入 Markdown 及正式打包流程。构建和打包命令均在失败时终止，避免误用旧产物。
 
-开发环境需要 Node.js 22.12+、npm、Rust MSVC、Visual Studio C++ 工具链及 Windows SDK。网页版和网页版回归另外需要 Python 3.10+。在仓库根目录运行 `git submodule update --init` 准备原五卷，再进入 `desktop` 运行 `./build.ps1`。脚本会通过 `catalog.mjs` 生成五卷目录、检查 Vue 类型、构建前端，并输出桌面程序。`src/` 是 Vue 3 / TypeScript 界面，`src-tauri/src/` 实现 Rust 后端。双端样式位于仓库根目录的 `app/styles/`。
+开发环境需要 Node.js 22.12+、npm、Rust MSVC、Visual Studio C++ 工具链及 Windows SDK。网页版和网页版回归另外需要 Python 3.10+。内置 5 卷公有领域红色经典已随仓库 `books/` 目录提供，无需拉取外部子模块；进入 `desktop` 运行 `./build.ps1` 即可通过 `catalog.mjs` 生成书目目录、检查 Vue 类型、构建前端，并输出桌面程序。`src/` 是 Vue 3 / TypeScript 界面，`src-tauri/src/` 实现 Rust 后端。双端样式位于仓库根目录的 `app/styles/`。
 
 - 在仓库根目录运行 `python -m unittest discover -s app -p "test_*.py"`。网页版回归入口为 `app/smoke.cjs`、`app/features.cjs`、`app/interaction.cjs`、`app/books.cjs`、`app/test_state_web.cjs` 和 `app/test_phase2_web.cjs`。
 - 在 `desktop/src-tauri` 运行 `cargo test --locked --features custom-protocol`。在仓库根目录通过 `node` 运行 `desktop/tests/export.cjs`、`desktop/tests/native.cjs`、`desktop/tests/state.cjs` 和 `desktop/tests/phase2.cjs` 验证导出助手、桌面阅读与备份、旧阅读状态迁移和界面操作。
