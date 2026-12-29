@@ -27,6 +27,7 @@ import { download as exportPrefs, restore } from "./preferences";
 import { art } from "./art";
 import Workspace from "./Workspace.vue";
 import Panels from "./Panels.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
 import Picker from "./Picker.vue";
 
 const app = useStudy();
@@ -638,4 +639,6 @@ function rememberGuide(event: Event) {
       <button @click="migration?.close()">取消</button>
     </div>
   </dialog>
+
+  <ConfirmDialog />
 </template>

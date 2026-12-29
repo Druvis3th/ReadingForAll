@@ -152,8 +152,14 @@ globalThis.pdfReader = (() => {
             if (dest && !slot.dead) return view.jump(dest.index,dest.top);
           } catch { /* User-visible fallback below. */ }
           view.message("无法定位文档中的链接");
-        } else if (uri && confirm("是否在浏览器打开外部链接？\n"+uri.href)) {
-          window.open(uri.href,"_blank","noopener,noreferrer");
+        } else if (uri) {
+          const msg = "是否在浏览器打开外部链接？\n"+uri.href;
+          const ok = view.hooks?.confirm
+            ? await view.hooks.confirm(msg)
+            : typeof globalThis.askConfirm === "function"
+              ? await globalThis.askConfirm(msg)
+              : confirm(msg);
+          if (ok) window.open(uri.href,"_blank","noopener,noreferrer");
         }
       });
       link.className="pdfLink";

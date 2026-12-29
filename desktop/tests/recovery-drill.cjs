@@ -80,28 +80,27 @@ async function runRecoveryDrill(page, { dataDir, backupDir, vaultDir, desktop = 
     }
   };
   const withConfirm = async (trigger, accept) => {
+    await trigger();
     if (desktop) {
-      const wait = page.waitForEvent("dialog");
-      const click = trigger();
-      const dialog = await wait;
-      if (accept) await dialog.accept();
-      else await dialog.dismiss();
-      await click;
+      const dlg = page.locator("#confirmDialog");
+      await dlg.waitFor({ state: "visible" });
+      if (accept) await dlg.locator("#confirmOk").click();
+      else await dlg.locator("#confirmCancel").click();
+      await dlg.waitFor({ state: "hidden" });
     } else {
-      await trigger();
       if (accept) await panel.locator("#sure").click();
       else await panel.getByRole("button", { name: "取消", exact: true }).click();
     }
   };
   const withPrompt = async (trigger, value) => {
+    await trigger();
     if (desktop) {
-      const wait = page.waitForEvent("dialog");
-      const click = trigger();
-      const dialog = await wait;
-      await dialog.accept(value);
-      await click;
+      const dlg = page.locator("#confirmDialog");
+      await dlg.waitFor({ state: "visible" });
+      await dlg.locator("#confirmInput").fill(value);
+      await dlg.locator("#confirmOk").click();
+      await dlg.waitFor({ state: "hidden" });
     } else {
-      await trigger();
       await panel.locator("#entry").fill(value);
       await panel.locator("#textform button.pill").click();
     }

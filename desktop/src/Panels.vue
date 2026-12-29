@@ -67,7 +67,7 @@ const merged=ref(''),mergeTitle=ref('')
 watch(currentConflict,conflict=>{if(conflict){merged.value=app.docs[conflict.id]?.text||'';mergeTitle.value=app.docs[conflict.id]?.title||''}},{immediate:true})
 function resolve(use:string){return app.sync({...currentConflict.value,use,text:merged.value,title:mergeTitle.value})}
 async function settings(op='list',file=''){
- if(op==='restore'&&!confirm('恢复至 '+file+'？仅替换数据库，保留当前知识库文件。恢复前将自动备份，自动同步暂停到下次手动检查。'))return
+ if(op==='restore'&&!(await app.askConfirm('恢复至 '+file+'？仅替换数据库，保留当前知识库文件。恢复前将自动备份，自动同步暂停到下次手动检查。',{title:'恢复数据库备份',confirmText:'确认恢复',danger:true})))return
  settingsError.value=''
  try{
   const result=await call<BackupList>({op,name:file})
@@ -80,7 +80,7 @@ async function settings(op='list',file=''){
  }
 }
 async function changeBackupPath(){
- const next=prompt('输入本地或同步盘的绝对路径作为备份目录',backup.value.path)?.trim()
+ const next=(await app.askPrompt('更换备份目录',backup.value.path,{message:'输入本地或同步盘的绝对路径作为备份目录',placeholder:'例如 D:\\Backups\\StudyReader'}))?.trim()
  if(!next)return
  settingsError.value=''
  try{
@@ -109,14 +109,14 @@ async function importPortableFromPicker(){
  try{
   const picked=await call<{path:string}>({op:'pick_portable'})
   if(!picked.path)return
-  if(!confirm('确认导入迁移包「'+picked.path+'」？当前数据库与知识库将先自动备份归档，随后被迁移包覆盖，自动同步暂停直至手动检查。'))return
+  if(!(await app.askConfirm('确认导入迁移包「'+picked.path+'」？当前数据库与知识库将先自动备份归档，随后被迁移包覆盖，自动同步暂停直至手动检查。',{title:'导入整库迁移包',confirmText:'确认导入',danger:true})))return
   await call({op:'import_portable',path:picked.path})
   sessionStorage.clear();location.reload()
  }catch(e){hint.value='';settingsError.value=e instanceof Error?e.message:String(e)}
  finally{portableBusy.value=false}
 }
 async function importPortableByName(file:string){
- if(!confirm('确认导入备份目录中的迁移包「'+file+'」？当前数据库与知识库将先自动备份归档，自动同步暂停直至手动检查。'))return
+ if(!(await app.askConfirm('确认导入备份目录中的迁移包「'+file+'」？当前数据库与知识库将先自动备份归档，随后被迁移包覆盖，自动同步暂停直至手动检查。',{title:'导入整库迁移包',confirmText:'确认导入',danger:true})))return
  portableBusy.value=true;settingsError.value=''
  try{
   await call({op:'import_portable',name:file})
@@ -170,7 +170,7 @@ async function recover(d:Doc){
  const prev=app.docs[d.id]
  await app.save({...d,deleted:false,rev:prev?.rev});app.close()
 }
-async function remove(){if(confirm('将这条记录移入回收站？')){await app.save({...x,deleted:true});app.close()}}
+async function remove(){if(await app.askConfirm('将这条记录移入回收站？',{title:'删除记录',confirmText:'移入回收站',danger:true})){await app.save({...x,deleted:true});app.close()}}
 const filterBooks=ref({author:'',series:'',category:''})
 const bookKeys=[['author','作者'],['series','系列'],['category','分类']] as const
 const bookOptions=computed(()=>lib.books.map((n,i)=>({n,i})).filter(x=>!x.n.archived))
@@ -273,7 +273,6 @@ function onSearchKey(e:KeyboardEvent){
 function pickTheme(i:number){
  p.mode='manual'
  p.theme=i
- p.skin=(themeList[i]||themeList[1]).skin
 }
 const shortcutRows=[
  ['Ctrl + K / /','打开命令与全局检索'],

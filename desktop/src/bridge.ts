@@ -9,6 +9,7 @@ declare global {
       notes(index:number):Doc[]
       add(index:number,rect:number[]):void
       readOnly():boolean
+      confirm?(message:string):Promise<boolean>|boolean
       progress(index:number,percent:number,scroll:boolean):void
     }):Promise<void>
     selection(root:HTMLElement,range:Range,book:Book):Anchor|undefined

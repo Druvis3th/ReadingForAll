@@ -14,6 +14,7 @@ interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;l
 type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
 export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
 export interface ProtocolStatus{enabled:boolean;registered:boolean;exe:string;pending:string;error?:string}
+export interface ModalPromptRequest{kind:'confirm'|'prompt';title:string;message?:string;value?:string;placeholder?:string;confirmText?:string;cancelText?:string;danger?:boolean;resolve:(val:boolean|string|null)=>void}
 interface Response{cursor:number;epoch:string;reset:boolean;history?:Doc[];state?:unknown;saved?:string;schedule?:Schedule;conflicts?:Conflict[];issues?:string[];changed?:number|boolean;at?:number;state_updated_at?:number}
 export type Skin='editorial'|'workspace'
 type Prefs={theme:number;skin:Skin;mode:string;daytime:string;night:string;font:string;heading:string;ui:string;size:number;weight:number;line:number;space:number;gap:number;width:number;indent:boolean;justify:boolean;fade:number;strength:number;paints:Record<number,Record<number,string>>;tints:Record<number,Record<string,string>>}
@@ -56,6 +57,26 @@ export const locate=(s:string,x:Partial<Anchor>)=>{
 const initPane=():Pane=>({tabs:[],tabIds:[],pins:[],activeTab:0,layer:read('layer','first'),savedLayers:{},solo:false})
 export const useStudy=defineStore('study',()=>{
  const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),messageKind=ref<'info'|'success'|'warn'|'error'>('info'),chrome=ref(false)
+ const modalQueue:ModalPromptRequest[]=[]
+ const modalReq=shallowRef<ModalPromptRequest|null>(null)
+ function enqueueModal<T extends boolean|string|null>(req:Omit<ModalPromptRequest,'resolve'>):Promise<T>{
+  return new Promise<T>(resolve=>{
+   const item:ModalPromptRequest={...req,resolve:resolve as (val:boolean|string|null)=>void}
+   if(!modalReq.value)modalReq.value=item
+   else modalQueue.push(item)
+  })
+ }
+ function finishModal(result:boolean|string|null){
+  const cur=modalReq.value
+  modalReq.value=modalQueue.shift()||null
+  cur?.resolve(result)
+ }
+ function askConfirm(message:string,opts:{title?:string;confirmText?:string;cancelText?:string;danger?:boolean}={}){
+  return enqueueModal<boolean>({kind:'confirm',title:opts.title||'请确认',message,confirmText:opts.confirmText||'确认',cancelText:opts.cancelText||'取消',danger:!!opts.danger})
+ }
+ function askPrompt(title:string,value='',opts:{message?:string;placeholder?:string;confirmText?:string;cancelText?:string}={}){
+  return enqueueModal<string|null>({kind:'prompt',title,value,message:opts.message,placeholder:opts.placeholder,confirmText:opts.confirmText||'确定',cancelText:opts.cancelText||'取消'})
+ }
  let timer=0
  function tip(s:unknown,kind:'info'|'success'|'warn'|'error'='info'){
   const text=String(s)
@@ -125,7 +146,7 @@ export const useStudy=defineStore('study',()=>{
  document.body.dataset.skin=skin
  document.body.classList.toggle('dark',isDark)
  const family=(s:string)=>['serif','sans-serif'].includes(s)?s:JSON.stringify(s)
- for(const [key,v] of Object.entries({paper,ink,tone,rail,...prefs.tints[k],ui:family(prefs.ui),font:family(prefs.font),heading:family(prefs.heading),size:prefs.size+'px',leading:prefs.line,weight:prefs.weight,space:prefs.space+'px',gap:prefs.gap+'em',width:prefs.width+'px',indent:prefs.indent?'2em':'0',align:prefs.justify?'justify':'start'}))document.body.style.setProperty('--'+key,String(v))
+ for(const [key,v] of Object.entries({paper,ink,tone,rail,...prefs.tints[k],ui:family(prefs.ui),font:family(prefs.font),heading:family(prefs.heading),size:prefs.size+'px',leading:prefs.line,weight:prefs.weight,space:prefs.space+'px',gap:prefs.gap+'em',width:prefs.width+'px',indent:prefs.indent?'2em':'0',align:prefs.justify?'justify':'start'}))document.documentElement.style.setProperty('--'+key,String(v))
  })
  const docs=computed(()=>{const map:Record<string,Doc>=Object.create(null);for(const d of history.value)if(!at.value||Number(d.at)<=at.value)map[d.id]=d;return map})
  const live=computed(()=>Object.values(docs.value).filter(x=>!x.deleted))
@@ -188,7 +209,7 @@ export const useStudy=defineStore('study',()=>{
  const syncing=ref(false)
  async function sync(decision?:unknown){
  if(syncing.value)return
- if(schedule.value.restored&&!confirm('恢复后首次同步。将检查现有 Markdown 文件，差异需确认。继续吗？'))return
+ if(schedule.value.restored&&!(await askConfirm('恢复后首次同步。将检查现有 Markdown 文件，差异需确认。继续吗？',{title:'恢复后首次同步',confirmText:'继续同步'})))return
  syncing.value=true
  try{const r=await request('sync',{decision});open('sync');tip('已检查知识库，更新 '+r.changed+' 个文件')}finally{syncing.value=false}
  }
@@ -474,5 +495,5 @@ export const useStudy=defineStore('study',()=>{
   ws.focus=false
  }
  })
- return {init,ws,dialog,dialogId,open,close,go,selectTab,newTab,pinTab,closeTab,moveTab,syncPaneTab,activeTabId,epubGo,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
+ return {init,ws,dialog,dialogId,modalReq,finishModal,askConfirm,askPrompt,open,close,go,selectTab,newTab,pinTab,closeTab,moveTab,syncPaneTab,activeTabId,epubGo,activate,bookDialog,archive,profile:lib.profile,history,docs,live,layers,notes,rawColors,colors,themePaintOverrides,prefs,profiles,theme,fonts,addFont,at,from,to,visible,editable,edges,by,chapters,title,key,doc,active,group,owner,switchLayer,badge,ink,save,sync,schedule,request,syncLabel,syncing,issues,conflicts,lastSync,message,messageKind,tip,favorite,favorites,log,trail,trailAt,back,jump,jumpTarget,selected,repair,linkStart,protocol,refreshProtocol,setProtocol,cleanupProtocol,consumeProtocol,navigateExternal,edit,draft,query,body,time,chrome}
 })

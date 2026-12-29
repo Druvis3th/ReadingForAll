@@ -39,12 +39,12 @@ function followNote(d:Doc){
 }
 async function removeNoteComment(d:Doc){
  hide()
- if(!confirm('仅将这条注释移入回收站？原文高亮会保留。'))return
+ if(!(await app.askConfirm('仅将这条注释移入回收站？原文高亮会保留。',{title:'删除注释',confirmText:'移入回收站',danger:true})))return
  await app.save({...d,deleted:true})
  app.tip('已移入回收站')
 }
 async function createPaneLayer(){
- const name=prompt('图层名称','')?.trim();if(!name)return
+ const name=(await app.askPrompt('新建图层','',{placeholder:'输入图层名称'}))?.trim();if(!name)return
  const g=app.group(i),id=uid()
  await app.save({kind:'layer',title:name,id,order:Math.max(0,...g.map(x=>x.order||0))+1,scope:g[0]?.scope,opacity:80,visible:true})
  app.switchLayer(id,i)
@@ -143,6 +143,7 @@ function repaint(){
    delete root.dataset.epubBook
    return pdfReader.mount(root,book,chapter.i,call,{
      readOnly:()=>!!app.at,
+     confirm:(msg:string)=>app.askConfirm(msg,{title:'打开外部链接',confirmText:'在浏览器打开'}),
      notes,
      paint(layer,index){
        if(book.chapters[index].id===key.value)raw=layer.textContent||''

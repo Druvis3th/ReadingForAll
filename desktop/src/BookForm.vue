@@ -140,7 +140,7 @@ async function confirmPreview(){
 </template>
 <template v-else>
 <div ref="pdfHost"></div>
-<div v-show="!(busy && pdfFile)">
+<div class="bookForm" v-show="!(busy && pdfFile)">
 <template v-if="!book">
 <div class="actions"><button v-for="name in ['本地文件','文件夹','GitHub 仓库']" :key="name" :class="{chip:name===mode}" :disabled="busy" @click="mode=name;selectionError='';pdfFile=undefined;files={};paths=[];url='';status=''">{{name}}</button></div>
 <template v-if="mode==='GitHub 仓库'">
@@ -153,11 +153,11 @@ async function confirmPreview(){
 <label v-if="book?.format?.toUpperCase()==='EPUB'">原位升级 EPUB<input type="file" accept=".epub" :disabled="busy" @change="previewUpgrade"></label>
 <div class="metadata"><label v-for="(label,key) of fields" :key="key">{{label}}<input :id="'meta'+key" maxlength="180" v-model="meta[key]" :placeholder="key==='name'?'自动识别':'选填'"></label></div>
 <label class="coverFile">封面<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" @change="image"></label>
-<p class="dim">{{book?.repo}}</p>
+<p class="dim" v-if="book?.repo">{{book.repo}}</p>
 <div class="actions"><button id="doImport" class="pill" :disabled="busy" @click="submit()">{{book?'保存修改':'导入图书'}}</button>
 <button v-if="book?.repo" :disabled="busy" @click="submit(true)">检查更新</button>
 <button v-if="book" @click="app.archive(+app.dialogId,!book.archived)">{{book.archived?'恢复上架':'归档并保留笔记'}}</button>
-<button v-if="book?.scope" :disabled="busy" @click="deleting=true;status=''">删除图书</button></div></div><p>{{status}}</p>
+<button v-if="book?.scope" :disabled="busy" @click="deleting=true;status=''">删除图书</button></div></div><p role="status" v-if="status">{{status}}</p>
 </template>
 </template>
 </template>

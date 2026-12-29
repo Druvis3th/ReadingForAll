@@ -105,12 +105,11 @@ module.exports = async function ux(p, home, resume) {
   await tab(restore, false);
   const loaded = p.waitForEvent("load");
   if (desktop) {
-    const wait = p.waitForEvent("dialog");
-    const enter = key("Enter");
-    const dialog = await wait;
-    assert.match(dialog.message(), /manual-/);
-    await dialog.accept();
-    await enter;
+    await key("Enter");
+    const confirmDlg = p.locator("#confirmDialog");
+    await confirmDlg.waitFor({state:"visible"});
+    assert.match(await confirmDlg.innerText(), /manual-/);
+    await tab(confirmDlg.locator("#confirmOk"));
   } else {
     await key("Enter");
     await tab(p.locator("#sure"));

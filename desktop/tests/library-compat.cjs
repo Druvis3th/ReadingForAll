@@ -27,12 +27,12 @@ async function checkBackups(page, folder, desktop) {
   await open();
   await status.filter({hasText:name}).waitFor();
   if (desktop) {
-    const wait = page.waitForEvent("dialog");
-    const click = row.getByRole("button",{name:"恢复", exact:true}).click();
-    const d = await wait;
-    assert.ok(d.message().includes(name));
-    await d.dismiss();
-    await click;
+    await row.getByRole("button",{name:"恢复", exact:true}).click();
+    const confirmDlg = page.locator("#confirmDialog");
+    await confirmDlg.waitFor({state:"visible"});
+    assert.ok((await confirmDlg.innerText()).includes(name));
+    await confirmDlg.locator("#confirmCancel").click();
+    await confirmDlg.waitFor({state:"hidden"});
     await close();
   } else {
     await row.getByRole("button",{name:"恢复", exact:true}).click();

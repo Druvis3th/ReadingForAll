@@ -124,12 +124,19 @@ async function advanced(p,call,start,ready,desktop) {
   assert.equal(hit.length,1,"Chinese search spanning a line wrap");
   assert.equal((await call("search",{q:"microscope"})).hits.length,1);
   assert.equal(await p.locator(".pdfLink").count(),2);
-  const handled=p.waitForEvent("dialog");
-  const clicking=p.locator(".pdfLink[title^=https]").click();
-  const dialog=await handled;
-  assert.match(dialog.message(),/example.org/);
-  await dialog.dismiss();
-  await clicking;
+  await p.locator(".pdfLink[title^=https]").click();
+  if (desktop) {
+    const confirmDlg = p.locator("#confirmDialog");
+    await confirmDlg.waitFor({state:"visible"});
+    assert.match(await confirmDlg.innerText(),/example\.org/);
+    await confirmDlg.locator("#confirmCancel").click();
+    await confirmDlg.waitFor({state:"hidden"});
+  } else {
+    await panel.waitFor({state:"visible"});
+    assert.match(await panel.innerText(),/example\.org/);
+    await panel.getByRole("button",{name:"取消",exact:true}).click();
+    await panel.waitFor({state:"hidden"});
+  }
   await p.locator('.pdfLink[title="前往文档中的位置"]').click();
   await ready(2);
   await shot("second");

@@ -129,7 +129,7 @@ function toggle(k:'left'|'right'){
  ws[k]=!ws[k];if(innerWidth<1000&&ws[k])ws[k==='left'?'right':'left']=false
 }
 async function newLayer(copy?:Doc){
- const name=prompt('图层名称',copy?copy.title+' 副本':'')?.trim();if(!name)return
+ const name=(await app.askPrompt(copy?'复制图层':'新建图层',copy?copy.title+' 副本':'',{placeholder:'输入图层名称'}))?.trim();if(!name)return
  const id=uid(),g=app.group(),items=copy?app.notes.filter(x=>x.layer===copy.id):[],map=new Map(items.map(x=>[x.id,uid()]))
  await app.save({kind:'layer',title:name,id,order:Math.max(0,...g.map(x=>x.order||0))+1,scope:g[0]?.scope,opacity:copy?.opacity??80,visible:true},...items.map(x=>({...x,id:map.get(x.id)!,layer:id,rev:0,links:x.links?.map(e=>({...e,id:map.get(e.id)||e.id}))})))
  app.switchLayer(id);more.value=''
@@ -137,7 +137,7 @@ async function newLayer(copy?:Doc){
 async function remove(x:Doc){
  if(x.locked||layers.value.length<2)return app.tip('请先解锁并保留一个图层')
  const items=app.notes.filter(d=>d.layer===x.id)
- if(!confirm('将「'+x.title+'」和 '+items.length+' 条标记移入图层回收站？'))return
+ if(!(await app.askConfirm('将「'+x.title+'」和 '+items.length+' 条标记移入图层回收站？',{title:'删除图层',confirmText:'移入回收站',danger:true})))return
  await app.save({...x,inBin:true,deleted:true})
  if(app.active)app.switchLayer(app.active.id)
 }
@@ -166,7 +166,7 @@ async function confirmMerge(){
  app.tip('已'+(mergeMode.value==='merge'?'合并':'移动')+'到「'+target.title+'」')
 }
 function order(e:DragEvent,k:string){const ids=layers.value.map(x=>x.id),source=e.dataTransfer?.getData('layer')||'',idx=ids.indexOf(k);if(!ids.includes(source))return;ids.splice(ids.indexOf(source),1);ids.splice(idx,0,source);lib.setLayerOrder(scope(app.active),ids)}
-function rename(l:Doc){const title=prompt('重命名',l.title)?.trim();if(title)app.save({...l,title})}
+async function rename(l:Doc){const title=(await app.askPrompt('重命名图层',l.title,{placeholder:'输入新名称'}))?.trim();if(title)await app.save({...l,title})}
 const expanded=ref(read<Record<string,boolean>>('treeOpen',{}))
 const openBooks=ref(new Set<string>())
 function toggleVolume(event:Event,slug:string){

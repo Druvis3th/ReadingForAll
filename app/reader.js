@@ -2870,7 +2870,7 @@ function applyStyle() {
     indent: prefs.indent ? "2em" : "0",
     align: prefs.justify ? "justify" : "start",
   }))
-    document.body.style.setProperty("--" + key, value);
+    document.documentElement.style.setProperty("--" + key, value);
   colors = (all.palette?.colors || palette).map(([n, c], i) => [
     n,
     prefs.paints[k]?.[i] || c,
@@ -3034,7 +3034,6 @@ function tint(key, value) {
 function pickTheme(i) {
   prefs.mode = "manual";
   prefs.theme = i;
-  prefs.skin = (themeList[i] || themeList[1]).skin;
   redrawStyle();
   appearance();
 }

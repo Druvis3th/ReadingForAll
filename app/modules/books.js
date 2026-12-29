@@ -409,6 +409,7 @@ function mountPdfPane(p, key) {
   const frame = p.closest(".frame");
   return pdfReader.mount(p.querySelector("article"),book,by(key).i,pdfApi,{
     readOnly: () => !!cut,
+    confirm: msg => askConfirm(msg),
     paint: (root,index) => paint(p,book.chapters[index].id,root),
     notes: index => (noteIndex.byChapter.get(book.chapters[index].id)||[]).filter(n=>visible(n,side)),
     inspect: (note,box,layer) => inspect(box,[note],side,layer,true),
