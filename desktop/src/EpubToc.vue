@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ChevronRight } from 'lucide-vue-next'
 import type { Book } from './bridge'
 import type { EpubEntry } from './epub'
 
@@ -28,8 +29,9 @@ watch(() => props.current, id => {
   <ol class="epub-toc">
     <li v-for="row of rows" v-show="row.parents.every(index => expanded[index])" :key="row.index"
         :data-depth="Math.min(5, row.parents.length)">
-      <button v-if="row.branch" class="twist" aria-label="展开或收起" :aria-expanded="!!expanded[row.index]"
-              @click="expanded[row.index] = !expanded[row.index]">{{ expanded[row.index] ? '▾' : '▸' }}</button>
+      <button v-if="row.branch" type="button" class="twist" aria-label="展开或收起" :aria-expanded="!!expanded[row.index]"
+              @click="expanded[row.index] = !expanded[row.index]"><ChevronRight /></button>
+      <span v-else class="epubLeaf" aria-hidden="true"></span>
       <a :href="'#' + row.id" :class="{ here: row.id === current }"
          @click.prevent="emit('select', row.id, row.anchor)">{{ row.title }}</a>
     </li>

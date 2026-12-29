@@ -354,7 +354,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
 <blockquote v-if="x.quote">{{x.quote}}</blockquote><input id="title" aria-label="笔记标题" placeholder="标题" required v-model="x.title">
 <div v-if="x.kind==='note'" class="actions"><small>{{app.docs[x.layer!]?.title}}</small><Picker v-model="x.color!" aria-label="高亮颜色" :options="app.colors.map(([label,col],i)=>({value:i,label,dot:col}))"/></div>
 <textarea id="text" aria-label="笔记正文" aria-keyshortcuts="Control+Enter" @keydown="saveFromKeyboard" rows="7" placeholder="支持 Markdown、[[概念]] 和 #标签" v-model="x.text"></textarea>
-<div class="actions"><button v-for="(e,i) in x.links" :key="i" type="button" class="chip" @click="x.links?.splice(i,1)">{{e.type}} · {{app.docs[e.id]?.title}} ×</button></div>
+<div class="actions"><button v-for="(e,i) in x.links" :key="i" type="button" class="chip" title="移除关联" @click="x.links?.splice(i,1)"><span>{{e.type}} · {{app.docs[e.id]?.title}}</span><X class="chipRemove"/></button></div>
 <div class="actions"><Picker v-model="relation" aria-label="关系类型" :options="types.map(t=>({value:t,label:t}))"/><Picker v-model="target" searchable aria-label="关联目标" :options="[{value:'',label:'已有笔记或概念…'},...app.notes.filter(n=>n.id!==x.id&&app.visible(n)&&!app.ink(n)).map(n=>({value:n.id,label:(n.book?n.book+' · ':'')+n.title}))]"/>
 <button type="button" id="addRelationBtn" @click="addRelation">添加关联</button></div>
 <div class="actions"><button class="pill">保存</button><template v-if="x.rev"><button type="button" @click="remove">移入回收站</button><button type="button" @click="app.linkStart=x.id;app.close()">作为关联起点</button><button type="button" v-if="x.quote" @click="app.open('rematch',id)">重新定位</button></template></div></form></template>
