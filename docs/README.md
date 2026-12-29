@@ -38,8 +38,9 @@
 
 | 区域 | 网页版（零构建） | Windows 桌面版（Tauri 2） | 共享资源 / 说明 |
 | --- | --- | --- | --- |
-| 入口与服务 | `app/server.py`（Python 3.10+，`127.0.0.1:8765`） | `desktop/src-tauri/src/main.rs`（Rust IPC `study`） | 均支持隔离目录与 `epoch` 乐观并发校验 |
-| 数据库与状态 | `app/server.py`、`data/ismism.db` | `desktop/src-tauri/src/store.rs`、`desktop/profile/data/ismism.db` | 统一 SQLite `PRAGMA user_version = 2` |
+| 入口与服务 | `app/server.py`（Python 3.10+，`127.0.0.1:8765`） | `desktop/src-tauri/src/main.rs`（Rust IPC `study` / `plugin_call`） | 均支持隔离目录与 `epoch` 乐观并发校验 |
+| 数据库与状态 | `app/server.py`、`data/ismism.db` | `desktop/src-tauri/src/store.rs`、`desktop/profile/data/ismism.db` | 网页 `user_version = 2`；桌面 `user_version = 3`（导出迁移包自动降回 `v2` 兼容互通） |
+| 翻译与插件骨架 | —（1.1 为桌面端承载） | `desktop/src-tauri/src/translate.rs`、`desktop/src/plugins/{host,translator,bilingual}.ts` | OpenAI 兼容 / Ollama 代理、`local-secrets.json` 密钥隔离、批注无损 `[data-non-source="1"]` 隔离 |
 | 书目与检索 | `app/library.py` | `desktop/src-tauri/src/catalog.rs` | 内置 5 卷 + SQLite 导入书批量跨书检索 |
 | 导入与 EPUB | `app/imports.py`、`app/modules/epub.js` | `desktop/src-tauri/src/import.rs`、`desktop/src/{epub,ingest}.ts` | 支持 HTML 语义分章 / Markdown / TXT / EPUB 2 & 3 / GitHub |
 | PDF | `app/pdf_store.py`、`app/modules/pdf*.js` | `desktop/src-tauri/src/pdf.rs` | 共用离线 `app/public/pdfjs/`（`pdfjs-dist@5.4.624`）与 `app/modules/pdf*.js` |
@@ -70,6 +71,8 @@
 | `epub_originals` | 用户勾选留存的 EPUB 原件二进制 | 默认不随迁移包导出，需显式勾选 |
 | `pdf_chunks` | PDF 原件分块二进制（单块 ≤ 1 MiB） | 始终随整库迁移包导出 |
 | `pdf_positions` | PDF 上次阅读页、相对位置与视图设置 | 独立于通用滚动进度 |
+| `translation_cache` | 桌面端 1.1+ 段落/选区译文离线缓存（SQLite v3） | 不随 `study-portable-2` 导出；删书/改章级联清理 |
+| `plugin_storage` | 桌面端受控插件独立键值命名空间（SQLite v3） | 按 `(plugin_id, ns, key)` 隔离，不随迁移包导出 |
 
 **`app_state` 白名单（6 键）**：`progress`、`reading_log`、`favorites`、`layer_orders`、`last_read`（`{ global, byBook }`）、`graph_layouts`。
 
@@ -89,6 +92,7 @@
   - **PDF**：`pdf_begin`、`pdf_append`、`pdf_cancel`、`pdf_import`、`pdf_position`、`pdf_resume`
   - **同步与协议**：`sync`、`schedule`、`protocol`（仅桌面 `studyreader://`）
   - **备份与迁移**：`list`（备份目录失效时降级返回 `pathError`）、`backup`、`verify`、`restore`、`path`、`portable`、`import_portable`
+- **桌面端受限插件通道（`plugin_call`，不暴露高危核心操作）**：`translate_config_get`、`translate_config_set`（密钥仅存本机 `profile/local-secrets.json`）、`translate_batch`、`translate_cache_get`、`translate_cache_clear`、`translate_cache_stats`、`plugin_storage_get`、`plugin_storage_set`、`plugin_storage_delete`。
 
 ---
 

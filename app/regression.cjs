@@ -7,7 +7,7 @@ if (env.STUDY_EXE) env.STUDY_EXE = path.resolve(env.STUDY_EXE);
 for (const name of ["STUDY_TEST_MIXED", "LEGACY_DB", "ISM_FIXTURE", "STUDY_LIBRARY_SAMPLE", "STUDY_TEST_DELETE", "STUDY_TEST_EPUB",
                     "STUDY_TEST_GUIDE", "STUDY_TEST_READING", "STUDY_TEST_PDF", "STUDY_TEST_RECOVERY", "STUDY_RECOVERY_STAGE", "STUDY_PDF_ADVANCED",
                     "STUDY_PDF_IMPORT", "STUDY_PDF_EXPORT", "STUDY_EPUB_IMPORT", "STUDY_EPUB_EXPORT",
-                    "STUDY_EPUB_ORIGINALS", "STUDY_TEST_UX", "STUDY_RELEASE_SAMPLES"])
+                    "STUDY_EPUB_ORIGINALS", "STUDY_TEST_UX", "STUDY_RELEASE_SAMPLES", "STUDY_TEST_TRANSLATION"])
   delete env[name];
 const fs = require("node:fs");
 const os = require("node:os");
@@ -98,3 +98,5 @@ for (const name of ["app/smoke", "app/features", "app/interaction", "app/books",
   run(process.execPath, [name + ".cjs"]);
 run(process.execPath, ["desktop/tests/mixed.cjs"]);
 run(process.execPath, ["desktop/tests/tabs-and-html.cjs"]);
+run(process.execPath, ["desktop/tests/marks-isolation.cjs"]);
+run(process.execPath, ["desktop/tests/native.cjs"], {STUDY_TEST_TRANSLATION: "1"});

@@ -94,6 +94,10 @@ async function run(resume = false) {
       await require("./guide.cjs")(p);
       return;
     }
+    if (process.env.STUDY_TEST_TRANSLATION === "1") {
+      await require("./translation.cjs").runTranslationSuite(p, path.join(dir, "profile"));
+      return;
+    }
     assert.equal(await p.evaluate(()=>typeof window.readerActions),'undefined')
     if (process.env.STUDY_TEST_PDF === "1") {
       await require("./pdf-compat.cjs").check(p,proc.pid);
