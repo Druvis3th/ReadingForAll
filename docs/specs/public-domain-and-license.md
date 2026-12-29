@@ -2,7 +2,7 @@
 
 日期：2026-12-28  
 目标分支：`phase-10-release-readiness`  
-关联计划：[1.0 正式发布前工作计划](../plans/phase-10-release-readiness.md)（B 节与 C/D 节前置）
+关联计划：[1.0 正式发布前工作计划](../release-checklist.md)（B 节与 C/D 节前置）
 
 ## 一、背景与目标
 
@@ -74,57 +74,57 @@
 ```
 
 ### 2. 网页端（Python + 前端 JS）
-- [app/library.py](file:///F:/ReadingProject/ReadingForAll/app/library.py)：
+- [app/library.py](../../app/library.py)：
   - 移除硬编码 `SLUGS` 与 `ismism-*` 路径查找，新增 `load_manifest(root)` 读取 `books/manifest.json`；
   - `library(root)` 返回 `(books, bodies, texts)`（每本含 `slug`, `file`, `chapters`, `name`, `label`, `series`, `category`, `order`），并以 `(manifest_mtime_ns, manifest_size, *(file, mtime_ns, size))` 作为 `lru_cache` 键；
   - 导出 `series_meta(root)` 供 `app/server.py` 获取当前内置系列名与路由别名。
-- [app/server.py](file:///F:/ReadingProject/ReadingForAll/app/server.py)：
+- [app/server.py](../../app/server.py)：
   - `page()` 直接使用 `library.library(ROOT)[0]` 里的 `series`/`category`/`order`；
   - `do_GET` 静态路由改为提供 `books/*.html`（移除 `ismism-*/*.html`）；
   - 便携迁移包导出（`op == "portable"`）改为打包 `books/manifest.json` 与 `books/*.html`；
   - 外部笔记路由 `_resolve_book_scope` 匹配 `books/manifest.json` 中的全部书名、`slug` 以及 `legacySeriesAliases`（含 `"红色经典"`、`"ismism"` 及向后兼容的 `"主义主义"`）。
-- [app/modules/books.js](file:///F:/ReadingProject/ReadingForAll/app/modules/books.js) & [app/reader.js](file:///F:/ReadingProject/ReadingForAll/app/reader.js)：
+- [app/modules/books.js](../../app/modules/books.js) & [app/reader.js](../../app/reader.js)：
   - `baseScope = "ismism"` 内部键保持不变；
   - `scopeName(scope)` 在 `scope === baseScope` 时读取 `books.find(b => !b.scope)?.series || "红色经典"`（不再硬编码 `"主义主义"`）；
   - `reader.js` 字体宽度探测样本字符串 `"主义主义 Aa 123"` / `"主义主义 ABC"` 替换为中性中文样本 `"书房正文 Aa 123"` / `"书房正文 ABC"`。
 
 ### 3. 桌面端（Catalog 构建 + Vue UI + Rust 后端）
-- [desktop/catalog.mjs](file:///F:/ReadingProject/ReadingForAll/desktop/catalog.mjs)：
+- [desktop/catalog.mjs](../../desktop/catalog.mjs)：
   - 读取 `books/manifest.json`，校验每卷文件存在且实际内容 SHA-256 与清单一致（不匹配时直接失败），按同一 `<section id="chap-...">` 规则解析并输出 `desktop/src-tauri/assets/catalog.json`（保持 `[books, bodies, texts]` 格式不变）。
-- [desktop/src/Graph.vue](file:///F:/ReadingProject/ReadingForAll/desktop/src/Graph.vue) & [desktop/src/Panels.vue](file:///F:/ReadingProject/ReadingForAll/desktop/src/Panels.vue)：
+- [desktop/src/Graph.vue](../../desktop/src/Graph.vue) & [desktop/src/Panels.vue](../../desktop/src/Panels.vue)：
   - 将 `s === 'ismism' ? '主义主义' : ...` 改为读取内置书的 `series` 字段（兜底 `"红色经典"`）。
-- [desktop/src-tauri/src/sync.rs](file:///F:/ReadingProject/ReadingForAll/desktop/src-tauri/src/sync.rs)：
+- [desktop/src-tauri/src/sync.rs](../../desktop/src-tauri/src/sync.rs)：
   - `book_title` 与 `book_catalog` 中默认系列兜底名优先取内置书的 `series`（兜底 `"红色经典"`）；
   - `resolve_book_scope` 接受 `"ismism"`、当前内置 `series`（`"红色经典"`）、所有内置书名/`slug` 以及向后兼容别名 `"主义主义"`，全部映射到内部默认 `scope = "ismism"`。
 
 ### 4. 单文件只读入口（`build.js` + `template.html`）同步迁移
-- [build.js](file:///F:/ReadingProject/ReadingForAll/build.js) 改为读取 `books/manifest.json`（校验每卷 HTML 存在与 SHA-256），动态替换 `template.html` 中的系列标题与书目数据生成只读 `index.html`；
-- [template.html](file:///F:/ReadingProject/ReadingForAll/template.html) 将 `<title>` 与顶部 Logo 文案改为动态占位或默认 `红色经典 · 在线书架` / `红色经典`，彻底去除硬编码 `主义主义`；
+- [build.js](../../build.js) 改为读取 `books/manifest.json`（校验每卷 HTML 存在与 SHA-256），动态替换 `template.html` 中的系列标题与书目数据生成只读 `index.html`；
+- [template.html](../../template.html) 将 `<title>` 与顶部 Logo 文案改为动态占位或默认 `红色经典 · 在线书架` / `红色经典`，彻底去除硬编码 `主义主义`；
 - 网页便携包导出继续保留 `template.html`（及 `books/manifest.json`、`books/*.html`），确保离线单页只读能力完整可用。
 
 ### 5. MIT 开源许可、子模块移除与打包校验
 - **版本号策略**：本轮保持 `0.2.0` 不变（所有 6 处版本锁定文件均保持 `0.2.0`），待独立无开发工具 Windows 机器实机与读屏验收通过后再执行 `1.0.0` 升版与最终校验值复验。
 - **MIT 许可文件**：
-  - 根目录新增标准 MIT [LICENSE](file:///F:/ReadingProject/ReadingForAll/LICENSE)（版权年份 `2026`，权利人留为 `ReadingForAll Contributors` 或维护者指定名称）；
-  - [package.json](file:///F:/ReadingProject/ReadingForAll/package.json)、[desktop/package.json](file:///F:/ReadingProject/ReadingForAll/desktop/package.json) 添加 `"license": "MIT"`，[desktop/src-tauri/Cargo.toml](file:///F:/ReadingProject/ReadingForAll/desktop/src-tauri/Cargo.toml) 添加 `license = "MIT"`；
-  - [desktop/third-party/README.md](file:///F:/ReadingProject/ReadingForAll/desktop/third-party/README.md) 更新「内置内容」章节，列明 5 卷公有领域红色经典的作者、逝世年份、维基文库来源与公有领域依据，声明项目本体采用 MIT 协议、全部第三方组件均为兼容许可。
+  - 根目录新增标准 MIT [LICENSE](../../LICENSE)（版权年份 `2026`，权利人留为 `ReadingForAll Contributors` 或维护者指定名称）；
+  - [package.json](../../package.json)、[desktop/package.json](../../desktop/package.json) 添加 `"license": "MIT"`，[desktop/src-tauri/Cargo.toml](../../desktop/src-tauri/Cargo.toml) 添加 `license = "MIT"`；
+  - [desktop/third-party/README.md](../../desktop/third-party/README.md) 更新「内置内容」章节，列明 5 卷公有领域红色经典的作者、逝世年份、维基文库来源与公有领域依据，声明项目本体采用 MIT 协议、全部第三方组件均为兼容许可。
 - **移除 `ismism-*` 子模块**：
   - 使用 `git rm` 移除 5 个 `ismism-*` 子模块目录及 `.gitmodules`，清理 `.git/modules/ismism-*` 映射，确认仓库内零《主义主义》正文残留。
 - **构建与打包脚本更新**：
-  - [desktop/package-release.ps1](file:///F:/ReadingProject/ReadingForAll/desktop/package-release.ps1)：
+  - [desktop/package-release.ps1](../../desktop/package-release.ps1)：
     - 移除 `git submodule status` 五卷检查，改为校验 `books/manifest.json` 完整存在、5 份 `books/*.html` 均存在且 SHA-256 与清单一致、且仓库内不存在任何 `ismism-*` 打包输入；
     - 在 ZIP 白名单中加入根目录 `LICENSE`（由 8 项扩展为 **9 项严格白名单**：`StudyReader.exe`、`study-root`、`LICENSE`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt`、`dependencies.json`）；
     - `.manifest.json` 的 `volumes` 字段记录 5 卷 `slug`、`name`、`author`、`deathYear`、`htmlFile`、`htmlSha256`、`sources`。
-  - [desktop/package-internal.ps1](file:///F:/ReadingProject/ReadingForAll/desktop/package-internal.ps1)、[desktop/tests/verify-package.ps1](file:///F:/ReadingProject/ReadingForAll/desktop/tests/verify-package.ps1)、[desktop/tests/release-upgrade.cjs](file:///F:/ReadingProject/ReadingForAll/desktop/tests/release-upgrade.cjs)：同步对齐 **9 项白名单**（含 `LICENSE`）。
-  - [app/check-version.cjs](file:///F:/ReadingProject/ReadingForAll/app/check-version.cjs)：`--release` 模式增加检查根目录 `LICENSE` 存在且含 MIT 文本、`package.json`/`desktop/package.json`/`Cargo.toml` 声明 `MIT`、`books/manifest.json` 有效且每卷 HTML 哈希一致。
-  - [README.md](file:///F:/ReadingProject/ReadingForAll/README.md)、[desktop/README.md](file:///F:/ReadingProject/ReadingForAll/desktop/README.md)、[desktop/CHANGELOG.md](file:///F:/ReadingProject/ReadingForAll/desktop/CHANGELOG.md)、[docs/superpowers/plans/phase-10-release-candidate.md](file:///F:/ReadingProject/ReadingForAll/docs/superpowers/plans/phase-10-release-candidate.md)：移除 `git submodule update --init` 前置步骤，说明内置 5 卷公有领域红色经典与 MIT 许可。
+  - [desktop/package-internal.ps1](../../desktop/package-internal.ps1)、[desktop/tests/verify-package.ps1](../../desktop/tests/verify-package.ps1)、[desktop/tests/release-upgrade.cjs](../../desktop/tests/release-upgrade.cjs)：同步对齐 **9 项白名单**（含 `LICENSE`）。
+  - [app/check-version.cjs](../../app/check-version.cjs)：`--release` 模式增加检查根目录 `LICENSE` 存在且含 MIT 文本、`package.json`/`desktop/package.json`/`Cargo.toml` 声明 `MIT`、`books/manifest.json` 有效且每卷 HTML 哈希一致。
+  - [README.md](../../README.md)、[desktop/README.md](../../desktop/README.md)、[desktop/CHANGELOG.md](../../desktop/CHANGELOG.md)、[docs/release-checklist.md](../release-checklist.md)：移除 `git submodule update --init` 前置步骤，说明内置 5 卷公有领域红色经典与 MIT 许可。
 
 ### 6. 旧数据与旧章节 ID 兼容性
 - 保持 SQLite `user_version = 2`、数据库名 `ismism.db`、内部默认作用域 `"ismism"` 与 `indexedDB` 名 `"ismism-font"` 不变；
 - 旧版 0.1/0.2 书库升级打开时，原有的导入书、图层、批注、高亮、收藏、进度全部保留；原指向已下线 `ismism` 章节的旧批注不会导致启动或同步崩溃，仍保留在数据库历史与 Obsidian 知识库中供用户查阅或迁移，且若用户外部 Markdown 仍带有 `book: 主义主义` 头信息，依然可平滑映射到默认内置作用域。
 
 ### 7. 测试与验收范围更新
-- 更新所有引用旧卷名/旧章 ID/子模块的测试（[app/test_books.py](file:///F:/ReadingProject/ReadingForAll/app/test_books.py)、[app/test_consistency.py](file:///F:/ReadingProject/ReadingForAll/app/test_consistency.py)、[desktop/src-tauri/src/sync.rs](file:///F:/ReadingProject/ReadingForAll/desktop/src-tauri/src/sync.rs)、[desktop/src-tauri/src/schedule.rs](file:///F:/ReadingProject/ReadingForAll/desktop/src-tauri/src/schedule.rs)、[desktop/tests/release-package.cjs](file:///F:/ReadingProject/ReadingForAll/desktop/tests/release-package.cjs)、[desktop/tests/release-upgrade.cjs](file:///F:/ReadingProject/ReadingForAll/desktop/tests/release-upgrade.cjs) 及双端 E2E 用例），优先通过动态读取 `books/manifest.json` 或目录首卷避免未来再次硬编码书名；同时验证 `node build.js` 能无错误生成不含 `主义主义` 残留的 `index.html`（不提交生成产物）；
+- 更新所有引用旧卷名/旧章 ID/子模块的测试（[app/test_books.py](../../app/test_books.py)、[app/test_consistency.py](../../app/test_consistency.py)、[desktop/src-tauri/src/sync.rs](../../desktop/src-tauri/src/sync.rs)、[desktop/src-tauri/src/schedule.rs](../../desktop/src-tauri/src/schedule.rs)、[desktop/tests/release-package.cjs](../../desktop/tests/release-package.cjs)、[desktop/tests/release-upgrade.cjs](../../desktop/tests/release-upgrade.cjs) 及双端 E2E 用例），优先通过动态读取 `books/manifest.json` 或目录首卷避免未来再次硬编码书名；同时验证 `node build.js` 能无错误生成不含 `主义主义` 残留的 `index.html`（不提交生成产物）；
 - 全量验证：`npm run test:quick`、`npm run test:release-pack`、`npm run benchmark:library`、Release 构建与 32 步全量 `npm test` 全部退出 0；
 - 最终从干净提交执行 `npm run package:release` 生成 `0.2.0` 正式候选包，并输出可直接拷往独立无开发工具 Windows 机器的验收指引与记录表（含 `verify-package.ps1` 命令、预期 SHA-256、升级回退与读屏/高对比度/200% 缩放检查项）。
 

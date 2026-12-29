@@ -26,10 +26,8 @@ python app/server.py
 
 ## 文档
 
-- [开发文档总览与索引（架构、契约、接口、测试速查）](docs/README.md)
+- [开发文档索引（架构、契约、接口、命令速查）](docs/README.md)
 - [使用说明](使用说明.md)
-- [项目差距、下一步与 1.0 验收计划](docs/roadmap.md)
+- [1.0 路线图](docs/roadmap.md)
+- [1.0 发布前验收与发版清单](docs/release-checklist.md)
 - [桌面端构建与测试](desktop/README.md)
-- [第 1–5 阶段开发方案：双端能力对齐、假功能清零与界面升级](docs/superpowers/specs/2026-12-21-web-desktop-parity-and-fixes-design.md)
-- [第 6 阶段开发方案：EPUB 导入与阅读体验](docs/superpowers/specs/epub-reading-and-import-design.md)
-- [第 7 阶段 PDF 导入、阅读与验收](docs/superpowers/specs/pdf-reading-and-import-design.md)

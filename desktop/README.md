@@ -34,7 +34,7 @@
 
 PDF.js、Worker、字符映射、字体、WASM 和许可证位于 `app/public/pdfjs/`。Vite 构建时复制这些资源，运行时无需从网络下载。阅读逻辑在 `app/modules/pdf*.js`，本地存储与备份校验在 `src-tauri/src/pdf.rs`。PDF 原件随整库包迁移，与 EPUB 原件选项独立。旧客户端无法显示 PDF 原版，请先升级双端。
 
-从仓库根目录执行 `npm ci`，构建桌面端后运行 `npm run test:pdf`。该命令会检查离线资源、在独立临时库运行双端交互，并完成网页到桌面再返回网页的迁移。测试使用自制样本，`tests/fixtures/protected.pdf` 为只有一张空白页的加密测试文件，只用于验证导入器拒绝需要密码的文件。性能测试命令和测量范围见 [PDF 验收记录](../docs/superpowers/specs/pdf-reading-and-import-design.md)。
+从仓库根目录执行 `npm ci`，构建桌面端后运行 `npm run test:pdf`。该命令会检查离线资源、在独立临时库运行双端交互，并完成网页到桌面再返回网页的迁移。测试使用自制样本，`tests/fixtures/protected.pdf` 为只有一张空白页的加密测试文件，只用于验证导入器拒绝需要密码的文件。性能测试命令和测量范围见 [PDF 验收记录](../docs/specs/pdf.md)。
 
 ## 开发与验证
 

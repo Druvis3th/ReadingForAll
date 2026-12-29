@@ -102,19 +102,19 @@
 ### 5.2 批量读取、检索快路径与快照优化
 
 #### A. 书目目录批量查询（消除 N+1）
-- **网页版 [app/imports.py](../../../app/imports.py) `catalog(db)`**：
+- **网页版 [app/imports.py](../../app/imports.py) `catalog(db)`**：
   - 将循环内每本书一次 `select id,title from chapters where book=? order by ord` 改为先一次性查询 `select book,id,title from chapters order by book,ord`（利用已有索引 `book_chapters(book,ord)`），按 `book` 聚合到字典后再组装每本书的 `chapters` 列表。
   - 保持返回字段、书籍 `rowid` 顺序和章节 `ord` 顺序完全不变。
-- **桌面版 [desktop/src-tauri/src/catalog.rs](../../../desktop/src-tauri/src/catalog.rs) `books(db)`**：
+- **桌面版 [desktop/src-tauri/src/catalog.rs](../../desktop/src-tauri/src/catalog.rs) `books(db)`**：
   - 同样改为单次 `select book,id,title from chapters order by book,ord`，聚合成 `HashMap<String, Vec<V>>` 后再遍历 `books` 组装，消除循环内重复 `db.prepare`。
 
 #### B. 跨书检索批量读取与桌面端快路径
 - **单次查询读取待检索章节**：
-  - 网页版 [app/library.py](../../../app/library.py) `query()` 与桌面版 [desktop/src-tauri/src/catalog.rs](../../../desktop/src-tauri/src/catalog.rs) `search()`：
+  - 网页版 [app/library.py](../../app/library.py) `query()` 与桌面版 [desktop/src-tauri/src/catalog.rs](../../desktop/src-tauri/src/catalog.rs) `search()`：
     - 先一次性读取所有导入书 `(id, archived)`（按 `rowid` 顺序）并计算其原始卷序号（`builtins.len() + row_index`），筛选出满足未归档、`bookId`、`books`、`volume` 条件的有效书目映射 `slug -> volume_index`（及其原始顺序）。
     - 当无有效导入书时直接跳过 `chapters` 查询；当只命中单本书（如 `bookId` 或单卷 `volume`）时仍带 `where book=? order by ord` 走索引；当检索多本书时改为单次 `select book,id,plain from chapters order by book,ord`（或按原书 `rowid` 顺序遍历按书分组/关联排序：`select c.book, c.id, c.plain from chapters c join books b on b.id = c.book where coalesce(json_extract(b.meta,'$.archived'),0)!=1 order by b.rowid, c.ord`），**严格保持与原循环一致的「按书 `rowid` → 书内章节 `ord`」输出顺序**，从而保证分页 `offset` 与前 60 条 `hits` 完全一致。
     - 网页端兼容无 `json_extract` 的老旧 SQLite 构建：若 `json_extract` 不可用，回退到先在 Python 过滤 `books` 再 `select c.book, c.id, c.plain from chapters c join books b on b.id = c.book order by b.rowid, c.ord` 并在 Python 中按允许书集合过滤。
-- **桌面端 [desktop/src-tauri/src/catalog.rs](../../../desktop/src-tauri/src/catalog.rs) 检索匹配快路径**：
+- **桌面端 [desktop/src-tauri/src/catalog.rs](../../desktop/src-tauri/src/catalog.rs) 检索匹配快路径**：
   - 在保持与 `RegexBuilder::new(&regex::escape(&q)).case_insensitive(true)` 100% 等价的前提下，按查询词特征分三条路径：
     1. **无大小写非 ASCII 字面量路径**（覆盖几乎所有纯中文检索词，如 `"星湾手札"`、`"道"`）：条件为 `q.chars().all(|c| !c.is_ascii() && c.to_lowercase().eq(c.to_uppercase()))`。直接使用 `text.match_indices(&q)` 做非重叠子串查找（与 regex `find_iter` 一致，天然按字节边界推进，零正则引擎开销）。
     2. **纯 ASCII 不区分大小写字面量路径**（覆盖英文、数字、混合符号如 `"fIeLdLoG"`、`"Sample+7"`）：条件为 `q.is_ascii()`。预计算小写字节序列 `needle_lower`；对每章文本，若 `needle_lower` 不包含 `b'k'` 与 `b's'`，或文本不含 Unicode 折叠等价字符 `'\u{017f}'`（`ſ`）和 `'\u{212a}'`（`K`），直接执行非重叠 ASCII 不区分大小写字节扫描（基于 `eq_ignore_ascii_case` / 首字节过滤，跳过匹配长度避免重叠）；仅当出现 `ſ`/`K` 折叠边界时回退到预编译的 `Regex`。
@@ -122,7 +122,7 @@
   - **摘要与计数边界**：三条路径共用同一套计数与按字符截取逻辑（命中共计 `total`、同章第 `n` 次、命中前 32 字符至命中后 52 字符），确保 `n`、`total`、`counts` 和 `snippet` 与 Python 端逐字节一致。
 
 #### C. 桌面端在线快照步长优化
-- 在 [desktop/src-tauri/src/store.rs](../../../desktop/src-tauri/src/store.rs) `snapshot()` 与 [desktop/src-tauri/src/recovery.rs](../../../desktop/src-tauri/src/recovery.rs) `install()` 中：
+- 在 [desktop/src-tauri/src/store.rs](../../desktop/src-tauri/src/store.rs) `snapshot()` 与 [desktop/src-tauri/src/recovery.rs](../../desktop/src-tauri/src/recovery.rs) `install()` 中：
   - 将 `Backup::new(&src, &mut dst)?.run_to_completion(256, Duration::from_millis(10), None)?` 改为 `run_to_completion(-1, Duration::ZERO, None)?`。
   - 理由：桌面端所有写操作均在 `App` 独占锁内执行，且 `snapshot()` 写入的是独立 `.part` 临时文件，`install()` 写入目标库时已有全局互斥锁，不需要每 256 页休眠 10 ms（实测 Windows 定时粒度导致 90 MiB 库虚耗近 2 秒）。这与网页版 Python `source.backup(target)` 默认全页零休眠行为一致。
 
@@ -148,19 +148,19 @@
 - **`op="list"` 在备份目录不可用时的安全降级（设计裁决）**：
   - 现状中，网页端 `settings()` 在打开弹窗前先 `await api("list")`，而双端 `list` 都会对备份目录执行 `mkdir`/`iterdir` 并直接报错，会导致用户在备份目录失效后**无法打开「设置与备份」去更换目录**。
   - 改为：双端 `op="list"` 在创建或遍历备份目录失败时**不抛错阻断**，而是正常返回已配置的 `path`、`vault`、空列表 `files: []`/`portables: []`/`sizes: {}`、`lastVerified: null` 及新增可选字段 `pathError: "<明确原因与更换目录指引>"`；而写操作/读取操作（`backup`、`verify`、`restore`、`portable`、`import_portable`、`path`）仍按原语义明确返回错误。
-  - 双端设置页（[app/reader.js](../../../app/reader.js) 与 [desktop/src/Panels.vue](../../../desktop/src/Panels.vue)）在存在 `pathError` 时于「定时备份与备份目录」卡片顶部醒目展示（`role="alert"` / `.warn`），同时保持「更改目录」按钮可用，确保用户可自助恢复。
-- **后端错误文案梳理**（[app/server.py](../../../app/server.py)、[desktop/src-tauri/src/store.rs](../../../desktop/src-tauri/src/store.rs)、[desktop/src-tauri/src/portable.rs](../../../desktop/src-tauri/src/portable.rs)、[desktop/src-tauri/src/recovery.rs](../../../desktop/src-tauri/src/recovery.rs)、[desktop/src-tauri/src/main.rs](../../../desktop/src-tauri/src/main.rs)）：
+  - 双端设置页（[app/reader.js](../../app/reader.js) 与 [desktop/src/Panels.vue](../../desktop/src/Panels.vue)）在存在 `pathError` 时于「定时备份与备份目录」卡片顶部醒目展示（`role="alert"` / `.warn`），同时保持「更改目录」按钮可用，确保用户可自助恢复。
+- **后端错误文案梳理**（[app/server.py](../../app/server.py)、[desktop/src-tauri/src/store.rs](../../desktop/src-tauri/src/store.rs)、[desktop/src-tauri/src/portable.rs](../../desktop/src-tauri/src/portable.rs)、[desktop/src-tauri/src/recovery.rs](../../desktop/src-tauri/src/recovery.rs)、[desktop/src-tauri/src/main.rs](../../desktop/src-tauri/src/main.rs)）：
   - 在 `verify`、`backup`、`restore`、`path`、`portable`、`import_portable` 等恢复相关入口统一把底层 `OSError` / `io::Error` / `sqlite3.Error` / `BadZipFile` 包装或补充为包含「原因 + 原书库未改动 + 下一步建议」的中文提示（如磁盘空间不足/权限受限时提示检查空间或更换备份目录；坏包/坏库时提示选择其他已校验备份或重新导出迁移包；切回/校验失败时保留关键定位信息，同时兼容既有测试对关键子串如 `"知识库"`、`"版本已变化"`、`"512 MB"` 的断言）。
-- **前端错误呈现核对**（[app/reader.js](../../../app/reader.js) 与 [desktop/src/Panels.vue](../../../desktop/src/Panels.vue)）：
+- **前端错误呈现核对**（[app/reader.js](../../app/reader.js) 与 [desktop/src/Panels.vue](../../desktop/src/Panels.vue)）：
   - 核查设置页 `backup` / `verify` / `restore` / `path` / `portable` / `import_portable` 每一条交互：
-    - 桌面端 [desktop/src/Panels.vue](../../../desktop/src/Panels.vue) 中 `settings()` 和 `changeBackupPath()` 当前未 `try/catch` 到面板提示区 `hint`，应补齐错误捕获并在设置页清晰展示（`role="alert"`），避免异常只停留在未捕获 Promise。
-    - 网页端 [app/reader.js](../../../app/reader.js) 中 `settings()`、`changePath()`、`restore()`、`importPortableUpload()`、`importPortableFile()` 同样确保在错误发生时通过统一的错误提示反馈给用户，且不关闭或破坏当前设置上下文，便于用户立即按提示更换备份目录或改选其他备份。
+    - 桌面端 [desktop/src/Panels.vue](../../desktop/src/Panels.vue) 中 `settings()` 和 `changeBackupPath()` 当前未 `try/catch` 到面板提示区 `hint`，应补齐错误捕获并在设置页清晰展示（`role="alert"`），避免异常只停留在未捕获 Promise。
+    - 网页端 [app/reader.js](../../app/reader.js) 中 `settings()`、`changePath()`、`restore()`、`importPortableUpload()`、`importPortableFile()` 同样确保在错误发生时通过统一的错误提示反馈给用户，且不关闭或破坏当前设置上下文，便于用户立即按提示更换备份目录或改选其他备份。
 
 #### C. 自动化演练覆盖
-1. **后端单元演练**（[app/test_books.py](../../../app/test_books.py) 与 Rust `cargo test`）：
+1. **后端单元演练**（[app/test_books.py](../../app/test_books.py) 与 Rust `cargo test`）：
    - 补齐上述 5 类故障的对称覆盖（重点补足：备份路径被普通文件占位/不可写时的 `backup`/`restore`/`portable`/`path` 失败保护、坏 ZIP / 截断 ZIP / 坏 CRC / 损坏内嵌 DB 拒绝导入且原库原 Vault 无损、导入取消与 PDF 分块取消清理、磁盘写满错误文案包含下一步指引）。
    - 补齐检索等价性单元测试：1–2 字中文短词、多字中文、大小写英文、正则元字符、Emoji 边界摘要、`ſ`/`K` 折叠边界、归档卷与卷号占位、分页偏移。
-2. **双端端到端界面故障演练**（扩展 [desktop/tests/library-compat.cjs](../../../desktop/tests/library-compat.cjs) 或新增 `desktop/tests/recovery-drill.cjs` 并由 `app/regression.cjs` 串联）：
+2. **双端端到端界面故障演练**（扩展 [desktop/tests/library-compat.cjs](../../desktop/tests/library-compat.cjs) 或新增 `desktop/tests/recovery-drill.cjs` 并由 `app/regression.cjs` 串联）：
    - 在隔离临时书库中通过真实界面操作双端验证：
      - 放一个损坏 `.db` 到备份目录，在设置页点击「校验」与「恢复」，确认弹出含“原书库未改动/下一步”的清晰提示且原书与笔记完好；
      - 放一个损坏 `.zip` 到备份目录（以及网页端上传损坏 `.zip`），点击导入迁移包，确认拦截、提示清晰且原书库与知识库完好；
@@ -218,5 +218,5 @@
 - **全量 `npm test` 单次连续通过（退出码 `0`，耗时 7 分 42 秒）**：
   - 离线 PDF.js 资源校验（201 文件）、Python 单元测试 **44/44**、Rust `cargo test` **50/50** 全部通过。
   - 双端删除/EPUB/PDF 往返与扩展用例、双端状态/第 2 阶段/双向迁移（111.7 MiB & 144.9 MiB）全部通过。
-  - 双端界面故障恢复演练（[recovery-drill.cjs](../../../desktop/tests/recovery-drill.cjs)）与未提交/已提交两种崩溃重启恢复演练全部通过，确认坏库/坏包/取消/失效备份目录均保持原库原知识库完好、不破坏既有校验记录，且用户可直接通过设置页「更改目录」自助恢复。
+  - 双端界面故障恢复演练（[recovery-drill.cjs](../../desktop/tests/recovery-drill.cjs)）与未提交/已提交两种崩溃重启恢复演练全部通过，确认坏库/坏包/取消/失效备份目录均保持原库原知识库完好、不破坏既有校验记录，且用户可直接通过设置页「更改目录」自助恢复。
 - **单书恢复预览**：按既定方案 A 独立延期至 1.0 之后再单独设计。

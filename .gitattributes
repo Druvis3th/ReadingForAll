@@ -1,2 +1,3 @@
 app/public/pdfjs/** -text -diff
+books/** text eol=lf
 desktop/tests/fixtures/*.pdf -text -diff
