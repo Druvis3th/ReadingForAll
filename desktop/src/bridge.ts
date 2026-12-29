@@ -60,6 +60,12 @@ export async function call<T = unknown>(request: unknown): Promise<T> {
     throw Error("书库已变更，请保留未提交的编辑并重新载入");
   return result;
 }
+/** Restricted IPC channel for built-in/controlled plugins (never exposes destructive core ops). */
+export async function pluginCall<T = unknown>(
+  request: Record<string, unknown>,
+): Promise<T> {
+  return invoke<T>("plugin_call", { request });
+}
 export function read<T>(k: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem(k) || "null") ?? fallback;
