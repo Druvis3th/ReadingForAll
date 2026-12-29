@@ -58,7 +58,7 @@ const schedule=ref({...app.schedule})
 type BackupList={files:string[];portables:string[];path:string;vault:string;sizes:Record<string,number>;lastVerified?:{name:string;at:number}|null;pathError?:string}
 const backup=ref<BackupList>({files:[],portables:[],path:'',vault:'',sizes:{},pathError:''})
 const settingsError=ref('')
-const trConfig=ref<TranslationConfig>({provider_id:'openai-compat',base_url:'http://127.0.0.1:11434/v1',model:'qwen2.5:7b',target_lang:'zh-CN',system_prompt:'',batch_chars:1500,timeout_ms:30000})
+const trConfig=ref<TranslationConfig>({provider_id:'openai-compat',base_url:'http://127.0.0.1:11434/v1',model:'qwen2.5:7b',target_lang:'zh-CN',system_prompt:'',batch_chars:1000,timeout_ms:60000})
 const trHasKey=ref(false),trApiKeyInput=ref(''),trBusy=ref(false)
 const trStats=ref<TranslationCacheStats>({total_entries:0,chapters:0,bytes:0})
 const trError=ref(''),trHint=ref('')
@@ -497,7 +497,7 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
    <label class="trField"><span>自定义提示词 / 术语表</span><textarea id="trPrompt" rows="3" v-model="trConfig.system_prompt" placeholder="可选：例如固定人名、概念译名对照"></textarea></label>
    <div class="trFieldRow">
     <label class="trField"><span>单批最大字符数</span><input id="trBatchChars" type="number" min="300" max="6000" v-model.number="trConfig.batch_chars"></label>
-    <label class="trField"><span>请求超时（毫秒）</span><input id="trTimeoutMs" type="number" min="3000" max="120000" step="1000" v-model.number="trConfig.timeout_ms"></label>
+    <label class="trField"><span>请求超时（毫秒）</span><input id="trTimeoutMs" type="number" min="3000" max="180000" step="1000" v-model.number="trConfig.timeout_ms"></label>
    </div>
   </details>
   <div class="actions"><button id="saveTrConfigBtn" type="button" class="pill" :disabled="trBusy" @click="saveTrConfig(false)">保存翻译设置</button></div>

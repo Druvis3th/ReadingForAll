@@ -48,8 +48,32 @@ async function checkBackups(page, folder, desktop) {
   console.log("Backup size, scope, verification persistence, invalidation and restore cancellation passed");
 }
 
-async function checkToc(p) {
+async function checkToc(p, desktop = false) {
   await p.locator(".libBook .primary").first().click();
+  if (desktop) {
+    // Desktop left sidebar defaults to 目录 tab showing ONLY the currently opened book
+    await p.waitForSelector('.toc.tocSplit .modesSeg button[data-tab="toc"].active');
+    await p.waitForSelector(".toc.tocSplit .treeRow.here");
+    assert.equal(await p.locator(".toc.tocSplit .tocBookItem").count(), 0, "default TOC tab must not list other books");
+    const firstBookTitle = await p.locator(".toc.tocSplit .tocBookHead strong").innerText();
+    // Switch to 书目 tab, open second book via keyboard Enter, and verify 目录 tab updates automatically
+    await p.locator('.toc.tocSplit .modesSeg button[data-tab="books"]').click();
+    const secondBook = p.locator(".toc.tocSplit .tocBookItem").nth(1);
+    await secondBook.waitFor();
+    await secondBook.press("Enter");
+    await p.waitForSelector('.toc.tocSplit .modesSeg button[data-tab="toc"].active');
+    await p.waitForSelector(".toc.tocSplit .treeRow.here");
+    const secondBookTitle = await p.locator(".toc.tocSplit .tocBookHead strong").innerText();
+    assert.notEqual(secondBookTitle, firstBookTitle, "selecting second book should switch TOC to that book");
+    const rows = p.locator(".toc.tocSplit .treeRow a");
+    const targetRow = rows.nth(Math.min(1, (await rows.count()) - 1));
+    const expectedTitle = await targetRow.getAttribute("title");
+    await targetRow.press("Enter");
+    await p.waitForSelector(".toc.tocSplit .treeRow.here");
+    assert.equal(await p.locator(".toc.tocSplit .treeRow.here a").getAttribute("title"), expectedTitle);
+    console.log("Desktop two-tab sidebar (目录 default / 书目 switch), keyboard navigation and chapter selection passed");
+    return;
+  }
   await p.waitForSelector(".toc details[open] .treeRow.here");
   const second = p.locator(".toc > details").nth(1);
   const summary = second.locator("summary").first();
@@ -71,7 +95,7 @@ async function checkToc(p) {
 
 module.exports = async function checkLibrary(page, folder, desktop = false) {
   await checkBackups(page,folder,desktop);
-  await checkToc(page);
+  await checkToc(page, desktop);
   await keyboardNote(page,"革命",1);
 };
 

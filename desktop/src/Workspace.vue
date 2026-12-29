@@ -168,13 +168,7 @@ async function confirmMerge(){
 function order(e:DragEvent,k:string){const ids=layers.value.map(x=>x.id),source=e.dataTransfer?.getData('layer')||'',idx=ids.indexOf(k);if(!ids.includes(source))return;ids.splice(ids.indexOf(source),1);ids.splice(idx,0,source);lib.setLayerOrder(scope(app.active),ids)}
 async function rename(l:Doc){const title=(await app.askPrompt('重命名图层',l.title,{placeholder:'输入新名称'}))?.trim();if(title)await app.save({...l,title})}
 const expanded=ref(read<Record<string,boolean>>('treeOpen',{}))
-const openBooks=ref(new Set<string>())
-function toggleVolume(event:Event,slug:string){
- const group=event.target as HTMLDetailsElement
- if(!group.isConnected)return
- if(group.open)openBooks.value.add(slug)
- else openBooks.value.delete(slug)
-}
+const leftTab=ref<'toc'|'books'>('toc')
 const readTotals=computed(()=>{
  const totals=new Map<string,number>()
  for(const [key,percent] of Object.entries(lib.progress)){
@@ -183,24 +177,31 @@ const readTotals=computed(()=>{
  }
  return totals
 })
-const tree=computed(()=>lib.books.filter(b=>!b.archived).map(b=>{
- if(!openBooks.value.has(b.slug)||b.epub?.toc.length)return {b,nodes:[]}
+const activeBooks=computed(()=>lib.books.filter(b=>!b.archived))
+const currentBook=computed(()=>app.by[app.key()]?.book)
+const currentNodes=computed(()=>{
+ const b=currentBook.value
+ if(!b||b.epub?.toc.length)return []
  const stack:{code:string;id:string}[]=[]
- return {b,nodes:b.chapters.map(c=>{
- const code=c.title.match(/^[\d＄$]+(?:-\d+)*/)?.[0]||''
- while(stack.length&&code!==stack.at(-1)?.code&&!code.startsWith(stack.at(-1)!.code+'-'))stack.pop()
- const path=stack.map(x=>x.id)
- if(code&&stack.at(-1)?.code!==code)stack.push({code,id:c.id})
- return {...c,path}
- })}
-}))
+ return b.chapters.map(c=>{
+  const code=c.title.match(/^[\d＄$]+(?:-\d+)*/)?.[0]||''
+  while(stack.length&&code!==stack.at(-1)?.code&&!code.startsWith(stack.at(-1)!.code+'-'))stack.pop()
+  const path=stack.map(x=>x.id)
+  if(code&&stack.at(-1)?.code!==code)stack.push({code,id:c.id})
+  return {...c,path}
+ })
+})
+function openBookFromRail(b:typeof activeBooks.value[number],openNew=false){
+ const target=lib.lastFor(b.slug)||b.chapters[0]?.id
+ if(!target)return
+ app.go(target,ws.active,true,openNew)
+ leftTab.value='toc'
+ peek.value=''
+}
 const counts=computed(()=>{const m:Record<string,number[]>={};for(const n of app.notes)if(n.chapter&&app.visible(n)){const a=m[n.chapter]??=[0,0,0];a[app.ink(n)?0:1]++;if(n.links?.some(l=>l.type==='存疑')||/#疑问|#待解决/.test(n.text||''))a[2]++}return m})
 function info(id:string){const a=counts.value[id]||[0,0,0],p=lib.progress[id];return [p?p+'%':'',a[0]?a[0]+' 高亮':'',a[1]?a[1]+' 注释':'',a[2]?a[2]+' 存疑':''].filter(Boolean).join(' · ')}
 watch(()=>app.key(),async k=>{
- const slug=app.by[k]?.book.slug
- if(!slug)return
- openBooks.value.add(slug)
- const chapter=tree.value.find(g=>g.b.slug===slug)?.nodes.find(n=>n.id===k)
+ const chapter=currentNodes.value.find(n=>n.id===k)
  chapter?.path.forEach(id=>expanded.value[id]=true)
  await nextTick()
  document.querySelector('.toc .here')?.scrollIntoView({block:'nearest'})
@@ -266,16 +267,41 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <hr class="flyDivider">
 <button type="button" role="menuitem" class="dangerAction" @click="closeSplit"><X/><span>关闭分屏</span></button></template></div></Teleport>
 <div class="desk" :style="{'--l':ws.width+'px','--r':ws.rightWidth+'px'}">
-<template v-if="ws.focus?peek==='left':ws.left"><aside class="toc">
-<template v-for="{b,nodes} in tree" :key="b.slug"><details :open="openBooks.has(b.slug)" @toggle="toggleVolume($event,b.slug)">
-<summary>{{b.label}}　{{b.name}} <small>{{readTotals.get(b.slug)||0}}/{{b.chapters.length}}</small></summary>
-<EpubToc v-if="openBooks.has(b.slug)&&b.epub?.toc.length" :book="b" :current="app.key()" @select="(id, anchor) => {app.epubGo(id, anchor);peek=''}"/>
-<template v-else>
-<div v-for="(n,j) in nodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
-<div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
-<button v-if="nodes[j+1]?.path.includes(n.id)" class="twist" aria-label="展开或收起" :aria-expanded="!!expanded[n.id]" @click="fold(n.id)"><ChevronDown v-if="expanded[n.id]"/><ChevronRight v-else/></button><span v-else class="leaf"></span>
-<a :title="n.title" role="link" tabindex="0" @keydown.enter.prevent="app.go(n.id,ws.active);peek=''" @click="app.go(n.id,ws.active,true,$event.ctrlKey||$event.metaKey);peek=''" @auxclick.middle.prevent="app.go(n.id,ws.active,true,true);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
-</div></div></template></details></template></aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
+<template v-if="ws.focus?peek==='left':ws.left"><aside class="toc tocSplit">
+<div class="modes">
+ <div class="modesSeg" role="tablist" aria-label="左侧栏视图">
+  <button type="button" role="tab" data-tab="toc" :aria-selected="leftTab==='toc'" :class="{active:leftTab==='toc'}" @click="leftTab='toc'">目录</button>
+  <button type="button" role="tab" data-tab="books" :aria-selected="leftTab==='books'" :class="{active:leftTab==='books'}" @click="leftTab='books'">书目</button>
+ </div>
+ <small class="tocCount">{{ leftTab === 'toc' && currentBook ? (readTotals.get(currentBook.slug) || 0) + '/' + currentBook.chapters.length : activeBooks.length + ' 本' }}</small>
+</div>
+<template v-if="leftTab==='toc'">
+ <div v-if="currentBook" class="tocBookHead">
+  <strong :title="currentBook.name">{{currentBook.name}}</strong>
+  <small class="dim">{{currentBook.label}}</small>
+ </div>
+ <div class="tocBody">
+  <template v-if="currentBook">
+   <EpubToc v-if="currentBook.epub?.toc.length" :book="currentBook" :current="app.key()" @select="(id, anchor) => {app.epubGo(id, anchor);peek=''}"/>
+   <template v-else>
+    <div v-for="(n,j) in currentNodes" v-show="n.path.every(id=>expanded[id])" :key="n.id" class="branch">
+     <div class="treeRow" :class="{here:n.id===app.key()}" :style="{marginLeft:Math.min(5,n.path.length)*10+'px'}">
+      <button v-if="currentNodes[j+1]?.path.includes(n.id)" class="twist" aria-label="展开或收起" :aria-expanded="!!expanded[n.id]" @click="fold(n.id)"><ChevronDown v-if="expanded[n.id]"/><ChevronRight v-else/></button><span v-else class="leaf"></span>
+      <a :title="n.title" role="link" tabindex="0" @keydown.enter.prevent="app.go(n.id,ws.active);peek=''" @click="app.go(n.id,ws.active,true,$event.ctrlKey||$event.metaKey);peek=''" @auxclick.middle.prevent="app.go(n.id,ws.active,true,true);peek=''"><span>{{n.title}}</span><small>{{info(n.id)}}</small></a>
+     </div>
+    </div>
+   </template>
+  </template>
+  <p v-else class="empty dim">当前正在查看独立笔记，可切换至「书目」选择图书。</p>
+ </div>
+</template>
+<div v-else class="tocBody tocBooksList">
+ <button v-for="b in activeBooks" :key="b.slug" type="button" class="tocBookItem" :class="{here:currentBook?.slug===b.slug}" :title="b.name" @click="openBookFromRail(b,$event.ctrlKey||$event.metaKey)" @auxclick.middle.prevent="openBookFromRail(b,true)">
+  <span class="tocBookMeta"><strong>{{b.name}}</strong><small>{{b.label}}{{b.author?' · '+b.author:''}}</small></span>
+  <small class="tocBookProg">{{readTotals.get(b.slug)||0}}/{{b.chapters.length}}</small>
+ </button>
+</div>
+</aside><div class="grip" @pointerdown="drag($event,'width')"></div></template>
 <div ref="pages" class="pages" :class="ws.axis" :style="{'--ratio':ws.ratio+'%'}" @pointerdown="peek=''">
 <Pane :i="0"/><template v-if="ws.side"><div class="divider" @pointerdown="drag($event,'ratio')"></div><Pane :i="1"/></template></div>
 <template v-if="ws.focus?peek==='right':ws.right"><div class="grip" @pointerdown="drag($event,'rightWidth')"></div>

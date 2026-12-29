@@ -45,10 +45,10 @@ fn default_target_lang() -> String {
     "zh-CN".to_string()
 }
 fn default_batch_chars() -> usize {
-    1500
+    1000
 }
 fn default_timeout_ms() -> u64 {
-    30_000
+    60_000
 }
 
 impl Default for TranslationConfig {
@@ -106,6 +106,34 @@ fn is_local_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
+fn is_deepseek_host(host: &str) -> bool {
+    host == "api.deepseek.com" || host.ends_with(".deepseek.com")
+}
+
+fn build_request_body(
+    host: &str,
+    model: &str,
+    sys: &str,
+    user_msg: &str,
+    disable_thinking: bool,
+) -> V {
+    let mut body = json!({
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": sys},
+            {"role": "user", "content": user_msg}
+        ]
+    });
+    if disable_thinking
+        && is_deepseek_host(host)
+        && !model.to_ascii_lowercase().contains("reasoner")
+    {
+        body["thinking"] = json!({"type": "disabled"});
+    }
+    body
+}
+
 fn chat_completions_url(base_url: &str) -> Result<String> {
     let mut url = validate_endpoint_url(base_url)?;
     let trimmed_path = url.path().trim_end_matches('/');
@@ -127,7 +155,7 @@ fn load_config(profile: &Path) -> TranslationConfig {
         .and_then(|s| serde_json::from_str::<TranslationConfig>(&s).ok())
         .unwrap_or_default();
     cfg.batch_chars = cfg.batch_chars.clamp(300, 6000);
-    cfg.timeout_ms = cfg.timeout_ms.clamp(3000, 120_000);
+    cfg.timeout_ms = cfg.timeout_ms.clamp(3000, 180_000);
     if cfg.provider_id.trim().is_empty() {
         cfg.provider_id = default_provider_id();
     }
@@ -191,7 +219,7 @@ fn handle_config_set(profile: &Path, req: &V) -> Result<V> {
         cfg.batch_chars = (bc as usize).clamp(300, 6000);
     }
     if let Some(tm) = req["timeout_ms"].as_u64() {
-        cfg.timeout_ms = tm.clamp(3000, 120_000);
+        cfg.timeout_ms = tm.clamp(3000, 180_000);
     }
     if let Some(pid) = req["provider_id"].as_str() {
         let trimmed = pid.trim();
@@ -331,6 +359,7 @@ fn call_openai_compat(
     items: &[(&str, &str)],
 ) -> Result<Vec<String>> {
     let url = chat_completions_url(&cfg.base_url)?;
+    let host = parse_endpoint_host(&cfg.base_url)?;
     let lang_name = lang_display_name(target_lang);
 
     let mut sys = if items.len() == 1 {
@@ -366,50 +395,75 @@ fn call_openai_compat(
         serde_json::to_string(&payload)?
     };
 
-    let body = json!({
-        "model": cfg.model,
-        "temperature": 0.2,
-        "messages": [
-            {"role": "system", "content": sys},
-            {"role": "user", "content": user_msg}
-        ]
-    });
-
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10).min(Duration::from_millis(timeout_ms)))
         .timeout(Duration::from_millis(timeout_ms))
         .build()?;
 
-    let mut req_builder = client
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("User-Agent", "StudyReader/1.1");
-    if !api_key.trim().is_empty() {
-        req_builder = req_builder.header("Authorization", format!("Bearer {}", api_key.trim()));
-    }
+    let mut disable_thinking = true;
+    let backoffs = [600u64, 1500u64];
+    let mut attempt = 0usize;
+    let raw = loop {
+        let body = build_request_body(&host, &cfg.model, &sys, &user_msg, disable_thinking);
+        let mut req_builder = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "StudyReader/1.1");
+        if !api_key.trim().is_empty() {
+            req_builder = req_builder.header("Authorization", format!("Bearer {}", api_key.trim()));
+        }
 
-    let resp = req_builder
-        .body(body.to_string())
-        .send()
-        .map_err(|e| {
-            if e.is_timeout() {
-                format!("翻译请求超时（{} ms），请检查服务状态或调整超时设置", timeout_ms)
-            } else {
-                format!("无法连接翻译接口：{e}")
+        match req_builder.body(body.to_string()).send() {
+            Ok(resp) => {
+                let status = resp.status();
+                let mut buf = Vec::new();
+                if let Err(e) = resp.take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut buf) {
+                    if attempt < backoffs.len() {
+                        std::thread::sleep(Duration::from_millis(backoffs[attempt]));
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(format!("读取翻译响应中断：{e}").into());
+                }
+                if buf.len() as u64 > MAX_RESPONSE_BYTES {
+                    return Err("翻译接口响应体超过 2 MiB 上限，已拦截".into());
+                }
+                if status.is_success() {
+                    break buf;
+                }
+                let code = status.as_u16();
+                let snippet = String::from_utf8_lossy(&buf);
+                let brief: String = snippet.chars().take(180).collect();
+                // If an upstream rejects the optional `thinking` field with 400, retry once without it.
+                if code == 400 && disable_thinking && is_deepseek_host(&host) && snippet.to_ascii_lowercase().contains("thinking") {
+                    disable_thinking = false;
+                    continue;
+                }
+                if matches!(code, 429 | 500 | 502 | 503 | 504) && attempt < backoffs.len() {
+                    std::thread::sleep(Duration::from_millis(backoffs[attempt]));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(format!("翻译接口返回 HTTP {}：{}", code, brief.trim()).into());
             }
-        })?;
-
-    let status = resp.status();
-    let mut raw = Vec::new();
-    resp.take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 > MAX_RESPONSE_BYTES {
-        return Err("翻译接口响应体超过 2 MiB 上限，已拦截".into());
-    }
-    if !status.is_success() {
-        let snippet = String::from_utf8_lossy(&raw);
-        let brief: String = snippet.chars().take(180).collect();
-        return Err(format!("翻译接口返回 HTTP {}：{}", status.as_u16(), brief.trim()).into());
-    }
+            Err(e) => {
+                if e.is_timeout() {
+                    return Err(format!(
+                        "翻译请求超时（{} ms），请检查网络或尝试减小单批字符数 / 增大高级选项中的超时时间",
+                        timeout_ms
+                    )
+                    .into());
+                }
+                if attempt < backoffs.len() {
+                    std::thread::sleep(Duration::from_millis(backoffs[attempt]));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(format!("无法连接翻译接口：{e}").into());
+            }
+        }
+    };
 
     let parsed: V = serde_json::from_slice(&raw)
         .map_err(|e| format!("翻译接口返回的不是有效 JSON：{e}"))?;
@@ -461,7 +515,7 @@ fn handle_translate_batch(profile: &Path, db: &Path, req: &V) -> Result<V> {
     let glossary = req["glossary"].as_str().unwrap_or("");
     let timeout_ms = req["timeout_ms"]
         .as_u64()
-        .map(|v| v.clamp(200, 120_000))
+        .map(|v| v.clamp(200, 180_000))
         .unwrap_or(cfg.timeout_ms);
 
     // 1. Check SQLite cache (short-lived connection, closed before any network call).
@@ -1020,5 +1074,52 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         Ok(())
+    }
+
+    #[test]
+    fn retries_transient_http_500_and_succeeds() -> Result<()> {
+        let (root, profile, db) = make_env()?;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = hits.clone();
+        let handle = thread::spawn(move || {
+            for attempt in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut buf = [0u8; 8192];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.read(&mut buf);
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                let (status, reason, body) = if attempt == 0 {
+                    (500, "Internal Server Error", r#"{"error":{"message":"Internal Server Error"}}"#.to_string())
+                } else {
+                    (200, "OK", json!({"choices":[{"message":{"content":"重试成功译文"}}]}).to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        let base_url = format!("http://127.0.0.1:{}/v1", addr.port());
+        dispatch(&profile, &db, &json!({"op":"translate_config_set","base_url":base_url,"model":"m"}))?;
+        let res = dispatch(&profile, &db, &json!({"op":"translate_batch","items":[{"hash":"r1","text":"Retry me"}]}))?;
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(res["items"][0]["translated"], json!("重试成功译文"));
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn deepseek_non_reasoner_disables_thinking_in_payload() {
+        let ds_flash = build_request_body("api.deepseek.com", "deepseek-flash", "sys", "user", true);
+        assert_eq!(ds_flash["thinking"]["type"], json!("disabled"));
+        let ds_reasoner = build_request_body("api.deepseek.com", "deepseek-reasoner", "sys", "user", true);
+        assert!(ds_reasoner.get("thinking").is_none());
+        let openai = build_request_body("api.openai.com", "gpt-4o-mini", "sys", "user", true);
+        assert!(openai.get("thinking").is_none());
     }
 }

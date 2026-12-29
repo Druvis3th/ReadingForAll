@@ -18,7 +18,7 @@ export interface TranslatableBlock {
 }
 
 const BLOCK_SELECTOR = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, figcaption, td, th'
-const MAX_BATCH_BLOCKS = 6
+const MAX_BATCH_BLOCKS = 4
 const MAX_CONCURRENCY = 2
 const CHILD_HOST_TAGS = new Set(['LI', 'TD', 'TH'])
 
@@ -64,7 +64,7 @@ export class BilingualController {
   private chapterId = ''
   private bookTitle = ''
   private mode: BilingualMode = 'source'
-  private batchChars = 1500
+  private batchChars = 1000
   private mounted = false
 
   private clearAsync(): void {

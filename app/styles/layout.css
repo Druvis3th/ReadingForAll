@@ -353,6 +353,14 @@
     border-inline-end: 1px solid var(--border-subtle);
   }
 
+  .desk aside.toc.tocSplit {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+  }
+
   .desk aside.annotations {
     width: var(--r, 316px);
     border-inline-start: 1px solid var(--border-subtle);
