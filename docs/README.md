@@ -23,6 +23,7 @@
 | [docs/specs/pdf.md](specs/pdf.md) | PDF 离线渲染、分块存储、文本/框选批注与性能基线 | PDF 模块维护 |
 | [docs/specs/large-library-and-recovery.md](specs/large-library-and-recovery.md) | 10/100/500 本书库性能预算、批量检索优化与故障恢复演练 | 性能 / 恢复维护 |
 | [docs/specs/public-domain-and-license.md](specs/public-domain-and-license.md) | MIT 开源许可、内置 5 卷公有领域红色经典与九项打包白名单 | 合规 / 打包维护 |
+| [docs/specs/translation-and-plugins.md](specs/translation-and-plugins.md) | 1.0 后规划：划词/段内双语翻译、批注隔离与受控插件骨架 | 1.1+ 扩展研发 |
 
 ---
 

@@ -42,6 +42,7 @@
 
 ## 1.0 之后规划（明确延期，不阻塞 1.0）
 
-1. **网页剪藏浏览器扩展（Chrome/Edge MV3）**：设计已锁定（见 [release-checklist.md](release-checklist.md#五10-后延期项备忘)），支持单页抓取与系列多页链接发现，复用双端语义 HTML 解析器与本地 Bearer Token 导入端点。
-2. **单书恢复预览**：第 8 阶段明确延期至 1.0 后，避免在 1.0 阶段引入局部数据库合并风险。
-3. **远期可选方向**：PDF OCR、固定版式 EPUB、书目与引用导出、移动端，以及需独立设计冲突合并与删除传播规则的跨设备增量同步（现有 `study-portable-2` 为整库替换，不可直接承担多端并发同步）。
+1. **翻译、中英文对照与受控插件骨架（1.1–1.2）**：规格已落盘（见 [translation-and-plugins.md](specs/translation-and-plugins.md)），覆盖划词即时翻译、单书段内双语对照（SQLite 懒加载缓存 + 批注无损 DOM 隔离）、OpenAI 兼容/本地 Ollama 代理及受控插件骨架（先内置 Dogfooding，再按需开放 L1 本地协议 / L2 沙箱 JS 插件）。
+2. **网页剪藏浏览器扩展（Chrome/Edge MV3）**：设计已锁定（见 [release-checklist.md](release-checklist.md#五10-后延期项备忘)），支持单页抓取与系列多页链接发现，复用双端语义 HTML 解析器与本地 Bearer Token 导入端点。
+3. **单书恢复预览**：第 8 阶段明确延期至 1.0 后，避免在 1.0 阶段引入局部数据库合并风险。
+4. **远期可选方向**：PDF OCR、固定版式 EPUB、书目与引用导出、移动端，以及需独立设计冲突合并与删除传播规则的跨设备增量同步（现有 `study-portable-2` 为整库替换，不可直接承担多端并发同步）。
