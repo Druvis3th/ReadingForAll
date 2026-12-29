@@ -26,15 +26,88 @@ type Study=ReturnType<typeof useStudy>
 function ranges(text:string,list:Doc[]){
  return list.map(x=>{const a=locate(text,x);return {x,a,b:a+(x.quote?.length||0)}}).filter(r=>r.a>=0)
 }
+export const NON_SOURCE_ATTR='data-non-source'
+export function isNonSourceNode(node:Node|null):boolean{
+ let cur:Node|null=node
+ while(cur){
+  if(cur.nodeType===Node.ELEMENT_NODE&&(cur as Element).getAttribute(NON_SOURCE_ATTR)==='1')return true
+  cur=cur.parentNode
+ }
+ return false
+}
+export function sourceTextWalker(root:HTMLElement):TreeWalker{
+ return document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+  acceptNode(node){
+   if(node.nodeType===Node.ELEMENT_NODE){
+    return (node as Element).getAttribute(NON_SOURCE_ATTR)==='1'?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP
+   }
+   return NodeFilter.FILTER_ACCEPT
+  }
+ })
+}
+export function sourceTextOf(root:HTMLElement):string{
+ const w=sourceTextWalker(root)
+ let out=''
+ while(w.nextNode())out+=(w.currentNode as Text).data
+ return out
+}
+export function sourceOffsetOf(root:HTMLElement,container:Node,offset:number):number{
+ const before=document.createRange()
+ before.setStart(root,0)
+ try{before.setEnd(container,offset)}catch{return 0}
+ const w=sourceTextWalker(root)
+ let acc=0
+ while(w.nextNode()){
+  const node=w.currentNode as Text
+  if(node===container){
+   acc+=Math.max(0,Math.min(offset,node.length))
+   break
+  }
+  if(before.comparePoint(node,0)>0)break
+  if(before.comparePoint(node,node.length)<=0)acc+=node.length
+  else break
+ }
+ return acc
+}
+export function sourceSelectionRange(root:HTMLElement,range:Range):{start:number;end:number;quote:string;clipped:boolean}|null{
+ const startInNonSource=isNonSourceNode(range.startContainer)
+ const endInNonSource=isNonSourceNode(range.endContainer)
+ const w=sourceTextWalker(root)
+ let pos=0,selStart=-1,selEnd=-1,raw=''
+ while(w.nextNode()){
+  const node=w.currentNode as Text
+  const len=node.length
+  raw+=node.data
+  const startRel=range.comparePoint(node,0)
+  const endRel=range.comparePoint(node,len)
+  if(endRel>=0&&startRel<=0){
+   let localStart=0,localEnd=len
+   if(node===range.startContainer)localStart=Math.max(0,Math.min(range.startOffset,len))
+   if(node===range.endContainer)localEnd=Math.max(0,Math.min(range.endOffset,len))
+   if(localEnd>localStart){
+    if(selStart<0)selStart=pos+localStart
+    selEnd=pos+localEnd
+   }
+  }
+  pos+=len
+ }
+ if(selStart<0||selEnd<=selStart)return null
+ const quote=raw.slice(selStart,selEnd)
+ if(!quote.trim())return null
+ const clipped=startInNonSource||endInNonSource||[...root.querySelectorAll(`[${NON_SOURCE_ATTR}="1"]`)].some(el=>{
+  try{return range.intersectsNode(el)}catch{return false}
+ })
+ return {start:selStart,end:selEnd,quote,clipped}
+}
 export function paint(root:HTMLElement,list:Doc[],i:number,app:Study){
- const s=root.textContent||''
+ const s=sourceTextOf(root)
  const marks=ranges(s,list)
  if(!marks.length)return
  const layers=app.group(i)
  const depth=(x:Doc)=>layers.findIndex(l=>l.id===x.layer)
  const alpha=(x:Doc)=>(app.docs[x.layer!]?.opacity??80)*Math.pow(app.prefs.fade/100,Math.max(0,layers.indexOf(app.owner(i))-depth(x)))
  const color=(x:Doc)=>app.colors[x.color||0]?.[1]||'#eab308'
- const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),nodes:Text[]=[]
+ const w=sourceTextWalker(root),nodes:Text[]=[]
  while(w.nextNode())nodes.push(w.currentNode as Text)
  let end=0
  for(const node of nodes){
