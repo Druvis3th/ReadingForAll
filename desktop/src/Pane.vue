@@ -5,11 +5,18 @@ import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
 import {call,useLibrary,read} from './bridge'
 import {clean,anchor,stroke,paint,pen,lastInk,sourceTextOf,sourceTextWalker,sourceSelectionRange,isNonSourceNode} from './marks'
 import {pluginHost,defaultHostApi,type SelectionAction} from './plugins/host'
+import {BilingualController,type BilingualMode} from './plugins/bilingual'
 import Note from './Note.vue'
 import Picker, {type PickerOption} from './Picker.vue'
 const {i}=defineProps<{i:number}>()
 const app=useStudy(),lib=useLibrary(),ws=app.ws
 const slot=ws.panes[i],key=computed(()=>app.key(i)),activeTid=computed(()=>app.activeTabId(i)),c=computed(()=>app.by[key.value])
+const bilingual=new BilingualController()
+const bilingualMode=computed<BilingualMode>({
+ get:()=>slot.bilingualMode==='bilingual'||slot.bilingualMode==='translation'?slot.bilingualMode:'source',
+ set:(v)=>{slot.bilingualMode=v}
+})
+const bilingualModes:[BilingualMode,string][]=[['source','原文'],['bilingual','双语'],['translation','译文']]
 const pane=ref<HTMLElement>(),article=ref<HTMLElement>(),pct=ref(0),source=ref(''),busy=ref(false)
 const marks=computed(()=>app.notes.filter(x=>x.chapter===key.value&&app.visible(x,i)))
 const pages=computed(()=>app.chapters.filter(x=>(x.book.scope||'ismism')===(c.value?.book.scope||'ismism')&&!x.book.archived&&(!x.book.epub||x.i<x.book.epub.primary)))
@@ -182,6 +189,7 @@ function repaint(){
  const root=article.value,chapter=c.value
  if(!root||!chapter)return
  if(chapter.book.pdf){
+   bilingual.destroy()
    if(pdfReader.active(root)===chapter.id){pdfReader.repaint(root);return}
    const book=chapter.book
    const notes=(index:number)=>app.notes.filter(x=>x.chapter===book.chapters[index].id&&app.visible(x,i))
@@ -216,12 +224,16 @@ function repaint(){
    })
  }
  pdfReader.release(root)
+ bilingual.detach()
  root.innerHTML=source.value;raw=sourceTextOf(root)
  paint(root,marks.value,i,app)
  if(c.value?.book.epub){
    root.dataset.epubBook=c.value.book.slug
    epubLayout(root,c.value.book.slug,call)
  }else delete root.dataset.epubBook
+ if(pane.value&&bilingualMode.value!=='source'){
+   void bilingual.mount(pane.value,root,chapter.id,bilingualMode.value,chapter.book.name)
+ }
 }
 function flush(){
  if(lastKey&&!app.at&&!app.by[lastKey]?.book.pdf){
@@ -300,7 +312,7 @@ async function load(k:string){
    raw=pdfReader.layerFor(article.value,k)?.textContent||''
    return
  }
- const seq=++ticket;flush();hide();lastKey='';source.value='';loading=true
+ const seq=++ticket;flush();hide();bilingual.destroy();lastKey='';source.value='';loading=true
  if(article.value)pdfReader.release(article.value)
  const page=app.by[k]
  if(!page){loading=false;return}
@@ -333,6 +345,10 @@ watch(activeTid,(tid)=>{
   pct.value=Math.round(100*top/Math.max(1,pane.value.scrollHeight-pane.value.clientHeight))
  }
 })
+watch(bilingualMode,(mode)=>{
+ if(loading||!pane.value||!article.value||!c.value||c.value.book.pdf)return
+ bilingual.setMode(pane.value,article.value,c.value.id,mode,c.value.book.name)
+})
 watch(()=>app.jumpTarget,()=>nextTick(()=>{if(!loading)reveal()}))
 watch([marks,()=>app.colors,()=>app.prefs.fade,()=>app.prefs.strength,()=>ws.diff,()=>ws.panes.map(x=>x.layer)],()=>{if(!loading)repaint()},{flush:'post'})
 function keys(e:KeyboardEvent){
@@ -347,7 +363,7 @@ function keys(e:KeyboardEvent){
  if(e.key==='Delete')color(-1)
 }
 onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys,true);window.addEventListener('pagehide',flush)})
-onBeforeUnmount(()=>{if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
+onBeforeUnmount(()=>{bilingual.destroy();if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
 function closeSide(){ws.side='';app.activate(0)}
 function drop(e:DragEvent,targetIdx?:number){
  const raw=e.dataTransfer?.getData('study-tab')
@@ -370,7 +386,11 @@ function drop(e:DragEvent,targetIdx?:number){
 <div class="toolbar panehead"><button v-if="i" class="tool" title="关闭分屏" @click="closeSide"><X/></button><button v-else class="tool" @click="app.go('home')" title="返回书房"><Library/></button>
 <small class="bookHint">{{c?.book.name||'笔记'}}</small>
 <Picker :model-value="app.owner(i)?.id||''" :options="layerOptions" :dot="app.owner(i)?app.badge(app.owner(i)!.id):''" trigger-class="layerpick" aria-label="切换图层" @update:model-value="app.switchLayer(String($event),i)"/>
- <span class="push"></span><button v-if="c" class="readStatus" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
+ <span class="push"></span>
+ <div v-if="c&&!c.book.pdf" class="segmented bilingualToggle" role="group" aria-label="对照视图">
+  <button v-for="[m,label] in bilingualModes" :key="m" type="button" :data-mode="m" :class="{active:bilingualMode===m}" :aria-pressed="bilingualMode===m" @click="bilingualMode=m">{{label}}</button>
+ </div>
+ <button v-if="c" class="readStatus" @click="lib.toggleRead(key)">{{lib.progress[key]===100?'已读':'标为已读'}}</button>
 <button v-if="c" class="tool" :title="c.book.pdf?'收藏本页':'收藏章节'" @click="app.favorite(key)" :class="{active:app.favorites.includes(key)}"><Bookmark/></button><small class="percent">{{pct}}%</small></div>
 <div class="pane" ref="pane" :data-side="i" :data-key="key" @scroll.passive="scroll"><div class="read">
 <article v-if="c" ref="article" @pointerup="later" @dblclick="paragraph" @mouseover="inspect($event)" @mouseout="leave" @click="articleClick"></article>

@@ -9,7 +9,7 @@ export interface Doc extends Partial<Anchor>{
  text?:string;layer?:string;scope?:string;visible?:boolean;opacity?:number;locked?:boolean;order?:number;
  deleted?:boolean;inBin?:boolean;pending?:boolean;original?:string;badge?:string;color?:number;colors?:string[][];links?:Link[];markType?:'highlight'|'annotation'
 }
-export interface Pane{tabs:string[];tabIds:string[];pins:string[];activeTab:number;layer:string;savedLayers:Record<string,string>;solo:boolean}
+export interface Pane{tabs:string[];tabIds:string[];pins:string[];activeTab:number;layer:string;savedLayers:Record<string,string>;solo:boolean;bilingualMode?:'source'|'bilingual'|'translation'}
 interface Work{panes:Pane[];left:boolean;right:boolean;axis:string;side:string;last:string;focus:boolean;active:number;layers:boolean;link:boolean;diff:boolean;ratio:number;width:number;rightWidth:number;shelfView?:'grid'|'list';layerOrder?:string[];tabs:string[];pins:string[]}
 type Schedule={enabled:boolean;backup:boolean;interval:number;error:string;restored:boolean;backupAt:number}
 export interface Conflict{id:string;title:string;text:string;path:string;token:string;deleted:boolean;contextChanged:boolean}
@@ -54,7 +54,7 @@ export const locate=(s:string,x:Partial<Anchor>)=>{
  for(let i=first;i>=0;i=s.indexOf(q,i+1))if(s.slice(0,i).endsWith(x.prefix||'')&&s.startsWith(x.suffix||'',i+q.length)){if(result!==-1)return -1;result=i}
  return result
 }
-const initPane=():Pane=>({tabs:[],tabIds:[],pins:[],activeTab:0,layer:read('layer','first'),savedLayers:{},solo:false})
+const initPane=():Pane=>({tabs:[],tabIds:[],pins:[],activeTab:0,layer:read('layer','first'),savedLayers:{},solo:false,bilingualMode:'source'})
 export const useStudy=defineStore('study',()=>{
  const lib=useLibrary(),dialog=ref(''),dialogId=ref(''),message=ref(''),messageKind=ref<'info'|'success'|'warn'|'error'>('info'),chrome=ref(false)
  const modalQueue:ModalPromptRequest[]=[]

@@ -1339,6 +1339,83 @@
     margin-bottom: 8px;
   }
 
+  /* 1.1b Inline bilingual toolbar toggle & paragraph translation blocks */
+  .panehead .bilingualToggle {
+    flex: none;
+  }
+
+  .panehead .bilingualToggle button {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+
+  article .trBlock[data-non-source="1"] {
+    display: block;
+    margin: 0.3em 0 1.05em;
+    padding: 0.25em 0 0.25em 0.85em;
+    border-inline-start: 2px solid color-mix(in srgb, var(--accent) 34%, var(--border-subtle));
+    color: var(--ink-secondary);
+    font-size: 0.94em;
+    line-height: 1.75;
+    text-indent: 0;
+    user-select: text;
+    overflow-wrap: anywhere;
+  }
+
+  article :is(li, td, th) > .trBlock[data-non-source="1"] {
+    margin: 0.28em 0 0.12em;
+  }
+
+  article .trBlock[data-state="loading"] {
+    opacity: 0.72;
+    font-style: italic;
+  }
+
+  article .trBlock[data-state="error"] {
+    border-inline-start-color: var(--danger, #c43d3d);
+    color: var(--danger, #c43d3d);
+    font-size: 0.86em;
+  }
+
+  article .trBlock .trRetryBtn {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    margin-inline-start: 8px;
+    border-radius: var(--radius-xs);
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  article[data-bilingual-mode="translation"] [data-para-idx] {
+    color: color-mix(in srgb, var(--ink-secondary) 68%, transparent);
+    font-size: 0.82em;
+    line-height: 1.48;
+    margin-bottom: 0.2em;
+  }
+
+  article[data-bilingual-mode="translation"] .trBlock[data-non-source="1"] {
+    color: var(--ink-primary);
+    font-size: 1em;
+    line-height: var(--leading, 1.9);
+    border-inline-start-color: var(--accent);
+  }
+
+  body[data-look="7"] article .trBlock[data-non-source="1"] {
+    border-inline-start-color: var(--border-strong);
+  }
+
+  @media (forced-colors: active) {
+    article .trBlock[data-non-source="1"] {
+      border-inline-start: 2px solid CanvasText;
+    }
+  }
+
   /* Three dialog container archetypes */
   #panel,
   dialog {
