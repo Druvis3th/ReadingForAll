@@ -7,18 +7,83 @@ import Picker from './Picker.vue'
 import {useLibrary,read} from './bridge'
 import {useStudy,uid,put,date,shortDate,scope,type Doc} from './study'
 import {pen,undo} from './marks'
-import {ArrowLeft,ArrowRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Check,Plus,Pin,PinOff,X,History} from 'lucide-vue-next'
+import {ArrowLeft,ArrowRight,ArrowUp,ArrowLeftRight,ChevronDown,ChevronRight,MoreHorizontal,PanelLeft,PanelRight,Columns2,Rows2,SlidersHorizontal,Link2,Sparkles,Undo2,Redo2,Maximize,Eye,EyeOff,Lock,Unlock,Check,Plus,Pin,PinOff,X,History,Pencil,Copy,Layers,Trash2} from 'lucide-vue-next'
 const app=useStudy(),lib=useLibrary(),ws=app.ws,menu=ref(false),more=ref(''),peek=ref(''),pages=ref<HTMLElement>()
-const splitBtn=ref<HTMLElement>(),splitMenuStyle=ref<Record<string,string>>({})
-async function toggleSplitMenu(){
- menu.value=!menu.value
+const splitBtn=ref<HTMLElement>(),splitTrigger=ref<HTMLButtonElement>(),splitMenuEl=ref<HTMLElement>(),splitMenuStyle=ref<Record<string,string>>({})
+const layerMenuEl=ref<HTMLElement[]|HTMLElement>(),layerMenuStyle=ref<Record<string,string>>({})
+function soloLayer(l:Doc){
+ const isSoloHere=ws.panes[ws.active].solo&&app.active?.id===l.id
+ app.switchLayer(l.id)
+ ws.panes[ws.active].solo=!isSoloHere
+}
+let layerTrigger:HTMLElement|null=null
+function placeFlyout(anchorRect:{left:number;right:number;top:number;bottom:number;width:number},box:HTMLElement,alignEnd=false){
+ const spaceBelow=window.innerHeight-anchorRect.bottom-10
+ const spaceAbove=anchorRect.top-10
+ const naturalH=box.scrollHeight||220
+ const down=spaceBelow>=Math.min(naturalH+12,320)||spaceBelow>=spaceAbove
+ const maxH=Math.max(110,Math.min(340,down?spaceBelow:spaceAbove))
+ const width=Math.max(180,box.offsetWidth||180)
+ const rawLeft=alignEnd?anchorRect.right-width:anchorRect.left
+ const left=Math.max(8,Math.min(rawLeft,window.innerWidth-width-8))
+ const top=down?anchorRect.bottom+5:Math.max(8,anchorRect.top-Math.min(naturalH,maxH)-5)
+ return {left:left+'px',top:top+'px',maxHeight:maxH+'px'}
+}
+function closeSplitMenu(restoreFocus=false){
  if(!menu.value)return
+ menu.value=false
+ if(restoreFocus)splitTrigger.value?.focus({preventScroll:true})
+}
+function closeLayerMenu(restoreFocus=false){
+ if(!more.value)return
+ more.value=''
+ if(restoreFocus)layerTrigger?.focus({preventScroll:true})
+ layerTrigger=null
+}
+async function toggleSplitMenu(){
+ if(menu.value){closeSplitMenu(true);return}
+ closeLayerMenu(false)
+ menu.value=true
  await nextTick()
  const r=splitBtn.value?.getBoundingClientRect()
- if(!r)return
- const left=Math.max(8,Math.min(r.left,window.innerWidth-210))
- const top=Math.min(window.innerHeight-220,r.bottom+5)
- splitMenuStyle.value={left:left+'px',top:top+'px'}
+ if(r&&splitMenuEl.value)splitMenuStyle.value=placeFlyout(r,splitMenuEl.value,false)
+ await nextTick()
+ if(r&&splitMenuEl.value){
+  splitMenuStyle.value=placeFlyout(r,splitMenuEl.value,false)
+  splitMenuEl.value.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
+ }
+}
+async function openLayerMenu(id:string,e?:MouseEvent){
+ if(more.value===id&&e?.type!=='contextmenu'){closeLayerMenu(true);return}
+ closeSplitMenu(false)
+ const btn=(e?.currentTarget as HTMLElement|null)?.closest('button') as HTMLElement|null
+ layerTrigger=btn
+ const pointRect=e&&e.type==='contextmenu'
+  ? {left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY,width:0}
+  : (btn||e?.currentTarget as HTMLElement|null)?.getBoundingClientRect()
+ more.value=id
+ await nextTick()
+ const box=Array.isArray(layerMenuEl.value)?layerMenuEl.value[0]:layerMenuEl.value
+ if(pointRect&&box)layerMenuStyle.value=placeFlyout(pointRect,box,e?.type!=='contextmenu')
+ await nextTick()
+ const readyBox=Array.isArray(layerMenuEl.value)?layerMenuEl.value[0]:layerMenuEl.value
+ if(pointRect&&readyBox){
+  layerMenuStyle.value=placeFlyout(pointRect,readyBox,e?.type!=='contextmenu')
+  readyBox.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
+ }
+}
+function onMenuKey(e:KeyboardEvent,boxRef:HTMLElement|HTMLElement[]|undefined,closeFn:(restore:boolean)=>void){
+ const box=Array.isArray(boxRef)?boxRef[0]:boxRef
+ if(!box)return
+ if(e.key==='Tab'){closeFn(false);return}
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeFn(true);return}
+ if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
+ const buttons=Array.from(box.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+ if(!buttons.length)return
+ e.preventDefault();e.stopPropagation()
+ const idx=buttons.indexOf(document.activeElement as HTMLButtonElement)
+ const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:idx<0?(e.key==='ArrowDown'?0:buttons.length-1):(idx+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length
+ buttons[next]?.focus({preventScroll:true})
 }
 const noteFilter=ref<'all'|'note'|'highlight'>('all')
 const allMarks=computed(()=>app.notes
@@ -152,9 +217,15 @@ function dropSingleTab(e:DragEvent,targetIdx?:number){
    app.moveTab(parsed[0],parsed[1],0,targetIdx)
  }catch{}
 }
-function outside(e:Event){const el=e.target as HTMLElement;if(!el.closest('.combo,.splitOptions'))menu.value=false;if(!el.closest('.layerCard,.layerMenu'))more.value=''}
-onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside)})
-onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.removeEventListener('pointerdown',outside)})
+function outside(e:Event){const el=e.target as HTMLElement;if(!el.closest('.combo,.splitOptions'))closeSplitMenu(false);if(!el.closest('.layerCard,.layerMenu'))closeLayerMenu(false)}
+function onViewportChange(e?:Event){
+ const t=e?.target as Node|null
+ if(menu.value&&(!t||!splitMenuEl.value?.contains(t)))closeSplitMenu(false)
+ const box=Array.isArray(layerMenuEl.value)?layerMenuEl.value[0]:layerMenuEl.value
+ if(more.value&&(!t||!box?.contains(t)))closeLayerMenu(false)
+}
+onMounted(()=>{document.addEventListener('keydown',keydown);document.addEventListener('pointerdown',outside);document.addEventListener('scroll',onViewportChange,true);window.addEventListener('resize',onViewportChange)})
+onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.removeEventListener('pointerdown',outside);document.removeEventListener('scroll',onViewportChange,true);window.removeEventListener('resize',onViewportChange)})
 </script>
 <template>
 <main :class="{quiet:ws.focus}">
@@ -172,7 +243,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <button class="tool backStep" :disabled="app.trailAt<=0||!!app.at" title="返回上个位置 (Alt+←)" aria-label="返回上个位置" @click="app.back(-1)"><ArrowLeft/></button>
 <button class="tool nextStep" :disabled="app.trailAt>=app.trail.length-1||!!app.at" title="前往下个位置 (Alt+→)" aria-label="前往下个位置" @click="app.back(1)"><ArrowRight/></button>
 <button @click="toggle('left')" title="目录 (Alt+1)"><PanelLeft/><span>目录</span></button>
-<div class="combo" ref="splitBtn"><button @click="split()"><Columns2/><span>分屏</span></button><button class="tool" title="选择分屏模式" aria-label="选择分屏模式" @click="toggleSplitMenu"><ChevronDown/></button></div>
+<div class="combo" ref="splitBtn"><button @click="split()"><Columns2/><span>分屏</span></button><button ref="splitTrigger" class="tool" title="选择分屏模式" aria-label="选择分屏模式" aria-haspopup="menu" :aria-expanded="menu" @click="toggleSplitMenu"><ChevronDown/></button></div>
 <button class="chooseCompare" @click="app.open('compare')">对照选书</button>
 <button @click="ws.focus=!ws.focus;peek=''" title="专注模式 (Alt+F)">{{ws.focus?'退出专注':'专注'}}</button>
 <button class="tool" title="全屏" aria-label="全屏" @click="fullscreen"><Maximize/></button>
@@ -184,11 +255,16 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <button @click="toggle('right')" title="注释 / 图层 (Alt+2)"><PanelRight/><span>注释 / 图层</span></button>
 </div>
 </div>
-<Teleport to="body"><div v-if="menu" class="fly splitOptions" :style="splitMenuStyle"><button @click="split()">左右分屏</button><button @click="split('vertical')">上下分屏</button>
-<template v-if="ws.side"><button @click="swap">交换窗格</button><button @click="ws.ratio=50;menu=false">均分窗格</button>
-<button :disabled="ws.last!==ws.side" @click="ws.link=!ws.link;menu=false"><span>同步滚动</span><Check v-if="ws.link"/></button>
-<button :disabled="ws.last!==ws.side" @click="ws.diff=!ws.diff;menu=false"><span>突出新增标记</span><Check v-if="ws.diff"/></button>
-<button @click="closeSplit">关闭分屏</button></template></div></Teleport>
+<Teleport to="body"><div v-if="menu" ref="splitMenuEl" class="fly splitOptions" role="menu" aria-label="分屏模式" :style="splitMenuStyle" @keydown="onMenuKey($event,splitMenuEl,closeSplitMenu)">
+<button type="button" role="menuitem" :aria-selected="!!ws.side&&ws.axis==='horizontal'" @click="split()"><Columns2/><span>左右分屏</span><Check v-if="ws.side&&ws.axis==='horizontal'" class="flyCheck"/></button>
+<button type="button" role="menuitem" :aria-selected="!!ws.side&&ws.axis==='vertical'" @click="split('vertical')"><Rows2/><span>上下分屏</span><Check v-if="ws.side&&ws.axis==='vertical'" class="flyCheck"/></button>
+<template v-if="ws.side"><hr class="flyDivider">
+<button type="button" role="menuitem" @click="swap"><ArrowLeftRight/><span>交换窗格</span></button>
+<button type="button" role="menuitem" @click="ws.ratio=50;closeSplitMenu(true)"><SlidersHorizontal/><span>均分窗格</span></button>
+<button type="button" role="menuitem" :disabled="ws.last!==ws.side" :aria-selected="ws.link" @click="ws.link=!ws.link;closeSplitMenu(true)"><Link2/><span>同步滚动</span><Check v-if="ws.link" class="flyCheck"/></button>
+<button type="button" role="menuitem" :disabled="ws.last!==ws.side" :aria-selected="ws.diff" @click="ws.diff=!ws.diff;closeSplitMenu(true)"><Sparkles/><span>突出新增标记</span><Check v-if="ws.diff" class="flyCheck"/></button>
+<hr class="flyDivider">
+<button type="button" role="menuitem" class="dangerAction" @click="closeSplit"><X/><span>关闭分屏</span></button></template></div></Teleport>
 <div class="desk" :style="{'--l':ws.width+'px','--r':ws.rightWidth+'px'}">
 <template v-if="ws.focus?peek==='left':ws.left"><aside class="toc">
 <template v-for="{b,nodes} in tree" :key="b.slug"><details :open="openBooks.has(b.slug)" @toggle="toggleVolume($event,b.slug)">
@@ -209,13 +285,24 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',keydown);document.re
 <div class="actions layerActions"><button @click="newLayer()"><Plus/> 图层</button><button @click="app.open('colors')">管理颜色</button></div>
 <small class="layerHint">拖动排列 · 数字表示阅读顺序</small>
 <div class="layerRows"><div v-for="l in layers" :key="l.id" class="layerRowWrap">
-<section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="more=l.id" @click="app.switchLayer(l.id)">
-<button class="tool" @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
+<section draggable="true" class="layerCard" :class="{chosen:l.id===app.active?.id}" @dragstart="$event.dataTransfer?.setData('layer',l.id)" @dragover.prevent @drop.prevent="order($event,l.id)" @contextmenu.prevent="openLayerMenu(l.id,$event)" @click="app.switchLayer(l.id)">
+<button class="tool" :title="l.visible===false?'显示图层':'隐藏图层'" @click.stop="app.save({...l,visible:l.visible===false})"><EyeOff v-if="l.visible===false"/><Eye v-else/></button>
 <button class="layerName"><i :style="{background:app.badge(l.id)}"></i><span>{{app.group().indexOf(l)+1}} · {{l.title}}</span></button>
 <small>{{app.notes.filter(n=>n.layer===l.id).length}}</small><Lock v-if="l.locked"/><Check v-else-if="l.id===app.active?.id"/>
-<button class="tool" title="更多操作" @click.stop="more=more===l.id?'':l.id"><MoreHorizontal/></button>
+<button class="tool" title="更多操作" aria-haspopup="menu" :aria-expanded="more===l.id" @click.stop="openLayerMenu(l.id,$event)"><MoreHorizontal/></button>
 </section>
-<div v-if="more===l.id" class="actions chip layerMenu" @click="more=''"><button @click="rename(l)">重命名</button><button @click="newLayer(l)">复制</button><button @click="rearrange(l)">阅读顺序提前</button><button @click="openMerge(l,'move')">移至其他图层…</button><button @click="openMerge(l,'merge')">合并至其他图层…</button><hr class="flyDivider"><button class="dangerAction" @click="remove(l)">删除</button></div>
+<div v-if="more===l.id" ref="layerMenuEl" class="actions chip layerMenu" role="menu" :aria-label="l.title+' 操作'" :style="layerMenuStyle" @keydown="onMenuKey($event,layerMenuEl,closeLayerMenu)">
+<button type="button" role="menuitem" @click="closeLayerMenu(false);rename(l)"><Pencil/><span>重命名</span></button>
+<button type="button" role="menuitem" @click="closeLayerMenu(false);newLayer(l)"><Copy/><span>复制</span></button>
+<button type="button" role="menuitem" @click="closeLayerMenu(true);app.save({...l,locked:!l.locked})"><Unlock v-if="l.locked"/><Lock v-else/><span>{{l.locked?'解锁':'锁定'}}</span></button>
+<button type="button" role="menuitem" :aria-selected="ws.panes[ws.active].solo&&app.active?.id===l.id" @click="closeLayerMenu(true);soloLayer(l)"><Eye/><span>{{ws.panes[ws.active].solo&&app.active?.id===l.id?'显示全部':'仅显示该层'}}</span></button>
+<hr class="flyDivider">
+<button type="button" role="menuitem" :disabled="app.group().indexOf(l)<1" @click="closeLayerMenu(true);rearrange(l)"><ArrowUp/><span>阅读顺序提前</span></button>
+<button type="button" role="menuitem" :disabled="!!l.locked" @click="openMerge(l,'move')"><ArrowRightLeft/><span>移至其他图层…</span></button>
+<button type="button" role="menuitem" :disabled="!!l.locked||layers.length<2" @click="openMerge(l,'merge')"><Layers/><span>合并至其他图层…</span></button>
+<hr class="flyDivider">
+<button type="button" role="menuitem" class="dangerAction" :disabled="!!l.locked||layers.length<2" @click="closeLayerMenu(false);remove(l)"><Trash2/><span>删除</span></button>
+</div>
 </div></div>
 <div class="layerMerge card" v-if="mergeSource" role="dialog" aria-label="移动或合并图层">
  <b>{{mergeMode==='merge'?'合并':'移动'}}图层「{{mergeSource.title}}」</b>

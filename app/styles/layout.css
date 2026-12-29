@@ -459,7 +459,7 @@
   .toc summary {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 6px;
     padding: 6px 8px;
     border-radius: var(--radius-xs);
@@ -470,8 +470,11 @@
     list-style: none;
   }
 
-  .toc summary::-webkit-details-marker {
-    display: none;
+  .toc summary small {
+    margin-inline-start: auto;
+    flex: none;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
   }
 
   .toc summary:hover {
@@ -642,6 +645,29 @@
   .homeName button:hover {
     background: var(--bg-hover);
     color: var(--accent);
+  }
+
+  /* First-run library guide card */
+  .libraryGuide {
+    margin-top: 16px;
+    padding: 10px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+
+  .libraryGuide > summary {
+    font-weight: 600;
+    color: var(--ink-primary);
+    padding: 2px 0;
+  }
+
+  .libraryGuide > p {
+    margin-top: 6px;
+    padding-inline-start: 20px;
+    line-height: 1.65;
   }
 
   /* Recent reading strip */
@@ -958,6 +984,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    line-height: 1.45;
   }
 
   .libListDot {
@@ -965,6 +992,7 @@
     height: 8px;
     border-radius: 50%;
     flex: none;
+    transform: translateY(0.5px);
   }
 
   .libListCell {

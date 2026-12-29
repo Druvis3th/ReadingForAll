@@ -81,8 +81,14 @@
     --z-toast: 50;
   }
 
+  /* Explicit color-scheme per active app theme so native controls & scrollbars never clash with OS mode */
+  body:not(.dark) {
+    color-scheme: light;
+  }
+
   /* Dark themes (4: Obsidian Slate, 5: OLED Ink, 6: Linear Midnight) */
   body.dark {
+    color-scheme: dark;
     --bg-surface: color-mix(in srgb, var(--rail) 78%, var(--paper));
     --bg-elevated: color-mix(in srgb, var(--rail) 88%, #ffffff 6%);
     --bg-hover: color-mix(in srgb, var(--ink) 8%, transparent);
