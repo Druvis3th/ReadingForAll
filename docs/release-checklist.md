@@ -6,11 +6,11 @@
 
 ## 一、正式发布基线（`1.0.0`）
 
-基于 `1.0.0` 干净提交完成最终打包（MIT 许可 + 5 卷 26 章公有领域红色经典，9 项严格白名单，详见最新构建清单 `.manifest.json`）：
+基于干净提交 `37bbddbac665457b9f8b5c72b21bf5d968723639`（`dirty: false`，MIT 许可 + 5 卷 26 章公有领域红色经典，9 项严格白名单，PE `ProductVersion` / `FileVersion` 均为 `1.0.0`）：
 
-- **便携 ZIP**：待 `1.0.0` 打包完成后回填最终文件名与字节数
-- **ZIP SHA-256**：待 `1.0.0` 打包完成后回填
-- **`StudyReader.exe` SHA-256**：待 `1.0.0` 打包完成后回填
+- **便携 ZIP**：`StudyReader-1.0.0-win-x64-2C4FFB8EDB1B.zip`（`7,893,244` 字节）
+- **ZIP SHA-256**：`2C4FFB8EDB1B8B89C91BFA9C0FAD0C985117C77F44D844AA47E241CFDB5EDFCC`
+- **`StudyReader.exe` SHA-256**：`D7D258F173E80A87C7BC54A082F5DDC27F5194049499FB4F633FCE8DABDA4106`（`17,989,632` 字节）
 - **严格九项白名单**：`StudyReader.exe`、`study-root`、`LICENSE`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt`、`dependencies.json`（313 项依赖零缺失，不含任何个人书库或测试数据）。
 
 > 打包前置候选基线参考：`0.2.0` 干净提交 `3e3a873744658f8c99f99cceb6ca075b4879776f`（`StudyReader-0.2.0-win-x64-1D04D9EE6F04.zip`，`7,892,507` 字节，已通过 32/32 双端回归与 8/8 隔离实机演练）。
