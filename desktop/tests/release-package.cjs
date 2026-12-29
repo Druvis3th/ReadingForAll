@@ -457,7 +457,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   assert(fs.existsSync(dbPath), "Fresh release launch did not create profile/data/ismism.db");
   const dbCheck = runSync(python, [
     "-c",
-    "import sqlite3, sys; db=sqlite3.connect(sys.argv[1]); assert db.execute('pragma integrity_check').fetchone()[0]=='ok'; assert db.execute('pragma user_version').fetchone()[0]==2",
+    "import sqlite3, sys; db=sqlite3.connect(sys.argv[1]); assert db.execute('pragma integrity_check').fetchone()[0]=='ok'; assert db.execute('pragma user_version').fetchone()[0]==3",
     dbPath,
   ]);
   assert.equal(dbCheck.status, 0, "Fresh release SQLite check failed: " + dbCheck.stderr);

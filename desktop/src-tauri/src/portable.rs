@@ -747,8 +747,17 @@ fn export_portable_inner(
     });
 
     let write_res: Result<()> = (|| {
-        if !include_originals {
-            Connection::open(&snap)?.execute_batch("DROP TABLE IF EXISTS epub_originals; VACUUM;")?;
+        {
+            let mut sql = String::from(
+                "DROP TABLE IF EXISTS translation_cache;
+                 DROP TABLE IF EXISTS plugin_storage;
+                 PRAGMA user_version = 2;",
+            );
+            if !include_originals {
+                sql.push_str(" DROP TABLE IF EXISTS epub_originals;");
+            }
+            sql.push_str(" VACUUM;");
+            Connection::open(&snap)?.execute_batch(&sql)?;
         }
         let out = File::create(&part)?;
         let mut zw = ZipWriter::new(out);
@@ -1172,6 +1181,60 @@ mod tests {
         assert_eq!(store::latest(&conn_b)?["n1"]["title"], "target-b");
         assert!(fs::read_to_string(prof_b.join("vault/02-阅读笔记/笔记.md"))?.contains("target-b"));
         assert!(!prof_b.join("vault/evil.md").exists());
+
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+        Ok(())
+    }
+
+    #[test]
+    fn export_strips_translation_cache_plugin_storage_and_secrets() -> Result<()> {
+        let (root_a, prof_a, db_a) = make_profile("v3-src")?;
+        let (root_b, prof_b, db_b) = make_profile("v3-dst")?;
+        store::upgrade(&db_a, &prof_a.join("data/backups"))?;
+        {
+            let c = Connection::open(&db_a)?;
+            assert_eq!(c.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?, 3);
+            c.execute(
+                "insert into translation_cache(chapter_id,para_hash,target_lang,provider_id,model,translated,created_at) values('c1','h1','zh-CN','openai-compat','m','译文',1)",
+                [],
+            )?;
+            c.execute(
+                "insert into plugin_storage(plugin_id,ns,key,value,updated_at) values('tr','ns','k','v',1)",
+                [],
+            )?;
+        }
+        let secret = format!("sk-live-secret-{}-tail", store::key());
+        fs::write(prof_a.join("local-secrets.json"), format!(r#"{{"api_key":"{secret}"}}"#))?;
+        let backups_a = prof_a.join("data/backups");
+        let backups_b = prof_b.join("data/backups");
+
+        let exported = export_portable(&root_a, &prof_a, &db_a, &backups_a, false)?;
+        let zip_path = PathBuf::from(exported["path"].as_str().unwrap());
+        let raw_zip = fs::read(&zip_path)?;
+        assert!(!raw_zip.windows(secret.len()).any(|w| w == secret.as_bytes()));
+
+        let mut za = ZipArchive::open(&zip_path)?;
+        assert!(!za.entries.iter().any(|e| e.name.contains("local-secrets")));
+        let db_entry = za.entries.iter().find(|e| e.name == "profile/data/ismism.db").cloned().unwrap();
+        let extracted = backups_a.join("check-v2.db");
+        let mut rem = MAX_BYTES;
+        za.extract_to_file(&db_entry, &extracted, &mut rem)?;
+        {
+            let c = store::readonly(&extracted)?;
+            assert_eq!(c.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?, 2);
+            let has_tr: bool = c.query_row("select exists(select 1 from sqlite_master where type='table' and name='translation_cache')", [], |r| r.get(0))?;
+            let has_ps: bool = c.query_row("select exists(select 1 from sqlite_master where type='table' and name='plugin_storage')", [], |r| r.get(0))?;
+            assert!(!has_tr);
+            assert!(!has_ps);
+        }
+
+        let mut jobs = Maintenance::open(&prof_b)?;
+        import_portable(&zip_path, &prof_b, &db_b, &backups_b, &mut jobs)?;
+        let c_b = store::readonly(&db_b)?;
+        assert_eq!(c_b.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?, 3);
+        let tr_cnt: i64 = c_b.query_row("select count(*) from translation_cache", [], |r| r.get(0))?;
+        assert_eq!(tr_cnt, 0);
 
         let _ = fs::remove_dir_all(&root_a);
         let _ = fs::remove_dir_all(&root_b);

@@ -101,14 +101,14 @@ with zipfile.ZipFile(f) as z:
         await p.locator(".logo").click();
       }
     });
-    assert.equal(schema(db(fresh)),2);
+    assert.equal(schema(db(fresh)),3);
     console.log("Fresh profile and all five built-in volumes passed");
     fs.cpSync(profile(legacy),profile(next),{recursive:true});
     await launch(next,async (call,p)=>{
       await p.waitForSelector(".libBook");
       const note=await latest(call);
       assert.equal(note.text,"before");
-      assert.equal(schema(db(next)),2);
+      assert.equal(schema(db(next)),3);
       const folder=path.join(profile(next),"data","backups");
       const upgrade=fs.readdirSync(folder).find(n=>/^upgrade-\d+\.db$/.test(n));
       assert(upgrade);

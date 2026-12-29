@@ -411,10 +411,32 @@ pub fn poll(c: &Connection, req: &V, epoch: &str) -> Result<V> {
     }
     Ok(out)
 }
+const SCHEMA_V3_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS translation_cache (
+  chapter_id   TEXT NOT NULL,
+  para_hash    TEXT NOT NULL,
+  target_lang  TEXT NOT NULL,
+  provider_id  TEXT NOT NULL,
+  model        TEXT NOT NULL,
+  translated   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (chapter_id, para_hash, target_lang, provider_id, model)
+);
+CREATE INDEX IF NOT EXISTS idx_tr_cache_chapter ON translation_cache(chapter_id);
+CREATE TABLE IF NOT EXISTS plugin_storage (
+  plugin_id   TEXT NOT NULL,
+  ns          TEXT NOT NULL,
+  key         TEXT NOT NULL,
+  value       TEXT NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (plugin_id, ns, key)
+);
+";
+
 pub fn verify(c: &Connection) -> Result<()> {
     let version = c.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?;
     if c.query_row("pragma quick_check", [], |r| r.get::<_, String>(0))? != "ok"
-        || (version != 1 && version != 2)
+        || !(1..=3).contains(&version)
     {
         return Err("数据库校验失败或版本不兼容".into());
     }
@@ -425,11 +447,15 @@ pub fn verify(c: &Connection) -> Result<()> {
     crate::pdf::verify(c)?;
     c.prepare("select id,meta from books")?;
     c.prepare("select id,body from chapters")?;
-    if version == 2 {
+    if version >= 2 {
         let mut st = c.prepare("select key,val from app_state")?;
         for s in st.query_map([], |r| r.get::<_, String>(1))? {
             let _: V = serde_json::from_str(&s?)?;
         }
+    }
+    if version >= 3 {
+        c.prepare("select chapter_id,para_hash,target_lang,provider_id,model,translated,created_at from translation_cache")?;
+        c.prepare("select plugin_id,ns,key,value,updated_at from plugin_storage")?;
     }
     Ok(())
 }
@@ -452,16 +478,16 @@ pub fn snapshot(source: &Path, dest: &Path) -> Result<()> {
     }
     result
 }
-/// Upgrade an opened/restored v1 database after keeping a verified snapshot.
+/// Upgrade an opened/restored v1 or v2 database to v3 after keeping a verified snapshot.
 pub fn upgrade(db: &Path, backups: &Path) -> Result<()> {
     let version: i64 = {
         let c = Connection::open(db)?;
         c.query_row("pragma user_version", [], |r| r.get(0))?
     };
-    if version > 2 {
+    if version > 3 {
         return Err("数据库版本过高".into());
     }
-    if version == 1 {
+    if version < 3 {
         fs::create_dir_all(backups)?;
         let mut stamp = now();
         let mut dest = backups.join(format!("upgrade-{}.db", stamp));
@@ -471,16 +497,19 @@ pub fn upgrade(db: &Path, backups: &Path) -> Result<()> {
         }
         snapshot(db, &dest)?;
         let c = Connection::open(db)?;
-        c.execute_batch(
-            "BEGIN IMMEDIATE;
-             CREATE TABLE IF NOT EXISTS app_state(
-                 key TEXT PRIMARY KEY,
-                 val TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             PRAGMA user_version=2;
-             COMMIT;",
-        )?;
+        let mut sql = String::from("BEGIN IMMEDIATE;\n");
+        if version <= 1 {
+            sql.push_str(
+                "CREATE TABLE IF NOT EXISTS app_state(
+                     key TEXT PRIMARY KEY,
+                     val TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );\n",
+            );
+        }
+        sql.push_str(SCHEMA_V3_TABLES);
+        sql.push_str("PRAGMA user_version=3;\nCOMMIT;");
+        c.execute_batch(&sql)?;
     }
     Ok(())
 }
@@ -542,7 +571,7 @@ pub fn initialize(root: &Path, profile: &Path) -> Result<PathBuf> {
             snapshot(&source, &tmp.join("data/ismism.db"))?;
         }else{
             let mut db=Connection::open(tmp.join("data/ismism.db"))?;
-            db.execute_batch("PRAGMA user_version=2;
+            db.execute_batch(&format!("PRAGMA user_version=3;
             CREATE TABLE versions(seq integer primary key,id text,doc text);
             CREATE INDEX byid ON versions(id,seq);
             CREATE TABLE files(id text primary key,path text,hash text,rev integer);
@@ -550,7 +579,8 @@ pub fn initialize(root: &Path, profile: &Path) -> Result<PathBuf> {
             CREATE TABLE app_state(key TEXT PRIMARY KEY,val TEXT NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE books(id text primary key,meta text not null,cover text,source text,etag text,selection text,stamp text);
             CREATE TABLE chapters(id text primary key,book text not null,ord integer,title text,source text,checksum text,body text,plain text);
-            CREATE INDEX book_chapters ON chapters(book,ord);")?;
+            CREATE INDEX book_chapters ON chapters(book,ord);
+            {SCHEMA_V3_TABLES}"))?;
             save(&mut db,&[json!({"kind":"layer","title":"第一遍阅读","visible":true,"opacity":80,"id":"first"})])?;
         }
         snapshot(
@@ -788,6 +818,10 @@ mod tests {
         let id = crate::import::change(&mut db, &book)?["id"].clone();
         let cid: String = db.query_row("select id from chapters", [], |row| row.get(0))?;
         state_set(&mut db, &json!({"favorites":[cid,"keep"]}), "replace")?;
+        db.execute(
+            "insert into translation_cache(chapter_id,para_hash,target_lang,provider_id,model,translated,created_at) values(?1,'h1','zh-CN','openai-compat','m','译1',1),('keep_ch','h2','zh-CN','openai-compat','m','译2',1)",
+            [&cid],
+        )?;
         let layer = latest(&db)?.into_values().find(|d| d["scope"] == id).unwrap();
         let note = json!({"id":"mark","kind":"note","layer":layer["id"],"title":"mark","text":"test"});
         let peer = json!({"id":"peer","kind":"note","layer":"first","title":"peer","text":"keep",
@@ -808,6 +842,18 @@ mod tests {
         save(&mut db, &[first])?;
         let out = crate::import::delete_book(&mut db, &req, &path, &dir)?;
         assert_eq!(read_state(&db)?["favorites"], json!(["keep"]));
+        let tr_deleted: i64 = db.query_row(
+            "select count(*) from translation_cache where chapter_id=?",
+            [&cid],
+            |r| r.get(0),
+        )?;
+        let tr_kept: i64 = db.query_row(
+            "select count(*) from translation_cache where chapter_id='keep_ch'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(tr_deleted, 0);
+        assert_eq!(tr_kept, 1);
         for _ in 0..2 {
             let out = crate::sync::run(&mut db, &vault, &json!({}), false)?;
             assert_eq!(out["issues"], json!([]));
@@ -832,7 +878,9 @@ mod tests {
         let db = initialize(&root, &profile)?;
         let c = Connection::open(&db)?;
         let version: i64 = c.query_row("pragma user_version", [], |r| r.get(0))?;
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
+        c.prepare("select chapter_id,para_hash,target_lang,provider_id,model,translated,created_at from translation_cache")?;
+        c.prepare("select plugin_id,ns,key,value,updated_at from plugin_storage")?;
         assert_eq!(read_state(&c)?, empty_state());
         verify(&c)?;
         let upgrades = fs::read_dir(profile.join("data/backups"))?
@@ -876,11 +924,78 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn v2_database_backs_up_then_upgrades_to_v3() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("study-v2-{}", key()));
+        let profile = root.join("profile");
+        fs::create_dir_all(profile.join("data/backups"))?;
+        let db_path = profile.join("data/ismism.db");
+        {
+            let c = Connection::open(&db_path)?;
+            c.execute_batch(
+                "PRAGMA user_version=2;
+                 CREATE TABLE versions(seq integer primary key,id text,doc text);
+                 CREATE TABLE files(id text primary key,path text,hash text,rev integer);
+                 CREATE TABLE generated(path text primary key,hash text);
+                 CREATE TABLE app_state(key TEXT PRIMARY KEY,val TEXT NOT NULL,updated_at INTEGER NOT NULL);
+                 CREATE TABLE books(id text primary key,meta text not null,cover text,source text,etag text,selection text,stamp text);
+                 CREATE TABLE chapters(id text primary key,book text not null,ord integer,title text,source text,checksum text,body text,plain text);",
+            )?;
+        }
+        let target = initialize(&root, &profile)?;
+        let c = readonly(&target)?;
+        assert_eq!(c.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?, 3);
+        c.prepare("select chapter_id from translation_cache")?;
+        c.prepare("select plugin_id from plugin_storage")?;
+        let upgrades: Vec<_> = fs::read_dir(profile.join("data/backups"))?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("upgrade-"))
+            .collect();
+        assert_eq!(upgrades.len(), 1);
+        assert_eq!(
+            readonly(&upgrades[0].path())?.query_row("pragma user_version", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        Ok(())
+    }
+    #[test]
+    fn update_chapter_clears_modified_translation_cache_only() -> Result<()> {
+        let (_, path) = blank_profile()?;
+        let mut db = Connection::open(&path)?;
+        let book = json!({
+            "op":"import","meta":{"name":"bi"},"stamp":"s1",
+            "parts":[
+                {"title":"Ch1","source":"c1","body":"<p>Alpha</p>","text":"Alpha"},
+                {"title":"Ch2","source":"c2","body":"<p>Beta</p>","text":"Beta"}
+            ]
+        });
+        let id = crate::import::change(&mut db, &book)?["id"].as_str().unwrap().to_string();
+        let mut stmt = db.prepare("select id from chapters where book=? order by ord")?;
+        let cids: Vec<String> = stmt.query_map([&id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        db.execute(
+            "insert into translation_cache(chapter_id,para_hash,target_lang,provider_id,model,translated,created_at) values(?1,'h1','zh-CN','openai-compat','m','甲',1),(?2,'h2','zh-CN','openai-compat','m','乙',1)",
+            params![&cids[0], &cids[1]],
+        )?;
+        let update = json!({
+            "op":"update","id":id,"previous":"s1","stamp":"s2","meta":{"name":"bi"},
+            "parts":[
+                {"title":"Ch1","source":"c1","body":"<p>Alpha</p>","text":"Alpha"},
+                {"title":"Ch2","source":"c2","body":"<p>Beta updated</p>","text":"Beta updated"}
+            ]
+        });
+        crate::import::change(&mut db, &update)?;
+        let c0: i64 = db.query_row("select count(*) from translation_cache where chapter_id=?", [&cids[0]], |r| r.get(0))?;
+        let c1: i64 = db.query_row("select count(*) from translation_cache where chapter_id=?", [&cids[1]], |r| r.get(0))?;
+        assert_eq!(c0, 1);
+        assert_eq!(c1, 0);
+        Ok(())
+    }
+    #[test]
     fn future_database_version_is_rejected() -> Result<()> {
         let (root, db) = blank_profile()?;
         {
             let c = Connection::open(&db)?;
-            c.execute_batch("pragma user_version=3;")?;
+            c.execute_batch("pragma user_version=4;")?;
         }
         let c = Connection::open(&db)?;
         assert!(verify(&c).is_err());

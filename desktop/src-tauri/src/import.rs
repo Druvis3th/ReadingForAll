@@ -193,6 +193,12 @@ pub fn delete_book(db: &mut Connection, r: &V, source: &std::path::Path, backups
             }
         }
     }
+    if has_table("translation_cache")? {
+        tx.execute(
+            "delete from translation_cache where chapter_id in (select id from chapters where book=?)",
+            [id],
+        )?;
+    }
     for table in ["chapters", "epub_images", "epub_originals", "pdf_chunks", "pdf_positions"] {
         if has_table(table)? {
             tx.execute(&format!("delete from {table} where book=?"), [id])?;
@@ -460,7 +466,15 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
             }
         }
     }
+    let has_tr_cache: bool = tx.query_row(
+        "select exists(select 1 from sqlite_master where type='table' and name='translation_cache')",
+        [],
+        |row| row.get(0),
+    )?;
     for k in old.keys() {
+        if has_tr_cache {
+            tx.execute("delete from translation_cache where chapter_id=?1", [k])?;
+        }
         tx.execute("delete from chapters where id=?1", [k])?;
     }
     let mut added = 0;
@@ -476,6 +490,9 @@ pub fn change(db: &mut Connection, r: &V) -> Result<V> {
                 continue;
             }
             modified += 1;
+            if has_tr_cache {
+                tx.execute("delete from translation_cache where chapter_id=?1", [key])?;
+            }
             key.clone()
         } else {
             added += 1;
