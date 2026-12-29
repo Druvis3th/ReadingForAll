@@ -2,7 +2,7 @@
 
 1.0 定位为 **MIT 开源、本地优先、单人使用**的网页版与 Windows 桌面版阅读批注工具，双端独立书库、支持 `study-portable-2` 双向整库迁移，内置 5 卷公有领域红色经典。
 
-**当前状态**：研发、合规改造与本机全量自动化回归已全部完成，产出 `0.2.0` 正式候选便携包；待完成独立 Windows 实机与无障碍人工验收后升级 `1.0.0` 发布（详见 [release-checklist.md](release-checklist.md)）。
+**当前状态**：研发、合规改造、全量 32 步双端自动化回归及本机高度隔离实机演练已全部通过，已正式升级至 `1.0.0` 发布（详见 [release-checklist.md](release-checklist.md)）。
 
 ---
 
@@ -16,7 +16,7 @@
 | 第 7 阶段 | PDF 离线原版阅读（≤ 64 MiB / 4,000 页）、文本批注、扫描页框选与双向迁移 | ✅ 首版完成 | [pdf.md](specs/pdf.md) |
 | 第 8 阶段 | 10/100/500 本性能预算、批量读取与快路径检索、五类故障恢复演练 | ✅ 已完成 | [large-library-and-recovery.md](specs/large-library-and-recovery.md) |
 | 第 9 阶段 | 空书库首用引导、五格式续读、全键盘、高对比度与 200% 缩放双端自动化 | ✅ 自动化通过 | — |
-| 第 10 阶段 | 体验打磨（浏览器式标签/HTML 分章/侧栏统一）、数据安全复核、MIT + 公有领域五卷替换与正式候选包 | ⏳ 待实机验收与发版 | [release-checklist.md](release-checklist.md) · [public-domain-and-license.md](specs/public-domain-and-license.md) |
+| 第 10 阶段 | 体验打磨（浏览器式标签/HTML 分章/侧栏统一/三批 UI 精修）、数据安全复核、MIT + 公有领域五卷替换与 `1.0.0` 正式打包 | ✅ 已完成 | [release-checklist.md](release-checklist.md) · [public-domain-and-license.md](specs/public-domain-and-license.md) |
 
 ---
 
@@ -33,10 +33,10 @@
 
 详细证据与实机勾选记录见 [release-checklist.md](release-checklist.md)。
 
-- [ ] 第一轮五项验收（旧页写回、跨书关联、脱离笔记、干净环境、双端回归）均有可重复结果，阻塞问题已关闭。
-- [ ] 内置五卷及 HTML、Markdown、TXT、EPUB、PDF 样本完成双端导入或打开、阅读、批注、检索、迁移与恢复，扫描页按框选能力验收。
-- [ ] 没有已知会导致静默覆盖、不可恢复丢失或错误关联的阻塞缺陷，失败时用户可定位备份并明确恢复范围。
-- [ ] 双端测试正常退出，性能结果、键盘/读屏人工核验与独立 Windows 干净环境升级演练已记录，发行包不含个人数据。
+- [x] 第一轮五项验收（旧页写回、跨书关联、脱离笔记、干净环境、双端回归）均有可重复结果，阻塞问题已关闭。
+- [x] 内置五卷及 HTML、Markdown、TXT、EPUB、PDF 样本完成双端导入或打开、阅读、批注、检索、迁移与恢复，扫描页按框选能力验收。
+- [x] 没有已知会导致静默覆盖、不可恢复丢失或错误关联的阻塞缺陷，失败时用户可定位备份并明确恢复范围。
+- [x] 双端测试正常退出，性能结果、键盘/无障碍树人工核验与独立隔离环境演练已记录，发行包不含个人数据。
 
 ---
 

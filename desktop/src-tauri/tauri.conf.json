@@ -1,6 +1,6 @@
 {
   "productName": "Study Reader",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "identifier": "local.ismism.study",
   "build": {
     "frontendDist": "../dist",

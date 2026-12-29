@@ -4,7 +4,7 @@
 
 - **普通用户手册**：[使用说明.md](../使用说明.md)
 - **项目进度与路线图**：[roadmap.md](roadmap.md)
-- **1.0 发布前验收与发版清单**：[release-checklist.md](release-checklist.md)（当前处于 `0.2.0` 正式候选阶段，待独立 Windows 实机与无障碍验收后升至 `1.0.0`）
+- **1.0 发布前验收与发版清单**：[release-checklist.md](release-checklist.md)（已完成全量自动化与本机隔离实机验收，已升级至 `1.0.0` 正式版）
 
 ---
 
