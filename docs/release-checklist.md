@@ -6,11 +6,11 @@
 
 ## 一、当前正式候选包基线（`0.2.0`）
 
-基于干净提交 `960964efa1f19214d4676da4e56241f7840ffb54`（`dirty: false`，MIT 许可 + 5 卷 26 章公有领域红色经典，9 项严格白名单，版本维持 `0.2.0` 直至实机验收通过）：
+基于干净提交 `3e3a873744658f8c99f99cceb6ca075b4879776f`（`dirty: false`，MIT 许可 + 5 卷 26 章公有领域红色经典，9 项严格白名单，版本维持 `0.2.0` 直至实机验收通过）：
 
-- **便携 ZIP**：`StudyReader-0.2.0-win-x64-EAEF61DF1EF6.zip`（`7,889,089` 字节）
-- **ZIP SHA-256**：`EAEF61DF1EF609979E3D15C82996815B11EB944504A9D472E984D0ED8B6C72F1`
-- **`StudyReader.exe` SHA-256**：`F1186091B5696DBE6742119516777EB3C100E90C9BBCDF1E5A515312BAA5EB49`（`17,984,512` 字节）
+- **便携 ZIP**：`StudyReader-0.2.0-win-x64-1D04D9EE6F04.zip`（`7,892,507` 字节）
+- **ZIP SHA-256**：`1D04D9EE6F04318A644110810F1EB69422640AFB4E20F9B5921B18CB13567FDD`
+- **`StudyReader.exe` SHA-256**：`565622A31BF326849F2466646FD377DE5B04DA99C826C0F9BD88FA9944542459`（`17,989,632` 字节）
 - **严格九项白名单**：`StudyReader.exe`、`study-root`、`LICENSE`、`README.md`、`PDF.js-LICENSE`、`CHANGELOG.md`、`THIRD-PARTY.md`、`THIRD-PARTY-NOTICES.txt`、`dependencies.json`（313 项依赖零缺失，不含任何个人书库或测试数据）。
 
 > 注：若后续在发版前提交了新改动（如 `.gitattributes` 换行修正或文档/代码更新），需在干净提交上重跑 `npm run package:release` 并更新上方校验值。
@@ -42,14 +42,14 @@
 在未安装 Node/Python/Rust、已装 WebView2 的干净 Windows 上，将待验 ZIP 与 [verify-package.ps1](../desktop/tests/verify-package.ps1) 放入空目录先验包：
 
 ```powershell
-$zip = '.\StudyReader-0.2.0-win-x64-EAEF61DF1EF6.zip'
-$hash = 'EAEF61DF1EF609979E3D15C82996815B11EB944504A9D472E984D0ED8B6C72F1'
+$zip = '.\StudyReader-0.2.0-win-x64-1D04D9EE6F04.zip'
+$hash = '1D04D9EE6F04318A644110810F1EB69422640AFB4E20F9B5921B18CB13567FDD'
 .\verify-package.ps1 -Archive $zip -ExpectedHash $hash
 ```
 
 - [ ] **验包与断网首启**：9 项校验通过；物理断网后解压至独立子目录（上级无 `data/ismism.db` 或 `vault/`），双击 `StudyReader.exe` 首启；5 卷红色经典全部可打开、离线全文检索（如搜 `革命`）正常、界面无 `主义主义` 残留。
 - [ ] **旧版升级、双向迁移与回退**：旧版书库副本自动保留升级快照并打开；导入 TXT/Markdown/HTML/EPUB/PDF 核对书数、批注、收藏、附件与续读位置；跨机双向整库迁移并演练回退；移走整个目录后重启核对资料路径自适应及卸载前残留（外部备份、协议开关、WebView2）。
-- [ ] **读屏软件、全键盘与高对比度/缩放**：使用 NVDA 或 Windows 讲述人配合纯键盘操作主流程（含系统文件选择器与原生恢复确认框），核对朗读名称与弹窗焦点返回；测试 Windows 高对比度主题、200% 缩放与中文 PDF 字体可读性。
+- [ ] **读屏软件、全键盘与高对比度/缩放**：使用 NVDA 或 Windows 讲述人配合纯键盘操作主流程（含系统文件选择器与模态恢复确认弹窗），核对朗读名称与弹窗焦点返回；测试 Windows 高对比度主题、200% 缩放与中文 PDF 字体可读性。
 - [ ] **发布签核**：回填下表与 [roadmap.md](roadmap.md#10-发布判断全部通过后升至-100) 四项判断，完成第四节发版操作。
 
 | 验收项 | 设备 / 系统 / WebView2 / 读屏版本 | 预期结果 | 实测结果与问题 | 结论 |
