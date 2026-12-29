@@ -3,7 +3,8 @@ import {computed,ref,nextTick,watch,onMounted,onBeforeUnmount} from 'vue'
 import {Bookmark,Library,Columns2,X,Pin,PinOff,Plus,Check,Eraser} from 'lucide-vue-next'
 import {useStudy,put,uid,date,locate,type Doc,type Anchor} from './study'
 import {call,useLibrary,read} from './bridge'
-import {clean,anchor,stroke,paint,pen,lastInk} from './marks'
+import {clean,anchor,stroke,paint,pen,lastInk,sourceTextOf,sourceTextWalker,sourceSelectionRange,isNonSourceNode} from './marks'
+import {pluginHost,defaultHostApi,type SelectionAction} from './plugins/host'
 import Note from './Note.vue'
 import Picker, {type PickerOption} from './Picker.vue'
 const {i}=defineProps<{i:number}>()
@@ -58,16 +59,58 @@ const layerOptions=computed<PickerOption[]>(()=>[
  {value:'__new__',label:'＋ 新建图层',divider:true,action:()=>{void createPaneLayer()}},
  {value:'__manage__',label:'管理图层',action:()=>{ws.right=true;ws.layers=true;ws.focus=false}},
 ])
-let wait=0,saveTimer=0,lastKey='',lastTid='',ticket=0,raw='',top=0
+let wait=0,saveTimer=0,lastKey='',lastTid='',ticket=0,raw='',top=0,trTicket=0,lastRect:DOMRect|null=null
+const selectionActions=computed(()=>pluginHost.selectionActions())
+const trCard=ref<{state:'loading'|'ready'|'error';text:string;meta:string;error:string}|null>(null)
 function later(){clearTimeout(wait);wait=window.setTimeout(selection,18)}
 function cancel(){clearTimeout(wait)}
 function copy(){if(pick.value)navigator.clipboard.writeText(pick.value.quote);hide()}
-function hide(){clearTimeout(wait);pick.value=undefined;related.value=[]}
+function hide(){clearTimeout(wait);trTicket++;trCard.value=null;lastRect=null;pick.value=undefined;related.value=[]}
 function dismiss(e:Event){if(!pop.value?.contains(e.target as Node))hide()}
 function place(rect:DOMRect){
+ lastRect=rect
  nextTick(()=>{const el=pop.value;if(!el)return
  el.style.left=Math.max(6,Math.min(innerWidth-el.offsetWidth-6,rect.left))+'px'
  el.style.top=Math.max(6,rect.top>el.offsetHeight+12?rect.top-el.offsetHeight-6:Math.min(rect.bottom+6,innerHeight-el.offsetHeight-6))+'px'})
+}
+async function runSelectionAction(action:SelectionAction,force=false){
+ const a=pick.value,chapter=c.value
+ if(!a||!chapter)return
+ const seq=++trTicket
+ trCard.value={state:'loading',text:'',meta:'正在翻译…',error:''}
+ if(lastRect)place(lastRect)
+ try{
+  const res=await action.run({
+   chapterId:a.chapter,
+   bookSlug:chapter.book.slug,
+   bookTitle:chapter.book.name,
+   chapterTitle:a.chapterTitle,
+   quote:a.quote,
+   anchor:a,
+   isPdf:!!chapter.book.pdf,
+   force,
+  },defaultHostApi)
+  if(seq!==trTicket)return
+  if(!res){trCard.value=null;return}
+  trCard.value={state:'ready',text:res.text,meta:res.meta||'',error:''}
+  if(lastRect)place(lastRect)
+ }catch(e){
+  if(seq!==trTicket)return
+  trCard.value={state:'error',text:'',meta:'',error:e instanceof Error?e.message:String(e)}
+  if(lastRect)place(lastRect)
+ }
+}
+async function copyTranslation(){
+ if(!trCard.value?.text)return
+ await navigator.clipboard.writeText(trCard.value.text)
+ app.tip('已复制译文','success')
+}
+function saveTranslationAsNote(){
+ const a=pick.value,translated=trCard.value?.text||''
+ if(!a||!translated)return
+ hide()
+ app.edit(undefined,a)
+ if(app.draft)app.draft.text=translated
 }
 function selection(){
  if(app.dialog||app.at||!article.value)return
@@ -76,21 +119,23 @@ function selection(){
  const r=sel.getRangeAt(0)
  if(!article.value.contains(r.startContainer)||!article.value.contains(r.endContainer)||!r.toString().trim())return
  clearTimeout(wait)
+ trTicket++;trCard.value=null
  if(c.value.book.pdf){
    pick.value=pdfReader.selection(article.value,r,c.value.book)
    if(!pick.value)return
  }else{
-   const pre=r.cloneRange();pre.selectNodeContents(article.value);pre.setEnd(r.startContainer,r.startOffset)
-   const start=pre.toString().length
-   pick.value=anchor(c.value,raw,start,start+r.toString().length)
+   const selRange=sourceSelectionRange(article.value,r)
+   if(!selRange){hide();return}
+   pick.value=anchor(c.value,raw,selRange.start,selRange.end)
  }
  fixed.value=true;related.value=[]
  if(pen.value&&!app.repair)return color(lastInk.value)
  place(r.getBoundingClientRect())
 }
 function paragraph(e:MouseEvent){
+ if(isNonSourceNode(e.target as Node))return
  const el=(e.target as HTMLElement).closest('p,li,h2')
- if(el){getSelection()?.selectAllChildren(el);selection()}
+ if(el&&!isNonSourceNode(el)){getSelection()?.selectAllChildren(el);selection()}
 }
 async function color(n:number){
  if(!pick.value||busy.value)return
@@ -171,7 +216,7 @@ function repaint(){
    })
  }
  pdfReader.release(root)
- root.innerHTML=source.value;raw=root.textContent||''
+ root.innerHTML=source.value;raw=sourceTextOf(root)
  paint(root,marks.value,i,app)
  if(c.value?.book.epub){
    root.dataset.epubBook=c.value.book.slug
@@ -216,9 +261,9 @@ function reveal(){
  }else if(t.term){
  const layer=pdfReader.layerFor(root,key.value)
  if(!layer)return
- let k=-1;const text=(layer.textContent||'').toLowerCase(),q=t.term.toLowerCase()
+ let k=-1;const plain=sourceTextOf(layer),text=plain.toLowerCase(),q=t.term.toLowerCase()
  for(let n=0;n<=(t.index||0);n++){k=text.indexOf(q,k<0?0:k+q.length);if(k<0)return}
- const w=document.createTreeWalker(layer,NodeFilter.SHOW_TEXT),r=new Range();let off=0
+ const w=sourceTextWalker(layer),r=new Range();let off=0
  while(w.nextNode()){const node=w.currentNode as Text
  if(k>=off&&k<off+node.length)r.setStart(node,k-off)
  if(k+q.length>off&&k+q.length<=off+node.length){r.setEnd(node,k+q.length-off);break}
@@ -229,7 +274,7 @@ function reveal(){
  setTimeout(()=>{if(CSS.highlights.get('match')===highlight)CSS.highlights.delete('match')},8000)
  if(t.annotate){
    const page=c.value
-   app.edit(undefined,page.book.pdf?pdfReader.anchorFor(page.book,page.i,layer,k,k+q.length):anchor(page,layer.textContent||'',k,k+q.length))
+   app.edit(undefined,page.book.pdf?pdfReader.anchorFor(page.book,page.i,layer,k,k+q.length):anchor(page,plain,k,k+q.length))
  }
  }else p.scrollTop=read('scroll-'+i+key.value,0)
  app.jumpTarget=undefined
@@ -338,7 +383,19 @@ function drop(e:DragEvent,targetIdx?:number){
 <div v-if="pick" class="swatches"><button v-if="app.repair" @click="rebind">确认重新定位</button>
 <template v-else><button class="dot" v-for="([name,col],j) in app.colors" :key="j" :style="{background:col}" :title="name" :data-last="lastInk===j" @click="color(j)"><Check v-if="coveredColor===j"/></button>
 <button class="tool" title="擦除当前图层高亮" @click="color(-1)"><Eraser/></button><button @click="app.edit(undefined,pick);hide()">注释</button><button @click="connect">{{app.linkStart?'完成关联':'关联'}}</button>
-<button @click="copy">复制</button><button @click="app.query=pick.quote.slice(0,160);app.open('search');hide()">检索</button><button @click="pen=true;color(lastInk)">连续</button></template></div>
+<button @click="copy">复制</button><button @click="app.query=pick.quote.slice(0,160);app.open('search');hide()">检索</button><button v-for="act in selectionActions" :key="act.id" class="popTranslateBtn" :title="act.title||act.label" @click="runSelectionAction(act)">{{act.label}}</button><button @click="pen=true;color(lastInk)">连续</button></template></div>
+<div v-if="trCard" class="popTranslate" role="region" aria-label="翻译结果" aria-live="polite">
+ <p v-if="trCard.state==='loading'" class="popTranslateStatus">正在翻译…</p>
+ <template v-else-if="trCard.state==='error'">
+  <p class="popTranslateError">{{trCard.error}}</p>
+  <div class="actions popTranslateActions"><button type="button" @click="selectionActions[0]&&runSelectionAction(selectionActions[0],true)">重试</button><button type="button" @click="hide();app.open('settings')">前往设置</button></div>
+ </template>
+ <template v-else>
+  <small v-if="trCard.meta" class="popTranslateMeta">{{trCard.meta}}</small>
+  <p class="popTranslateText">{{trCard.text}}</p>
+  <div class="actions popTranslateActions"><button type="button" @click="copyTranslation">复制译文</button><button type="button" class="pill" @click="saveTranslationAsNote">存为注释</button><button type="button" @click="selectionActions[0]&&runSelectionAction(selectionActions[0],true)">重新翻译</button></div>
+ </template>
+</div>
 </div></Teleport>
 </section>
 </template>

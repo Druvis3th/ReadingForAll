@@ -1231,6 +1231,114 @@
     color: var(--accent);
   }
 
+  #pop .popTranslate {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
+    margin-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: min(440px, calc(100vw - 28px));
+  }
+
+  #pop .popTranslateMeta {
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+
+  #pop .popTranslateText {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--ink-primary);
+    max-height: 180px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  #pop .popTranslateStatus {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+  }
+
+  #pop .popTranslateError {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--danger, #c43d3d);
+    overflow-wrap: anywhere;
+  }
+
+  #pop .popTranslateActions {
+    gap: 6px;
+  }
+
+  #pop .popTranslateActions button {
+    font-size: 12px;
+    height: 26px;
+    padding: 0 9px;
+  }
+
+  .trSettingsForm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .trSettingsForm .trField {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    font-size: 12.5px;
+  }
+
+  .trSettingsForm .trFieldRow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px;
+  }
+
+  .trSettingsForm input,
+  .trSettingsForm textarea {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .privacyBadge {
+    margin: 0;
+    padding: 6px 9px;
+    border-radius: var(--radius-xs);
+    font-size: 12px;
+    line-height: 1.45;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+    color: var(--ink-secondary);
+  }
+
+  .privacyBadge[data-local="false"] {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
+    color: var(--ink-primary);
+  }
+
+  .trAdvanced {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
+    padding: 6px 10px;
+  }
+
+  .trAdvanced summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+  }
+
+  .trAdvanced[open] summary {
+    margin-bottom: 8px;
+  }
+
   /* Three dialog container archetypes */
   #panel,
   dialog {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,onBeforeUnmount,watch,defineAsyncComponent} from 'vue'
-import {X,Bookmark,Plus,Keyboard,FolderOpen,Download,Upload,RefreshCw,ShieldCheck,Palette} from 'lucide-vue-next'
+import {X,Bookmark,Plus,Keyboard,FolderOpen,Download,Upload,RefreshCw,ShieldCheck,Palette,Languages} from 'lucide-vue-next'
 import {useStudy,type Doc,date,day,put,defaults,themes,themeList,scope,locate} from './study'
 import {call,useLibrary,read} from './bridge'
 import {types,clean,anchor,tagsOf,tagMatches} from './marks'
+import {TARGET_LANGUAGES,getTranslationConfig,saveTranslationConfig,getTranslationCacheStats,clearTranslationCache,isLocalEndpoint,type TranslationConfig,type TranslationCacheStats} from './plugins/translator'
 import Note from './Note.vue'
 import EpubToc from './EpubToc.vue'
 import Picker from './Picker.vue'
@@ -57,6 +58,63 @@ const schedule=ref({...app.schedule})
 type BackupList={files:string[];portables:string[];path:string;vault:string;sizes:Record<string,number>;lastVerified?:{name:string;at:number}|null;pathError?:string}
 const backup=ref<BackupList>({files:[],portables:[],path:'',vault:'',sizes:{},pathError:''})
 const settingsError=ref('')
+const trConfig=ref<TranslationConfig>({provider_id:'openai-compat',base_url:'http://127.0.0.1:11434/v1',model:'qwen2.5:7b',target_lang:'zh-CN',system_prompt:'',batch_chars:1500,timeout_ms:30000})
+const trHasKey=ref(false),trApiKeyInput=ref(''),trBusy=ref(false)
+const trStats=ref<TranslationCacheStats>({total_entries:0,chapters:0,bytes:0})
+const trError=ref(''),trHint=ref('')
+const trIsLocal=computed(()=>isLocalEndpoint(trConfig.value.base_url))
+const currentReadingBook=computed(()=>app.by[app.key()]?.book)
+async function loadTranslationSettings(){
+ try{
+  const [cfgRes,stats]=await Promise.all([getTranslationConfig(),getTranslationCacheStats()])
+  trConfig.value={...cfgRes.config}
+  trHasKey.value=cfgRes.has_api_key
+  trStats.value=stats
+  trError.value=''
+ }catch(e){
+  trError.value=e instanceof Error?e.message:String(e)
+ }
+}
+async function saveTrConfig(clearKey=false){
+ trBusy.value=true;trError.value='';trHint.value=''
+ try{
+  const res=await saveTranslationConfig({
+   base_url:trConfig.value.base_url,
+   model:trConfig.value.model,
+   target_lang:trConfig.value.target_lang,
+   system_prompt:trConfig.value.system_prompt,
+   batch_chars:trConfig.value.batch_chars,
+   timeout_ms:trConfig.value.timeout_ms,
+   ...(clearKey?{clear_api_key:true}:trApiKeyInput.value.trim()?{api_key:trApiKeyInput.value.trim()}:{}),
+  })
+  trConfig.value={...res.config}
+  trHasKey.value=res.has_api_key
+  trApiKeyInput.value=''
+  trHint.value=clearKey?'已清除本机密钥':'已保存翻译引擎设置'
+ }catch(e){
+  trError.value=e instanceof Error?e.message:String(e)
+ }finally{
+  trBusy.value=false
+ }
+}
+async function clearTrCache(bookOnly=false){
+ const targetBook=bookOnly?currentReadingBook.value:undefined
+ const label=targetBook?`「${targetBook.name}」的译文缓存`:'全库所有译文缓存'
+ if(!(await app.askConfirm(`确认清空${label}？原文、批注和已存注释不会受影响。`,{title:'清空译文缓存',confirmText:'确认清空',danger:true})))return
+ trBusy.value=true;trError.value='';trHint.value=''
+ try{
+  const res=await clearTranslationCache(targetBook?{book_slug:targetBook.slug,chapter_ids:targetBook.chapters.map(c=>c.id)}:undefined)
+  trStats.value=await getTranslationCacheStats()
+  trHint.value=`已清空 ${res.deleted} 条译文缓存`
+ }catch(e){
+  trError.value=e instanceof Error?e.message:String(e)
+ }finally{
+  trBusy.value=false
+ }
+}
+function cacheSizeLabel(n:number){
+ return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(2)+' MiB'
+}
 function sizeLabel(file:string){
  const n=backup.value.sizes[file]
  return n<1024?n+' B':n<1048576?Math.ceil(n/1024)+' KiB':(n/1048576).toFixed(2)+' MiB'
@@ -291,7 +349,7 @@ const isDrawer=computed(()=>name==='appearance'||name==='details')
 const isCommand=computed(()=>name==='search')
 const isWide=computed(()=>['notes','concepts','graph','timeline','sync','stats','settings'].includes(name))
 
-onMounted(()=>{el.value?.showModal();if(name==='settings'){settings();app.refreshProtocol().catch(()=>{})}if(name==='rematch')rematch()
+onMounted(()=>{el.value?.showModal();if(name==='settings'){settings();app.refreshProtocol().catch(()=>{});loadTranslationSettings().catch(()=>{})}if(name==='rematch')rematch()
  if(name==='search'){find();document.querySelector<HTMLInputElement>('#find')?.focus()}
  if(name==='edit')document.querySelector<HTMLTextAreaElement>('#text')?.focus()
 })
@@ -417,6 +475,38 @@ onBeforeUnmount(()=>{clearTimeout(delay);seq++})
  <div v-if="backup.portables.length" class="backupList">
   <small class="dim">备份目录中的迁移包</small>
   <div class="row" v-for="z of backup.portables" :key="z"><span>{{z}}<small class="backupSize">{{sizeLabel(z)}}</small></span><button :disabled="portableBusy" @click="importPortableByName(z)">导入迁移包</button></div>
+ </div>
+</section>
+
+<section class="settingCard">
+ <h3><Languages/> 翻译与双语引擎</h3>
+ <p v-if="trError" class="warn" role="alert">{{trError}}</p>
+ <p v-if="trHint" class="dim" role="status">{{trHint}}</p>
+ <div class="trSettingsForm">
+  <label class="trField"><span>接口地址（OpenAI 兼容 / Ollama）</span><input id="trBaseUrl" v-model="trConfig.base_url" placeholder="http://127.0.0.1:11434/v1"></label>
+  <p class="privacyBadge" :data-local="trIsLocal">{{trIsLocal?'本机离线：仅连接本机回环地址，原文不会离开当前设备':'云端端点：翻译请求会将对应段落原文发送至所配置地址'}}</p>
+  <div class="trFieldRow">
+   <label class="trField"><span>模型名称</span><input id="trModel" v-model="trConfig.model" placeholder="qwen2.5:7b / deepseek-chat"></label>
+   <label class="trField"><span>目标语言</span><Picker v-model="trConfig.target_lang" aria-label="目标语言" :options="TARGET_LANGUAGES.map(x=>({value:x.value,label:x.label}))"/></label>
+  </div>
+  <label class="trField"><span>API 密钥（仅存本机 local-secrets.json，不入库不迁移）</span>
+   <div class="actions"><input id="trApiKey" type="password" autocomplete="off" v-model="trApiKeyInput" :placeholder="trHasKey?'已保存本机密钥（留空保持不变）':'本地 Ollama 可留空'"><button v-if="trHasKey" type="button" class="chip" :disabled="trBusy" @click="saveTrConfig(true)">清除密钥</button></div>
+  </label>
+  <details class="trAdvanced">
+   <summary>高级选项（术语表 / 提示词、批次与超时）</summary>
+   <label class="trField"><span>自定义提示词 / 术语表</span><textarea id="trPrompt" rows="3" v-model="trConfig.system_prompt" placeholder="可选：例如固定人名、概念译名对照"></textarea></label>
+   <div class="trFieldRow">
+    <label class="trField"><span>单批最大字符数</span><input id="trBatchChars" type="number" min="300" max="6000" v-model.number="trConfig.batch_chars"></label>
+    <label class="trField"><span>请求超时（毫秒）</span><input id="trTimeoutMs" type="number" min="3000" max="120000" step="1000" v-model.number="trConfig.timeout_ms"></label>
+   </div>
+  </details>
+  <div class="actions"><button id="saveTrConfigBtn" type="button" class="pill" :disabled="trBusy" @click="saveTrConfig(false)">保存翻译设置</button></div>
+ </div>
+ <hr class="cardRule"/>
+ <p class="dim trCacheStats">本地译文缓存：{{trStats.total_entries}} 段 · {{trStats.chapters}} 章 · {{cacheSizeLabel(trStats.bytes)}}（不随整库迁移包导出）</p>
+ <div class="actions">
+  <button v-if="currentReadingBook" type="button" class="chip" :disabled="trBusy||!trStats.total_entries" @click="clearTrCache(true)">清空当前书缓存</button>
+  <button type="button" class="chip" :disabled="trBusy||!trStats.total_entries" @click="clearTrCache(false)">清空全部译文缓存</button>
  </div>
 </section>
 
