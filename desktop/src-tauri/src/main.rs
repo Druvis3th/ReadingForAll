@@ -12,6 +12,7 @@ mod import;
 mod pdf;
 mod schedule;
 mod sync;
+mod translate;
 use schedule::Maintenance;
 use std::{
     fs,
@@ -291,6 +292,29 @@ async fn pdf_chunk(
 }
 
 #[tauri::command]
+async fn plugin_call(
+    request: V,
+    state: tauri::State<'_, Shared>,
+    proto: tauri::State<'_, ProtoShared>,
+) -> std::result::Result<V, String> {
+    let access = state.inner().clone();
+    let protocol = proto.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (profile, db) = {
+            let mut lock = access.lock().map_err(|_| "数据访问异常".to_string())?;
+            if lock.is_none() {
+                *lock = Some(App::open(protocol).map_err(|e| e.to_string())?);
+            }
+            let app = lock.as_ref().unwrap();
+            (app.profile.clone(), app.db.clone())
+        };
+        translate::dispatch(&profile, &db, &request).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn study(
     request: V,
     state: tauri::State<'_, Shared>,
@@ -369,7 +393,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![study, pdf_chunk])
+        .invoke_handler(tauri::generate_handler![study, pdf_chunk, plugin_call])
         .build(tauri::generate_context!())
         .expect("桌面版无法启动");
     app.run(move |_app, event| {
