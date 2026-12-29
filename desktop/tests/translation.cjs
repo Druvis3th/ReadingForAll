@@ -225,6 +225,50 @@ async function runTranslationSuite(page, profileDir) {
     );
     assert.deepEqual(await markTexts(), ["Alpha sentence one", "Alpha sentence two"]);
 
+    // Click existing <mark> located AFTER a .trBlock in 双语 mode: must show active color check,
+    // recolor cleanly without offset drift, keep pure source prefix/suffix, and erase cleanly.
+    await page.locator("article mark[data-ids]", { hasText: "Alpha sentence two" }).click();
+    await page.waitForSelector("#pop .dot svg");
+    assert.equal(
+      await page.locator("#pop .dot").first().locator("svg").count(),
+      1,
+      "Active highlight color checkmark must match on clicked mark in bilingual mode",
+    );
+    await page.locator("#pop .dot").nth(1).click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('article .trBlock[data-non-source="1"][data-state="ready"]').length >= 3,
+    );
+    assert.deepEqual(await markTexts(), ["Alpha sentence one", "Alpha sentence two"]);
+    const loadedAfterRecolor = await call({ op: "load", since: 0 });
+    const latestMap = new Map();
+    for (const d of loadedAfterRecolor.history) latestMap.set(d.id, d);
+    const recolored = [...latestMap.values()].find(
+      (d) => !d.deleted && d.quote === "Alpha sentence two",
+    );
+    assert.ok(recolored, "Recolored mark should exist");
+    assert.equal(recolored.color, 1, "Recolored mark should have new color 1");
+    assert.equal(
+      baselineSource.slice(recolored.start, recolored.start + recolored.quote.length),
+      "Alpha sentence two",
+      "Recolored mark start offset must stay pure source",
+    );
+    assert.equal((recolored.prefix || "").includes("【译】"), false, "prefix must not contain translation text");
+    assert.equal((recolored.suffix || "").includes("【译】"), false, "suffix must not contain translation text");
+
+    // Erase the clicked mark in 双语 mode and then re-apply highlight for downstream checks
+    await page.locator("article mark[data-ids]", { hasText: "Alpha sentence two" }).click();
+    await page.waitForSelector('#pop button[title="擦除当前图层高亮"]');
+    await page.click('#pop button[title="擦除当前图层高亮"]');
+    await page.waitForFunction(() => document.querySelectorAll("article mark[data-ids]").length === 1);
+    assert.deepEqual(await markTexts(), ["Alpha sentence one"]);
+    await selectSubstring(page, "article", "Alpha sentence two");
+    await page.waitForSelector("#pop .dot");
+    await page.locator("#pop .dot").first().click();
+    await page.waitForFunction(() => document.querySelectorAll("article mark[data-ids]").length === 2);
+    await page.waitForFunction(
+      () => document.querySelectorAll('article .trBlock[data-non-source="1"][data-state="ready"]').length >= 3,
+    );
+
     // Toggle 双语 -> 译文 -> 原文 -> 双语 and verify 0-drift across all modes
     await page.click('.bilingualToggle button[data-mode="translation"]');
     assert.equal(await page.locator("article").getAttribute("data-bilingual-mode"), "translation");

@@ -4,7 +4,6 @@ mod portable;
 mod protocol;
 mod recovery;
 mod store;
-use rusqlite::Connection;
 use serde_json::{json, Value as V};
 use std::net::TcpListener;
 use store::Result;
@@ -121,12 +120,12 @@ impl App {
                     V::String(s) => s.as_str(),
                     _ => return Err("mode 只能是 replace 或 merge".into()),
                 };
-                let mut db = Connection::open(&self.db)?;
+                let mut db = store::open_rw(&self.db)?;
                 return store::state_set(&mut db, &req["patch"], mode);
             }
             "load" => {}
             "save" => {
-                let mut db = Connection::open(&self.db)?;
+                let mut db = store::open_rw(&self.db)?;
                 answer["saved"] = json!(store::save(
                     &mut db,
                     req["items"].as_array().ok_or("缺少内容")?
@@ -241,7 +240,7 @@ impl App {
                 return self.pdf.request(&req, &self.db, &backups);
             }
             "delete_book" => {
-                let result = import::delete_book(&mut Connection::open(&self.db)?, &req, &self.db, &backups)?;
+                let result = import::delete_book(&mut store::open_rw(&self.db)?, &req, &self.db, &backups)?;
                 self.epoch = store::key();
                 return Ok(result);
             }
@@ -253,7 +252,7 @@ impl App {
                         &backups.join(format!("before-update-{}.db", store::now())),
                     )?;
                 }
-                return import::change(&mut Connection::open(&self.db)?, &req);
+                return import::change(&mut store::open_rw(&self.db)?, &req);
             }
             _ => return Err(format!("桌面版尚未支持 {}", op).into()),
         }

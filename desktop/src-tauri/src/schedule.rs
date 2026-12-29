@@ -3,7 +3,6 @@ use crate::{
     sync,
 };
 use chrono::{DateTime, Local};
-use rusqlite::Connection;
 use serde_json::{json, Map, Value as V};
 use std::{fs, path::Path};
 
@@ -96,7 +95,7 @@ impl Maintenance {
     pub fn sync(&mut self, root: &Path, db: &Path, decision: &V) -> Result<()> {
         self.last_sync = store::now();
         self.report = sync::run(
-            &mut Connection::open(db)?,
+            &mut store::open_rw(db)?,
             &root.join("vault"),
             decision,
             self.protocol_enabled,
@@ -145,6 +144,7 @@ fn scheduled(root: &Path, db: &Path, now: DateTime<Local>) -> Result<()> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use rusqlite::Connection;
     fn fixture() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
         let root = std::env::temp_dir().join(store::key());
         fs::create_dir_all(root.join("data"))?;

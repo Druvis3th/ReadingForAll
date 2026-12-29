@@ -24,10 +24,14 @@ fn active(x: &V) -> bool {
     x["deleted"] != true
 }
 pub fn readonly(p: &Path) -> Result<Connection> {
-    Ok(Connection::open_with_flags(
-        p,
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?)
+    let conn = Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(conn)
+}
+pub fn open_rw(p: &Path) -> Result<Connection> {
+    let conn = Connection::open(p)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(conn)
 }
 pub fn backup_dir(profile: &Path) -> PathBuf {
     let cfg = profile.join("data/backup-path.txt");
@@ -1248,6 +1252,27 @@ mod tests {
             fs::read_to_string(root2.join("profile/data/notes.txt"))?,
             "keep"
         );
+        Ok(())
+    }
+    #[test]
+    fn readonly_and_open_rw_wait_out_short_write_lock() -> Result<()> {
+        let (_, db) = blank_profile()?;
+        let mut locker = Connection::open(&db)?;
+        let tx = locker.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("insert into plugin_storage(plugin_id,ns,key,value,updated_at) values('t','n','k','v',1)", [])?;
+        let db_bg = db.clone();
+        let reader = std::thread::spawn(move || -> Result<i64> {
+            let rw = open_rw(&db_bg)?;
+            rw.execute("insert into plugin_storage(plugin_id,ns,key,value,updated_at) values('t','n','k2','v2',2)", [])?;
+            let ro = readonly(&db_bg)?;
+            let count: i64 = ro.query_row("select count(*) from plugin_storage", [], |r| r.get(0))?;
+            Ok(count)
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        tx.commit()?;
+        drop(locker);
+        let count = reader.join().map_err(|_| "thread panicked")??;
+        assert_eq!(count, 2);
         Ok(())
     }
 }

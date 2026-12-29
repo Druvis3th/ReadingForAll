@@ -26,7 +26,7 @@ const editableNote=computed(()=>fixed.value?related.value.find(x=>!app.ink(x)&&a
 const coveredColor=computed(()=>{
  if(!pick.value||!c.value)return -1
  const a=pick.value.start,b=a+pick.value.quote.length,id=pick.value.chapter
- const text=pdfReader.layerFor(article.value||null,id)?.textContent||raw
+ const text=c.value.book.pdf?(pdfReader.layerFor(article.value||null,id)?.textContent||raw):raw
  const activeId=app.owner(i)?.id
  if(!activeId)return -1
  const hits=app.notes
@@ -66,13 +66,13 @@ const layerOptions=computed<PickerOption[]>(()=>[
  {value:'__new__',label:'＋ 新建图层',divider:true,action:()=>{void createPaneLayer()}},
  {value:'__manage__',label:'管理图层',action:()=>{ws.right=true;ws.layers=true;ws.focus=false}},
 ])
-let wait=0,saveTimer=0,lastKey='',lastTid='',ticket=0,raw='',top=0,trTicket=0,lastRect:DOMRect|null=null
+let wait=0,selWait=0,saveTimer=0,lastKey='',lastTid='',ticket=0,raw='',top=0,trTicket=0,lastRect:DOMRect|null=null
 const selectionActions=computed(()=>pluginHost.selectionActions())
 const trCard=ref<{state:'loading'|'ready'|'error';text:string;meta:string;error:string}|null>(null)
-function later(){clearTimeout(wait);wait=window.setTimeout(selection,18)}
+function later(){clearTimeout(selWait);selWait=window.setTimeout(selection,18)}
 function cancel(){clearTimeout(wait)}
 function copy(){if(pick.value)navigator.clipboard.writeText(pick.value.quote);hide()}
-function hide(){clearTimeout(wait);trTicket++;trCard.value=null;lastRect=null;pick.value=undefined;related.value=[]}
+function hide(){clearTimeout(wait);clearTimeout(selWait);trTicket++;trCard.value=null;lastRect=null;pick.value=undefined;related.value=[]}
 function dismiss(e:Event){if(!pop.value?.contains(e.target as Node))hide()}
 function place(rect:DOMRect){
  lastRect=rect
@@ -161,7 +161,7 @@ function inspect(e:MouseEvent,clicked=false){
  if(clicked&&note){app.selected=note.id;ws.layers=false;ws.right=true;nextTick(()=>document.querySelector('.annotations .chosen')?.scrollIntoView({block:'nearest'}))}
  if(clicked&&fill&&app.editable(fill)&&fill.chapter){
    const page=app.by[fill.chapter],layer=pdfReader.layerFor(article.value||null,fill.chapter)
-   const text=layer?.textContent||raw,start=locate(text,fill),end=start+fill.quote!.length
+   const text=page.book.pdf?(layer?.textContent||raw):raw,start=locate(text,fill),end=start+fill.quote!.length
    pick.value=page.book.pdf&&layer?pdfReader.anchorFor(page.book,page.i,layer,start,end):anchor(page,text,start,end)
  }
  place(el.getBoundingClientRect())
@@ -363,7 +363,7 @@ function keys(e:KeyboardEvent){
  if(e.key==='Delete')color(-1)
 }
 onMounted(()=>{load(key.value);document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',keys,true);window.addEventListener('pagehide',flush)})
-onBeforeUnmount(()=>{bilingual.destroy();if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
+onBeforeUnmount(()=>{bilingual.destroy();if(article.value)pdfReader.release(article.value);ticket++;flush();clearTimeout(wait);clearTimeout(selWait);clearTimeout(saveTimer);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',keys,true);window.removeEventListener('pagehide',flush)})
 function closeSide(){ws.side='';app.activate(0)}
 function drop(e:DragEvent,targetIdx?:number){
  const raw=e.dataTransfer?.getData('study-tab')

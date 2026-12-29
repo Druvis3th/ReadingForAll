@@ -1,5 +1,5 @@
 use crate::store::{self, Result};
-use rusqlite::{params, Connection};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as V};
 use std::{
@@ -79,35 +79,27 @@ fn secrets_path(profile: &Path) -> PathBuf {
     profile.join("local-secrets.json")
 }
 
-fn open_rw(db: &Path) -> Result<Connection> {
-    let conn = Connection::open(db)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
-    Ok(conn)
+fn validate_endpoint_url(raw: &str) -> Result<reqwest::Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
+        return Err("翻译接口地址无效".into());
+    }
+    let url = reqwest::Url::parse(trimmed).map_err(|_| "翻译接口地址格式无效")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("翻译接口地址仅支持 http:// 或 https://".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("翻译接口地址不允许内嵌认证信息".into());
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err("翻译接口地址缺少主机名".into());
+    }
+    Ok(url)
 }
 
 fn parse_endpoint_host(raw: &str) -> Result<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("翻译接口地址无效".into());
-    }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .ok_or("翻译接口地址仅支持 http:// 或 https://")?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err("翻译接口地址主机名无效或不允许内嵌认证信息".into());
-    }
-    let host = if authority.starts_with('[') {
-        let end = authority.find(']').ok_or("IPv6 主机格式无效")?;
-        &authority[..=end]
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-    if host.is_empty() {
-        return Err("翻译接口地址缺少主机名".into());
-    }
-    Ok(host.to_ascii_lowercase())
+    let url = validate_endpoint_url(raw)?;
+    Ok(url.host_str().unwrap_or("").to_ascii_lowercase())
 }
 
 fn is_local_host(host: &str) -> bool {
@@ -115,13 +107,17 @@ fn is_local_host(host: &str) -> bool {
 }
 
 fn chat_completions_url(base_url: &str) -> Result<String> {
-    let _ = parse_endpoint_host(base_url)?;
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.ends_with("/chat/completions") {
-        Ok(trimmed.to_string())
-    } else {
-        Ok(format!("{trimmed}/chat/completions"))
+    let mut url = validate_endpoint_url(base_url)?;
+    let trimmed_path = url.path().trim_end_matches('/');
+    if !trimmed_path.ends_with("/chat/completions") {
+        let next_path = if trimmed_path.is_empty() {
+            "/chat/completions".to_string()
+        } else {
+            format!("{trimmed_path}/chat/completions")
+        };
+        url.set_path(&next_path);
     }
+    Ok(url.to_string())
 }
 
 fn load_config(profile: &Path) -> TranslationConfig {
@@ -208,11 +204,11 @@ fn handle_config_set(profile: &Path, req: &V) -> Result<V> {
     store::write_atomic(&config_path(profile), &serde_json::to_string_pretty(&cfg)?)?;
 
     if req["clear_api_key"] == true {
-        secrets.api_key.clear();
         let sp = secrets_path(profile);
         if sp.exists() {
-            let _ = fs::remove_file(&sp);
+            fs::remove_file(&sp).map_err(|e| format!("无法删除本机密钥文件：{e}"))?;
         }
+        secrets.api_key.clear();
     } else if let Some(key) = req["api_key"].as_str() {
         let trimmed = key.trim();
         if !trimmed.is_empty() {
@@ -513,7 +509,7 @@ fn handle_translate_batch(profile: &Path, db: &Path, req: &V) -> Result<V> {
 
         // 4. Persist newly translated items into SQLite cache when chapter_id is given.
         if !chapter_id.is_empty() && use_cache {
-            let mut conn = open_rw(db)?;
+            let mut conn = store::open_rw(db)?;
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let ts = store::now() as i64;
             {
@@ -608,7 +604,7 @@ fn handle_cache_get(profile: &Path, db: &Path, req: &V) -> Result<V> {
 }
 
 fn handle_cache_clear(db: &Path, req: &V) -> Result<V> {
-    let mut conn = open_rw(db)?;
+    let mut conn = store::open_rw(db)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let deleted: usize = if let Some(cid) = req["chapter_id"].as_str().filter(|s| !s.is_empty()) {
         tx.execute("DELETE FROM translation_cache WHERE chapter_id=?1", [cid])?
@@ -680,7 +676,7 @@ fn handle_plugin_storage(db: &Path, op: &str, req: &V) -> Result<V> {
             if value.len() > 512 * 1024 {
                 return Err("单条插件存储超过 512 KiB 上限".into());
             }
-            let conn = open_rw(db)?;
+            let conn = store::open_rw(db)?;
             conn.execute(
                 "INSERT INTO plugin_storage(plugin_id,ns,key,value,updated_at) VALUES(?1,?2,?3,?4,?5) \
                  ON CONFLICT(plugin_id,ns,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
@@ -689,7 +685,7 @@ fn handle_plugin_storage(db: &Path, op: &str, req: &V) -> Result<V> {
             Ok(json!({"ok": true}))
         }
         "plugin_storage_delete" => {
-            let conn = open_rw(db)?;
+            let conn = store::open_rw(db)?;
             let deleted = conn.execute(
                 "DELETE FROM plugin_storage WHERE plugin_id=?1 AND ns=?2 AND key=?3",
                 params![plugin_id, ns, key],
@@ -1001,6 +997,27 @@ mod tests {
         for forbidden in ["delete_book", "restore", "import_portable", "save"] {
             assert!(dispatch(&profile, &db, &json!({"op": forbidden})).is_err());
         }
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_malformed_urls_and_handles_clear_key_failure() -> Result<()> {
+        assert!(parse_endpoint_host("http://[::1]evil.com/v1").is_err());
+        assert!(parse_endpoint_host("http://127.0.0.1\\@evil.com/v1").is_err());
+        assert!(parse_endpoint_host("ftp://127.0.0.1/v1").is_err());
+        assert_eq!(
+            chat_completions_url("https://api.example.com/v1?api-version=2024")?,
+            "https://api.example.com/v1/chat/completions?api-version=2024"
+        );
+
+        let (root, profile, db) = make_env()?;
+        let blocker = profile.join("local-secrets.json");
+        fs::create_dir_all(blocker.join("nested"))?;
+        assert!(
+            dispatch(&profile, &db, &json!({"op": "translate_config_set", "clear_api_key": true})).is_err(),
+            "clear_api_key must propagate removal failure instead of silently succeeding"
+        );
         let _ = fs::remove_dir_all(&root);
         Ok(())
     }
